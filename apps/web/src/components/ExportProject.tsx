@@ -1,0 +1,44 @@
+/** @file 將新專案匯出到主機：選擇上層資料夾並輸入新資料夾名稱，只建立全新資料夾。 */
+import { useState } from 'react';
+import { FolderOpen, X } from 'lucide-react';
+import { api } from './api';
+
+interface Props {
+  /** 目前的新專案聊天。 */ sessionId: string;
+  /** 關閉對話框。 */ close: () => void;
+  /** 顯示 API 錯誤。 */ report: (message: string) => void;
+}
+export default function ExportProject({ sessionId, close, report }: Props) {
+  /** 匯出位置（上層資料夾）。 */
+  const [parent, setParent] = useState('');
+  /** 新資料夾名稱，與主機服務使用相同規則。 */
+  const [name, setName] = useState('');
+  /** 等待主機視窗或匯出時停用按鈕。 */
+  const [busy, setBusy] = useState(false);
+  /** 匯出完成後顯示實際位置與檔案數。 */
+  const [result, setResult] = useState<{ root: string; files: number } | null>(null);
+  /** 由主機原生視窗選擇匯出位置。 */
+  async function pick() {
+    setBusy(true);
+    try { setParent((await api<{ path: string }>(`/sessions/${sessionId}/export/pick`, { method: 'POST' })).path); }
+    catch (error) { report(error instanceof Error ? error.message : '無法開啟資料夾選擇視窗'); }
+    finally { setBusy(false); }
+  }
+  /** 擁有者確認後才寫入主機；資料夾已存在時伺服器會拒絕。 */
+  async function submit(event: { preventDefault(): void }) {
+    event.preventDefault(); setBusy(true);
+    try { setResult(await api<{ root: string; files: number }>(`/sessions/${sessionId}/export`, { method: 'POST', body: JSON.stringify({ parent, name }) })); }
+    catch (error) { report(error instanceof Error ? error.message : '匯出失敗'); }
+    finally { setBusy(false); }
+  }
+  return <div className="local-folders-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="export-title" className="local-folders-dialog">
+    <header><h2 id="export-title">匯出專案到主機</h2><button className="icon-button" aria-label="關閉匯出" onClick={close}><X size={18} /></button></header>
+    {result ? <p>已匯出 {result.files} 個檔案到 <code>{result.root}</code>。</p> : <form className="local-folder-connect" onSubmit={submit}>
+      <p className="form-hint">會把工作區的 project/ 複製到「匯出位置／資料夾名稱」。資料夾必須不存在，不會覆寫任何檔案；node_modules、dist 與 .env 不會匯出。</p>
+      <label>匯出位置<input required value={parent} onChange={event => setParent(event.target.value)} placeholder="/Users/me/projects" /></label>
+      <button type="button" className="text-button" disabled={busy} onClick={() => void pick()}><FolderOpen size={15} />選擇位置</button>
+      <label>新資料夾名稱<input required pattern="[a-z0-9][a-z0-9._\-]{0,63}" value={name} onChange={event => setName(event.target.value)} placeholder="my-new-app" /></label>
+      <button className="primary-button" disabled={busy}>{busy ? '匯出中…' : '確認匯出'}</button>
+    </form>}
+  </section></div>;
+}

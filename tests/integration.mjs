@@ -1,0 +1,157 @@
+/** @file 真實 MariaDB 與 mock Codex 的整合驗證：認證、上傳、排程、官方事件去重及限額後重啟續跑。 */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { readFile, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+const root = process.cwd();
+const envFile = resolve('.runtime/integration.env');
+const text = await readFile(envFile, 'utf8');
+const settings = Object.fromEntries(text.split(/\r?\n/).filter(line => line && !line.startsWith('#')).map(line => { const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)]; }));
+assert.match(settings.DB_NAME, /_test$/, '整合測試只能使用 _test 專用資料庫');
+const env = { ...process.env, ...settings };
+/** 本機檔案測試只使用測試專用狀態與暫存資料夾。 */
+env.LOCAL_FILES_SECRET=randomBytes(32).toString('hex');env.LOCAL_FILES_URL='http://127.0.0.1:3342';
+env.LOCAL_FILES_ENV=resolve('.runtime/integration/local-files.env');env.LOCAL_FILES_STATE_DIR=resolve('.runtime/integration/local-files');
+await mkdir(resolve('.runtime/integration'),{recursive:true});await writeFile(env.LOCAL_FILES_ENV,`LOCAL_FILES_SECRET=${env.LOCAL_FILES_SECRET}\nLOCAL_FILES_PORT=3342\nLOCAL_FILES_HOST=127.0.0.1\n`,{mode:0o600});
+let runner; let backend; let localHost;
+let output = '';
+function start(file) { const child = spawn(process.execPath, [file], { cwd: root, env, stdio: ['ignore','pipe','pipe'] }); child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; }); return child; }
+async function stop(child) { if (!child || child.exitCode !== null) return; child.kill('SIGTERM'); await Promise.race([new Promise(resolve => child.once('exit', resolve)), new Promise(resolve => setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 5000))]); }
+async function poll(check, description, timeout = 25_000) { const end = Date.now() + timeout; while (Date.now() < end) { try { const value=await check();if(value)return value; } catch {} await new Promise(resolve=>setTimeout(resolve,250)); } throw new Error('逾時：'+description); }
+let cookie='';
+async function request(path, { body, method='GET', auth=true, csrf=true }={}) {
+ const headers = { ...(auth?{cookie}:{}), ...(csrf?{'x-workspace-client':'web'}:{}) };
+ if(body && !(body instanceof FormData))headers['Content-Type']='application/json';
+ const response=await fetch('http://127.0.0.1:3301/api'+path,{method,headers,body:body instanceof FormData?body:body?JSON.stringify(body):undefined});
+ return response;
+}
+async function json(path, options) { const response=await request(path,options);const body=await response.json(); assert.ok(response.ok,`${path}: ${JSON.stringify(body)}`);return body; }
+try {
+ const migration=start('apps/api/dist/migrate.js');await new Promise((resolve,reject)=>migration.on('exit',code=>code===0?resolve():reject(new Error('Migration failed'))));
+ localHost=start('scripts/local-files.mjs');runner=start('apps/runner/dist/main.js');backend=start('apps/api/dist/main.js');
+ await poll(async()=> (await request('/auth/status')).ok, '後端啟動');
+ assert.equal((await request('/sessions',{auth:false})).status,401);
+ assert.equal((await request('/auth/login',{method:'POST',csrf:false,body:{password:settings.ADMIN_PASSWORD}})).status,403);
+ const signed=await request('/auth/login',{method:'POST',body:{password:settings.ADMIN_PASSWORD}}); assert.equal(signed.status,201);cookie=signed.headers.get('set-cookie').split(';')[0];assert.ok(signed.headers.get('set-cookie').includes('HttpOnly'));
+ console.log('PASS：認證、HttpOnly cookie 與寫入來源驗證');
+ const models=await json('/models');assert.equal(models[0].model,'mock-codex');
+ const invalidModel=await request('/sessions',{method:'POST',body:{title:'bad',model:'invented',effort:'ultra'}});assert.equal(invalidModel.status,400);
+ const session=await json('/sessions',{method:'POST',body:{title:'限額重啟測試（MOCK）',model:'mock-codex',effort:'medium'}});
+ const invalid=new FormData();invalid.append('files',new Blob(['not a pdf'],{type:'application/pdf'}),'fake.pdf');assert.equal((await request('/attachments',{method:'POST',body:invalid})).status,400);
+ const tooMany=new FormData();for(let i=0;i<11;i++)tooMany.append('files',new Blob(['%PDF-1.7\n']),`test${i}.pdf`);assert.equal((await request('/attachments',{method:'POST',body:tooMany})).status,400);
+ const valid=new FormData();valid.append('files',new Blob(['%PDF-1.7\n']), 'document.pdf');const files=await json('/attachments',{method:'POST',body:valid});assert.equal(files.length,1);
+ assert.equal((await request(`/sessions/${session.id}/messages`,{method:'POST',body:{prompt:'x',attachments:Array(11).fill(files[0].id)}})).status,400);
+ console.log('PASS：附件內容簽章、十檔上限與伺服器輸入驗證');
+ const feature=await json('/features',{method:'POST',body:{name:'測試功能',prompt:'SNAPSHOT_ORIGINAL'}});
+ const job=await json(`/sessions/${session.id}/messages`,{method:'POST',body:{prompt:'QUOTA_TEST 完成此持久任務',attachments:[files[0].id],featureId:feature.id}});
+ await json(`/features/${feature.id}`,{method:'PATCH',body:{name:'測試功能',prompt:'SNAPSHOT_CHANGED'}});
+ const waiting=await poll(async()=>{const detail=await json(`/sessions/${session.id}`);return detail.jobs.find(j=>j.id===job.id&&j.state==='waiting_quota')?detail:null;},'額度暫停');
+ assert.ok(waiting.session.threadId);const originalThread=waiting.session.threadId;
+ console.log('PASS：官方限額錯誤保存 waiting_quota 與 thread ID');
+ await stop(backend);backend=undefined;
+ await stop(runner);runner=undefined;
+ runner=start('apps/runner/dist/main.js');backend=start('apps/api/dist/main.js');
+ await poll(async()=> (await request('/auth/status')).ok, '重啟完成');
+ const completed=await poll(async()=>{const detail=await json(`/sessions/${session.id}`);return detail.jobs.find(j=>j.id===job.id&&j.state==='completed')?detail:null;},'恢復後接續任務',30000);
+ assert.equal(completed.session.threadId,originalThread);assert.equal(completed.jobs[0].attempts,2);assert.equal(completed.messages.filter(message=>message.role==='user').length,1);assert.equal(completed.messages.filter(message=>message.role==='assistant').length,1);assert.equal(completed.session.usage.totalTokens,120);
+ const mockState=JSON.parse(await readFile(resolve(settings.CODEX_STATE_DIR,'mock-state.json'),'utf8'));assert.ok(mockState.threads[originalThread].developerInstructions.includes('SNAPSHOT_ORIGINAL'));assert.ok(!mockState.threads[originalThread].developerInstructions.includes('SNAPSHOT_CHANGED'));
+ const dashboard=await json('/usage/dashboard');assert.equal(dashboard.events.filter(event=>event.sessionId===session.id).reduce((sum,event)=>sum+event.usage.totalTokens,0),120);
+ const executions=(await json('/executions')).filter(execution=>execution.jobId===job.id);
+ assert.equal(executions.length,2);assert.ok(executions.every(execution=>execution.model==='mock-codex'&&execution.effort==='medium'));
+ assert.equal(executions.reduce((sum,execution)=>sum+(execution.usage?.totalTokens??0),0),120);
+ await json(`/sessions/${session.id}`,{method:'PATCH',body:{title:session.title,model:'mock-codex',effort:'high'}});
+ assert.ok((await json('/executions')).filter(execution=>execution.jobId===job.id).every(execution=>execution.effort==='medium'));
+ assert.equal(dashboard.executions.filter(execution=>execution.jobId===job.id).length,2);
+ console.log('PASS：每次續跑保存模型與強度；用量重送不重複累加；切換強度不改寫歷史');
+ console.log('PASS：API + runner 同時重啟後接續原 thread；dashboard 重複用量事件不重複計數；功能指示保留快照');
+ const proposal=await json(`/sessions/${session.id}/schedules`,{method:'POST',body:{title:'測試排程',prompt:'SCHEDULE_TEST',runAt:new Date(Date.now()+1500).toISOString(),intervalMinutes:null}});
+ assert.equal(proposal.state,'proposed');await new Promise(resolve=>setTimeout(resolve,1800));let detail=await json(`/sessions/${session.id}`);assert.equal(detail.jobs.length,1);
+ await json(`/schedules/${proposal.id}`,{method:'PATCH',body:{state:'active'}});
+ await poll(async()=>{const d=await json(`/sessions/${session.id}`);return d.jobs.length===2&&d.jobs.every(j=>j.state==='completed');},'排程完成');
+ const schedules=await json('/schedules');assert.equal(schedules.find(s=>s.id===proposal.id).state,'completed');
+ console.log('PASS：排程提案確認前不執行、確認後只建立一次工作');
+ const natural=await json(`/sessions/${session.id}/messages`,{method:'POST',body:{prompt:'NATURAL_SCHEDULE_TEST 明天建立排程'}});
+ await poll(async()=>{const d=await json(`/sessions/${session.id}`);return d.jobs.find(job=>job.id===natural.id&&job.state==='completed');},'聊天排程工具完成');
+ const proposals=(await json('/schedules')).filter(schedule=>schedule.sessionId===session.id&&schedule.title==='聊天排程提案（MOCK）');assert.equal(proposals.length,1);assert.equal(proposals[0].state,'proposed');
+ console.log('PASS：聊天動態工具建立待確認提案，重送 callId 不重複建立');
+ const cancelled=await json(`/sessions/${session.id}/messages`,{method:'POST',body:{prompt:'CANCEL_TEST'}});
+ await poll(async()=>{const d=await json(`/sessions/${session.id}`);return d.jobs.find(job=>job.id===cancelled.id&&job.state==='running');},'可取消任務啟動');
+ await json(`/jobs/${cancelled.id}/cancel`,{method:'POST'});await new Promise(resolve=>setTimeout(resolve,2200));
+ assert.equal((await json(`/sessions/${session.id}`)).jobs.find(job=>job.id===cancelled.id).state,'cancelled');
+ console.log('PASS：使用者取消持久保存，不會被延遲完成事件覆蓋');
+ const workspace=resolve(settings.WORKSPACE_DIR,session.id);await mkdir(workspace,{recursive:true});await writeFile(resolve(workspace,'result.txt'),'ok');await symlink(resolve(root,'.env'),resolve(workspace,'escape.env')).catch(()=>{});
+ assert.equal((await request(`/sessions/${session.id}/download?path=result.txt`)).status,200);
+ assert.equal((await request(`/sessions/${session.id}/download?path=escape.env`)).status,404);
+ assert.equal((await request(`/sessions/${session.id}/download?path=../../../../.env`)).status,404);
+ await writeFile(resolve(workspace,'result.md'),'# 預覽測試\n\nMarkdown 內容');
+ await writeFile(resolve(workspace,'index.html'),'<html><style>body{color:green}</style><h1>預覽</h1><script>parent.location="/"</script></html>');
+ assert.equal((await json(`/sessions/${session.id}/content?path=result.md`)).text,'# 預覽測試\n\nMarkdown 內容');
+ assert.equal((await request(`/sessions/${session.id}/content?path=escape.env`)).status,404);
+ const htmlPreview=await request(`/sessions/${session.id}/preview/index.html`);
+ assert.equal(htmlPreview.status,200);assert.ok(htmlPreview.headers.get('content-type').includes('text/html'));
+ assert.ok(htmlPreview.headers.get('content-security-policy').includes("default-src 'none'"));
+ assert.ok(htmlPreview.headers.get('content-security-policy').includes('sandbox allow-same-origin'));
+ assert.ok(!htmlPreview.headers.get('content-security-policy').includes('allow-scripts'));
+ assert.equal((await request(`/sessions/${session.id}/preview/escape.env`)).status,404);
+ assert.equal((await request(`/sessions/${session.id}/content?path=result.md`,{auth:false})).status,401);
+ await writeFile(resolve(workspace,'large.txt'),'x'.repeat(1024*1024+1));
+ assert.equal((await request(`/sessions/${session.id}/content?path=large.txt`)).status,400);
+ await writeFile(resolve(workspace,'binary.dat'),Buffer.from([0,255,0,1]));
+ assert.equal((await request(`/sessions/${session.id}/content?path=binary.dat`)).status,400);
+ console.log('PASS：文字／HTML 預覽、禁止腳本、登入與 symlink 隔離、大小及二進位限制');
+ console.log('PASS：工作區下載與 symlink / 路徑穿越防護');
+ const localRoot=resolve('.runtime/integration/local-fixture-'+session.id);await mkdir(localRoot,{recursive:true});await writeFile(resolve(localRoot,'source.txt'),'LOCAL FIXTURE');
+ const folder=await json(`/sessions/${session.id}/local-folders`,{method:'POST',body:{path:localRoot,mode:'readwrite'}});
+ assert.equal((await request(`/sessions/${session.id}/local-folders`,{method:'POST',body:{path:localRoot+'/',mode:'read'}})).status,400);
+ const sessionFolders=await json(`/sessions/${session.id}/local-folders`);assert.equal(sessionFolders.length,1);assert.equal(sessionFolders[0].id,folder.id);assert.equal(sessionFolders[0].mode,'readwrite');
+ const localJob=await json(`/sessions/${session.id}/messages`,{method:'POST',body:{prompt:'LOCAL_FILES_TEST '+folder.id}});
+ const localPlans=await poll(async()=>{const plans=await json(`/sessions/${session.id}/local-plans`);return plans.length?plans:null;},'本機工具建立待確認清單');
+ assert.equal(await readFile(resolve(localRoot,'source.txt'),'utf8'),'LOCAL FIXTURE');assert.equal(localPlans.length,1);
+ await poll(async()=>{const detail=await json(`/sessions/${session.id}`);return detail.jobs.find(job=>job.id===localJob.id&&job.state==='completed');},'本機工具執行完成');
+ const fixtureFiles=await json(`/sessions/${session.id}/artifacts`);assert.ok(fixtureFiles.some(file=>file.path.startsWith('local-inputs/')));
+ const applied=await json(`/sessions/${session.id}/local-plans/${localPlans[0].id}/apply`,{method:'POST'});assert.equal(applied.state,'completed');assert.equal(await readFile(resolve(localRoot,'classified/renamed.txt'),'utf8'),'LOCAL FIXTURE');
+ assert.equal((await request(`/sessions/${session.id}/local-plans/${localPlans[0].id}/apply`,{method:'POST'})).status,400);
+ await json(`/sessions/${session.id}/local-folders/${folder.id}/disconnect`,{method:'POST'});
+ assert.equal((await json(`/sessions/${session.id}/local-folders`)).length,0);
+ console.log('PASS：主機檔案工具讀取副本、提案去重、確認前不修改、套用後原檔分類改名及中斷連接');
+ const templateRoot=resolve('.runtime/integration/template-fixture-'+session.id);await mkdir(resolve(templateRoot,'apps/api/src'),{recursive:true});
+ await writeFile(resolve(templateRoot,'AGENTS.md'),'# 規範');await writeFile(resolve(templateRoot,'apps/api/src/legacy.ts'),'//');await writeFile(resolve(templateRoot,'.env'),'SECRET=1');
+ assert.equal((await request('/templates',{method:'POST',body:{name:'缺規範',path:localRoot}})).status,400);
+ assert.equal((await request('/templates',{method:'POST',body:{name:'逃逸',path:templateRoot,excludes:['../x']}})).status,400);
+ const template=await json('/templates',{method:'POST',body:{name:'測試範本',path:templateRoot+'/',excludes:['apps/api/src/legacy*']}});
+ assert.equal(template.root,await realpath(templateRoot));assert.ok((await json('/templates')).some(row=>row.id===template.id));
+ assert.equal((await request('/sessions',{method:'POST',body:{title:'x',model:'mock-codex',effort:'medium',templateId:'7b3a75a4-0787-48c1-821b-61729c7e2238'}})).status,404);
+ const projectSession=await json('/sessions',{method:'POST',body:{title:'新專案',model:'mock-codex',effort:'medium',templateId:template.id}});assert.equal(projectSession.templateId,template.id);
+ const projectFolders=await json(`/sessions/${projectSession.id}/local-folders`);assert.equal(projectFolders.length,1);assert.equal(projectFolders[0].mode,'read');assert.deepEqual(projectFolders[0].excludes,['apps/api/src/legacy*']);
+ assert.equal((await request(`/sessions/${projectSession.id}`,{method:'PATCH',body:{title:'改名',model:'mock-codex',effort:'medium',templateId:null}})).status,400);
+ const projectJob=await json(`/sessions/${projectSession.id}/messages`,{method:'POST',body:{prompt:'我想建立一個新專案'}});
+ await poll(async()=>{const detail=await json(`/sessions/${projectSession.id}`);return detail.jobs.find(job=>job.id===projectJob.id&&job.state==='completed');},'範本聊天執行完成');
+ const projectThread=(await json(`/sessions/${projectSession.id}`)).session.threadId;
+ const projectInstructions=JSON.parse(await readFile(resolve(settings.CODEX_STATE_DIR,'mock-state.json'),'utf8')).threads[projectThread].developerInstructions;
+ assert.ok(projectInstructions.includes(`connectionId=${projectFolders[0].id}`));assert.ok(projectInstructions.includes('「測試範本」'));
+ const normalThread=(await json(`/sessions/${session.id}`)).session.threadId;
+ assert.ok(!JSON.parse(await readFile(resolve(settings.CODEX_STATE_DIR,'mock-state.json'),'utf8')).threads[normalThread].developerInstructions.includes('建立新專案」模式'));
+ console.log('PASS：範本需 AGENTS.md 與相對排除樣式、從範本建立聊天唯讀連接並注入指示、一般聊天不受影響');
+ const exportParent=resolve('.runtime/integration/exports-'+projectSession.id);await mkdir(exportParent,{recursive:true});
+ assert.equal((await request(`/sessions/${projectSession.id}/export`,{method:'POST',body:{parent:exportParent,name:'empty-app'}})).status,400);
+ const projectDir=resolve(settings.WORKSPACE_DIR,projectSession.id,'project');await mkdir(resolve(projectDir,'apps/api/src'),{recursive:true});await mkdir(resolve(projectDir,'node_modules/x'),{recursive:true});
+ const bigFile=Buffer.alloc(2*1024*1024+123,7);
+ await writeFile(resolve(projectDir,'AGENTS.md'),'# 新專案規範');await writeFile(resolve(projectDir,'apps/api/src/main.ts'),'// main');await writeFile(resolve(projectDir,'.env'),'SECRET=1');await writeFile(resolve(projectDir,'.env.example'),'SECRET=');await writeFile(resolve(projectDir,'node_modules/x/i.js'),'//');await writeFile(resolve(projectDir,'empty.txt'),'');await writeFile(resolve(projectDir,'big.bin'),bigFile);
+ assert.equal((await request(`/sessions/${projectSession.id}/export`,{method:'POST',body:{parent:exportParent,name:'Bad Name'}})).status,400);
+ const projectExport=await json(`/sessions/${projectSession.id}/export`,{method:'POST',body:{parent:exportParent,name:'new-app'}});
+ assert.equal(projectExport.state,'completed');assert.equal(projectExport.files,5);
+ const exportedRoot=resolve(await realpath(exportParent),'new-app');assert.equal(projectExport.root,exportedRoot);
+ assert.equal(await readFile(resolve(exportedRoot,'apps/api/src/main.ts'),'utf8'),'// main');assert.equal(await readFile(resolve(exportedRoot,'empty.txt'),'utf8'),'');
+ assert.ok((await readFile(resolve(exportedRoot,'big.bin'))).equals(bigFile));
+ await assert.rejects(readFile(resolve(exportedRoot,'.env')));await assert.rejects(readFile(resolve(exportedRoot,'node_modules/x/i.js')));
+ assert.equal((await request(`/sessions/${projectSession.id}/export`,{method:'POST',body:{parent:exportParent,name:'new-app'}})).status,400);
+ assert.equal(await readFile(resolve(exportedRoot,'AGENTS.md'),'utf8'),'# 新專案規範');
+ assert.equal((await request(`/sessions/${projectSession.id}/export`,{method:'POST',auth:false,body:{parent:exportParent,name:'other'}})).status,401);
+ console.log('PASS：匯出只建立新資料夾、略過秘密與相依套件、大檔分段完整、不覆寫既有資料夾');
+ console.log('整合驗證通過。這是可控制的限額模擬，未使用或耗盡真實訂閱額度。');
+
+
+
+} catch(error) { console.error(error.message);console.error(output.slice(-5000));process.exitCode=1; }
+finally { await stop(backend);await stop(runner);await stop(localHost); }
