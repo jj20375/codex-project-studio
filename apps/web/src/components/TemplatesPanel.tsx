@@ -38,7 +38,7 @@ export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */
     finally { setBusy(false); }
   }
   return <>
-    <p className="intro">指定一個參考專案，之後在聊天中依它的結構、命名與 AGENTS.md 規範建立新專案。範本以唯讀方式連接。</p>
+    <p className="intro">選擇要參考的專案資料夾，之後在聊天中依該資料夾的結構、命名與 AGENTS.md 規範建立新專案。範本以唯讀方式連接；工作室本身的規範不會自動套用。</p>
     <div className="feature-layout"><div className="feature-list"><button className="new-feature" onClick={() => edit(null)}><Plus size={17} />新增範本</button>{templates.map(template => <button key={template.id} className={editing?.id === template.id ? 'selected' : ''} onClick={() => edit(template)}><LayoutTemplate size={17} /><span>{template.name}</span></button>)}</div>
       <form className="feature-form" onSubmit={save}>
         <div className="section-label">{editing ? '編輯範本' : '新增範本'}</div>

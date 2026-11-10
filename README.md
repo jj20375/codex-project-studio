@@ -195,6 +195,8 @@ docker compose up -d --build
 
 讓新專案沿用同一套資料夾結構、檔案命名與開發規範。此功能使用上一節的主機檔案服務，請先執行 `node scripts/start-local-files.mjs`。
 
+工作室根目錄的 `AGENTS.md` 規範 Codex Project Studio 本身，不會預設套用到新專案。建立新專案時，系統使用所選範本資料夾中的 `AGENTS.md`；只有明確選擇工作室資料夾作為範本時，才會參考工作室的規範。例如，可以分別登記 React／NestJS 專案與 Vue／Laravel 專案作為範本，建立聊天時選擇需要的技術架構。
+
 1. 準備範本資料夾，根目錄必須有 `AGENTS.md`（給 AI 與開發者的開發規範）。沒有 `AGENTS.md` 的資料夾不能存成範本。
 2. 在「專案範本」頁新增範本，可設定排除樣式，每行一個，例如 `apps/api/src/legacy*`、`docs/**`（`**` 可跨層，`*` 不跨層）。`node_modules`、`.git`、`dist`、`.astro`、`.runtime`、`.env`、`.env.local` 一律排除，被排除的檔案 AI 無法列出或讀取。
 3. 在新聊天畫面點「從『範本名稱』建立新專案」。聊天會以唯讀方式連接範本；Codex 會先讀 `AGENTS.md` 與整棵結構（`local_files` 的 `tree`，最多 6 層、2000 筆），向你確認需求並提出資料夾樹，你同意後才在工作區的 `project/` 建立專案，並寫入 `project/AGENTS.md`。
