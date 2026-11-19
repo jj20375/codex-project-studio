@@ -13,12 +13,14 @@ apps/
   web/      Astro 7 + React 19 單一 island；src/components 放元件與前端工具
   api/      NestJS 11 + Sequelize 控制 API；src/ 平鋪，依責任分檔
   runner/   需要獨立權限的背景執行器（如有）
+packages/
+  studio-kit/ 專案規範檢查工具（studio check），打包成單檔 studio.mjs 放進各專案 .studio/
 scripts/    安裝、設定與主機端輔助腳本（.mjs）
 tests/      node:test 單元測試（*.test.ts）與整合測試（integration.mjs）
 docs/       規劃、規格與驗證紀錄
 ```
 
-- 根目錄 `package.json` 使用 npm workspaces（`apps/*`），統一提供 `build`、`check`、`test`、`dev:*`、`db:migrate` 指令。
+- 根目錄 `package.json` 使用 npm workspaces（`apps/*`、`packages/*`），統一提供 `build`、`check`、`test`、`dev:*`、`db:migrate` 指令。
 - 每個容器服務在 `Dockerfile` 以 multi-stage target 區分，`compose.yaml` 只在 `127.0.0.1` 開放 port。
 
 ## 命名
