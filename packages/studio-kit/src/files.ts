@@ -1,0 +1,121 @@
+/** @file 找專案根目錄、列出與讀取專案檔案、取得 git 變動清單、從專案載入 TypeScript；只讀取，不寫入任何檔案。 */
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import type { ReadResult, Skipped, TypeScriptApi } from './types';
+
+/** 超過此大小的檔案不檢查，避免把產物或資料檔讀進記憶體。 */
+export const maxFileBytes = 1024 * 1024;
+/** 沒有 git 時走訪資料夾預設排除的資料夾名稱（任何層級）。 */
+export const defaultExcludes = ['.git', 'node_modules', 'bin', 'obj', 'dist', 'build', '.venv', '__pycache__', '.astro'];
+
+/** 專案檔案清單。 */
+export interface FileListing {
+  /** 可檢查的檔案，POSIX 相對路徑並排序。 */ files: string[];
+  /** 符號連結或過大的檔案。 */ skipped: Skipped[];
+  /** 是否以 git 列檔；false 代表改為走訪資料夾。 */ git: boolean;
+}
+
+/** 從 start 往上找第一個含 .studio/conventions.json 的資料夾；有 explicit 時只檢查該資料夾。 @param input 起點與 --root 參數。 @returns 專案根目錄或 null。 */
+export function findRoot({ start, explicit }: { start: string; explicit?: string }): string | null {
+  const hasConventions = (path: string) => existsSync(join(path, '.studio', 'conventions.json'));
+  if (explicit) {
+    const root = resolve(start, explicit);
+    return hasConventions(root) ? root : null;
+  }
+  let current = resolve(start);
+  for (;;) {
+    if (hasConventions(current)) return current;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+/** 在專案根目錄執行 git；沒有安裝 git、不是 repo 或指令失敗時回傳 null。 @param input 根目錄與參數。 @returns 標準輸出。 */
+function git({ root, args }: { root: string; args: string[] }): Buffer | null {
+  try {
+    return execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
+  } catch {
+    return null;
+  }
+}
+
+/** 拆開 git -z 輸出。 @param output git 輸出。 @returns 路徑清單。 */
+const splitNul = (output: Buffer) => output.toString('utf8').split('\0').filter(Boolean);
+
+/** 沒有 git 時遞迴走訪，略過預設排除的資料夾；符號連結也列出，由 listFiles 判定為略過。 @param root 專案根目錄。 @returns 相對路徑。 */
+function walk(root: string): string[] {
+  const result: string[] = [];
+  const visit = (directory: string) => {
+    for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
+      const path = directory ? `${directory}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!defaultExcludes.includes(entry.name)) visit(path);
+      } else {
+        result.push(path);
+      }
+    }
+  };
+  visit('');
+  return result;
+}
+
+/** 列出專案檔案：有 git 時遵守 .gitignore 並包含未追蹤檔案，否則走訪資料夾。 @param input 專案根目錄。 @returns 檔案清單。 */
+export function listFiles({ root }: { root: string }): FileListing {
+  const listed = git({ root, args: ['ls-files', '--cached', '--others', '--exclude-standard', '-z'] });
+  const candidates = listed ? [...new Set(splitNul(listed))] : walk(root);
+  const files: string[] = [];
+  const skipped: Skipped[] = [];
+  for (const path of candidates.sort()) {
+    let info;
+    try {
+      info = lstatSync(join(root, path));
+    } catch {
+      continue;
+    }
+    if (info.isSymbolicLink()) skipped.push({ path, reason: '符號連結' });
+    else if (!info.isFile()) continue;
+    else if (info.size > maxFileBytes) skipped.push({ path, reason: '超過 1 MiB' });
+    else files.push(path);
+  }
+  return { files, skipped, git: listed !== null };
+}
+
+/** 建立讀檔函式；含 NUL 位元組的檔案視為二進位檔略過。 @param input 專案根目錄。 @returns 讀檔函式。 */
+export function createReader({ root }: { root: string }): (path: string) => ReadResult {
+  return path => {
+    let buffer: Buffer;
+    try {
+      buffer = readFileSync(join(root, path));
+    } catch {
+      return { skip: '無法讀取' };
+    }
+    if (buffer.includes(0)) return { skip: '含有二進位內容' };
+    return { text: buffer.toString('utf8') };
+  };
+}
+
+/** 取得相對於專案根目錄的變動檔案：git diff HEAD 加上未追蹤檔案。 @param input 專案根目錄。 @returns 變動清單；no-git 表示不是 git repo，all 表示尚無 HEAD、視為全部檔案。 */
+export function changedFiles({ root }: { root: string }): string[] | 'no-git' | 'all' {
+  if (!git({ root, args: ['rev-parse', '--is-inside-work-tree'] })) return 'no-git';
+  if (!git({ root, args: ['rev-parse', '--verify', '--quiet', 'HEAD'] })) return 'all';
+  const diff = git({ root, args: ['diff', '--name-only', '--relative', '-z', 'HEAD'] });
+  const untracked = git({ root, args: ['ls-files', '--others', '--exclude-standard', '-z'] });
+  return [...new Set([...(diff ? splitNul(diff) : []), ...(untracked ? splitNul(untracked) : [])])].sort();
+}
+
+/** 建立從使用者專案載入 TypeScript 的函式，依序嘗試傳入的專案相對資料夾。 @param input 專案根目錄。 @returns 載入函式。 */
+export function typeScriptLoader({ root }: { root: string }): (directories: string[]) => TypeScriptApi | null {
+  return directories => {
+    for (const directory of directories) {
+      try {
+        return createRequire(join(root, directory, 'noop.js'))('typescript') as TypeScriptApi;
+      } catch {
+        // 這個位置找不到，繼續嘗試下一個。
+      }
+    }
+    return null;
+  };
+}
