@@ -41,17 +41,40 @@ export function runCommand({ command, root }: { command: Command; root: string }
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
-    const collect = (chunk: Buffer) => { output = (output + chunk.toString('utf8')).slice(-maxOutput); };
+    // 由串流解碼，避免多位元組字元（如中文）被切在兩個區塊之間而變成亂碼。
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    const collect = (chunk: string) => { output = (output + chunk).slice(-maxOutput); };
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
+    // 子程序在獨立的程序群組中執行，Ctrl-C 與 SIGTERM 不會自動傳給它；收到中斷時先終止子程序樹，再重送訊號讓 studio 以預設行為結束。
+    const interrupt = (signal: NodeJS.Signals) => {
+      if (child.pid) killTree(child.pid);
+      cleanup();
+      process.kill(process.pid, signal);
+    };
+    const onSigint = () => interrupt('SIGINT');
+    const onSigterm = () => interrupt('SIGTERM');
+    process.once('SIGINT', onSigint);
+    process.once('SIGTERM', onSigterm);
+    /** 移除中斷處理器；每個結束路徑都必須呼叫，避免處理器累積。 */
+    function cleanup() {
+      process.removeListener('SIGINT', onSigint);
+      process.removeListener('SIGTERM', onSigterm);
+    }
     const timer = setTimeout(() => {
       timedOut = true;
       if (child.pid) killTree(child.pid);
+      // 逃出程序群組的後代可能一直占住管線使 close 不觸發，因此逾時後直接結束，不等待 close。
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish({ status: 'timeout', exitCode: null });
     }, command.timeoutSeconds * 1000);
     const finish = ({ status, exitCode }: { status: CommandResult['status']; exitCode: number | null }) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      cleanup();
       done({ id: command.id, name: command.name, run: command.run, status, exitCode, durationMs: Math.round(performance.now() - started), outputTail: tail({ text: output, lines: tailLines }) });
     };
     child.on('error', () => finish({ status: 'not-found', exitCode: null }));

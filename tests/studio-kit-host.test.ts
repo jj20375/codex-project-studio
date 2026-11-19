@@ -1,7 +1,7 @@
 /** @file 驗證檔案系統與外部指令外殼：根目錄搜尋、git 與走訪兩種列檔、略過連結與大型檔、變動清單、指令成功、失敗、找不到與逾時。測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -96,4 +96,26 @@ test('--changed 模式只執行標記 changed 的指令', async () => {
   const commands = [command({ id: 'quick', run: `${node} -e "0"`, changed: true }), command({ id: 'full', run: `${node} -e "0"` })];
   assert.deepEqual((await runCommands({ commands, root, changedMode: true })).map(result => result.id), ['quick']);
   assert.deepEqual((await runCommands({ commands, root, changedMode: false })).map(result => result.id), ['quick', 'full']);
+});
+
+test('多位元組字元被切在兩次寫入之間時仍正確解碼', async () => {
+  const root = await folder({});
+  const script = "process.stdout.write(Buffer.from([0xe5])); setTimeout(() => process.stdout.write(Buffer.from([0xbb, 0xba])), 50)";
+  const result = await runCommand({ command: command({ run: `${node} -e ${JSON.stringify(script)}` }), root });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.outputTail, '建');
+});
+
+test('逾時會終止整個子程序樹，包含孫程序', async () => {
+  const root = await folder({});
+  const script = "const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }); require('node:fs').writeFileSync('pid.txt', String(child.pid)); setTimeout(() => {}, 30000)";
+  const result = await runCommand({ command: command({ run: `${node} -e ${JSON.stringify(script)}`, timeoutSeconds: 1 }), root });
+  assert.equal(result.status, 'timeout');
+  const pid = Number(await readFile(join(root, 'pid.txt'), 'utf8'));
+  assert.ok(pid > 0);
+  let alive = true;
+  for (let attempt = 0; attempt < 20 && alive; attempt++) {
+    try { process.kill(pid, 0); await new Promise(resolve => setTimeout(resolve, 100)); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
 });
