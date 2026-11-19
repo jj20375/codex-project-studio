@@ -1,0 +1,137 @@
+/** @file 檢查引擎：解析規範與 lock、串接各規則並套用例外；純函式，檔案清單、讀檔與 TypeScript 載入都由呼叫端注入，Studio 與 CLI 共用。 */
+import { posix } from 'node:path';
+import { checkBoundaries } from './boundaries';
+import { checkDuplicateUi } from './duplicate-ui';
+import { globMatcher } from './glob';
+import { checkFixed, checkLock } from './lock';
+import { checkNaming, directoriesOf } from './naming';
+import { checkContent, checkHeaders } from './text-rules';
+import type { Finding, ReadResult, Skipped, TextOf, TypeScriptApi } from './types';
+import { parseConventions, parseLock, type ConfigError, type Conventions, type Lock, type RuleId } from './validation';
+
+/** 輸出時的規則順序，與設計文件的執行順序一致，讓同一次執行輸出穩定。 */
+export const ruleOrder: readonly RuleId[] = ['lock', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui'];
+/** 工具自己的資料夾，不受檔案層級規則檢查。 */
+const studioDirectory = '.studio/';
+
+/** 引擎輸入。 */
+export interface CheckInput {
+  /** .studio/conventions.json 原文；解析與雜湊都用它。 */ conventionsText: string;
+  /** .studio/lock.json 原文；不存在時為 null。 */ lockText: string | null;
+  /** 專案內全部檔案的 POSIX 相對路徑，已排除 .gitignore 或預設排除清單。 */ files: readonly string[];
+  /** 列檔階段已判定無法檢查的檔案（符號連結、過大）。 */ skipped?: readonly Skipped[];
+  /** 讀取檔案文字；不能檢查時回傳略過原因。 */ read: (path: string) => ReadResult;
+  /** --changed 模式的變動檔案；完整檢查為 null。 */ changed: readonly string[] | null;
+  /** 載入使用者專案的 TypeScript，參數為依序嘗試的專案相對資料夾；找不到回傳 null。 */ loadTypeScript?: (directories: string[]) => TypeScriptApi | null;
+}
+
+/** 引擎輸出；CLI 再加上外部指令結果組成報告。 */
+export interface EngineResult {
+  /** 驗證後的規範；設定錯誤時為 null。 */ conventions: Conventions | null;
+  /** 規範或 lock 的設定錯誤。 */ configErrors: ConfigError[];
+  /** 依規則順序、路徑、行數排序的問題，含已核准的例外。 */ findings: Finding[];
+  /** 無法檢查的檔案。 */ skipped: Skipped[];
+  /** 沒有對應任何問題的例外；--changed 模式一律為空。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
+  /** 需要讓使用者知道的說明，例如略過了哪項檢查。 */ notes: string[];
+  /** 統計數字。 */ summary: { files: number; failed: number; excepted: number; skipped: number; unsupportedImports: number };
+}
+
+/** 檢查必要檔案與資料夾；資料夾須為至少一個檔案的上層。 @param input 必要項目與全部檔案。 @returns 必要項目問題。 */
+export function checkRequired({ required, files }: { required: Conventions['required']; files: ReadonlySet<string> }): Finding[] {
+  const directories = new Set(directoriesOf([...files]));
+  return [
+    ...required.files.filter(path => !files.has(path)).map((path): Finding => ({ rule: 'required', path, message: '缺少規範要求的檔案' })),
+    ...required.directories
+      .filter(path => !directories.has(path.replace(/\/+$/, '')))
+      .map((path): Finding => ({ rule: 'required', path, message: '缺少規範要求的資料夾（資料夾內至少要有一個檔案）' })),
+  ];
+}
+
+/** 比較兩筆問題的輸出順序。 */
+function compareFindings(left: Finding, right: Finding) {
+  return ruleOrder.indexOf(left.rule) - ruleOrder.indexOf(right.rule)
+    || (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
+    || (left.line ?? 0) - (right.line ?? 0)
+    || (left.message < right.message ? -1 : left.message > right.message ? 1 : 0);
+}
+
+/** 設定錯誤時的空結果。 @param configErrors 設定錯誤。 @returns 不含檢查結果的輸出。 */
+function failed(configErrors: ConfigError[]): EngineResult {
+  return { conventions: null, configErrors, findings: [], skipped: [], staleExceptions: [], notes: [], summary: { files: 0, failed: 0, excepted: 0, skipped: 0, unsupportedImports: 0 } };
+}
+
+/** 依規範檢查專案。 @param input 規範、lock、檔案清單與注入的讀檔函式。 @returns 檢查結果。 */
+export function checkProject(input: CheckInput): EngineResult {
+  const parsed = parseConventions(input.conventionsText);
+  if (!parsed.value) return failed(parsed.errors);
+  const conventions = parsed.value;
+  let lock: Lock | null = null;
+  if (input.lockText !== null) {
+    const parsedLock = parseLock(input.lockText);
+    if (!parsedLock.value) return failed(parsedLock.errors);
+    lock = parsedLock.value;
+  }
+
+  const ignored = globMatcher(conventions.ignore);
+  const files = input.files.filter(path => !ignored(path)).sort();
+  const allFiles = new Set(files);
+  /** 略過清單以路徑去重，列檔與讀檔階段都會加入。 */
+  const skipped = new Map<string, string>();
+  for (const entry of input.skipped ?? []) if (!ignored(entry.path)) skipped.set(entry.path, entry.reason);
+  /** 每個檔案只讀一次，多條規則共用。 */
+  const cache = new Map<string, string | undefined>();
+  const text: TextOf = path => {
+    if (cache.has(path)) return cache.get(path);
+    const result = input.read(path);
+    const value = 'text' in result ? result.text : undefined;
+    if ('skip' in result) skipped.set(path, result.skip);
+    cache.set(path, value);
+    return value;
+  };
+  const changed = input.changed ? new Set(input.changed) : null;
+  const checked = files.filter(path => !path.startsWith(studioDirectory) && (!changed || changed.has(path)));
+  const notes: string[] = [];
+
+  const boundaries = checkBoundaries({ conventions, files: checked, allFiles, text });
+  const findings: Finding[] = [
+    ...checkLock({ conventionsText: input.conventionsText, lock }),
+    ...checkRequired({ required: conventions.required, files: allFiles }),
+    ...checkNaming({ rules: conventions.naming, files: checked }),
+    ...checkHeaders({ rules: conventions.headers, files: checked, text }),
+    ...checkContent({ rules: conventions.content, files: checked, text }),
+    ...boundaries.findings,
+    ...checkFixed({ fixed: conventions.fixed, lock, files: allFiles, text }),
+  ];
+
+  const adapter = conventions.adapters['tsx-duplicate-ui'];
+  if (adapter) {
+    const matches = globMatcher(adapter.include);
+    const sources = files.filter(path => !path.startsWith(studioDirectory) && /\.[jt]sx$/.test(path) && matches(path));
+    if (sources.length) {
+      const typescript = input.loadTypeScript?.(['.', posix.dirname(sources[0])]) ?? null;
+      if (typescript) findings.push(...checkDuplicateUi({ adapter, files: sources, text, typescript, changed }));
+      else notes.push('找不到專案的 typescript 套件，已略過重複 UI 檢查（tsx-duplicate-ui）；安裝前端依賴後即可檢查');
+    }
+  }
+
+  const used = new Set<number>();
+  const resolved = findings.map(finding => {
+    const index = conventions.exceptions.findIndex(entry => entry.rule === finding.rule && entry.path === finding.path);
+    if (index < 0) return finding;
+    used.add(index);
+    const { reason, approvedBy } = conventions.exceptions[index];
+    return { ...finding, exception: { reason, approvedBy } };
+  }).sort(compareFindings);
+  const staleExceptions = changed ? [] : conventions.exceptions.filter((_, index) => !used.has(index)).map(({ rule, path }) => ({ rule, path }));
+  const excepted = resolved.filter(finding => finding.exception).length;
+
+  return {
+    conventions,
+    configErrors: [],
+    findings: resolved,
+    skipped: [...skipped].map(([path, reason]) => ({ path, reason })).sort((left, right) => (left.path < right.path ? -1 : 1)),
+    staleExceptions,
+    notes,
+    summary: { files: checked.length, failed: resolved.length - excepted, excepted, skipped: skipped.size, unsupportedImports: boundaries.unsupported },
+  };
+}
