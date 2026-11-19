@@ -8,6 +8,9 @@ import { promisify } from 'node:util';
 import { constants, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { cleanupProject, inspectProject, projectExists } from './project-cleanup.js';
+import { writeBlueprint } from './blueprint-writer.js';
 
 /** 內部共享金鑰，只供 API 與 runner 通訊。 */
 const secret = process.env.RUNNER_SECRET;
@@ -148,6 +151,31 @@ const server = createServer(async (request, response) => {
       const target = resolve(directory, randomUUID() + extension);
       await writeFile(target, bytes, { flag: 'wx' });
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ localPath: target, originalName: name, note: '這是唯讀來源的沙盒副本；修改原檔必須使用 local_files propose 並由使用者確認套用。' })); return;
+    }
+    if (body.method === 'runner/writeBlueprint') {
+      try {
+        const result = await writeBlueprint({ workspace, value: body.params });
+        response.setHeader('Content-Type', 'application/json');
+        response.end(JSON.stringify(result));
+      } catch (error) {
+        const message = error instanceof Error && /^(已有同名檔案：|專案工作區已存在$|找不到有效的專案工作區$)/.test(error.message)
+          ? error.message : '無法在工作區安全產生藍圖檔案';
+        response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message }));
+      }
+      return;
+    }
+    if (body.method === 'runner/inspectProject' || body.method === 'runner/cleanupProject' || body.method === 'runner/projectExists') {
+      const schema = z.object({ sessionId: z.uuid(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+      const params = schema.parse(body.params);
+      if (body.method === 'runner/cleanupProject' && !params.fingerprint) throw new Error('缺少清理確認');
+      try {
+        const result = body.method === 'runner/projectExists' ? { exists: await projectExists({ workspace, sessionId: params.sessionId }) } : body.method === 'runner/inspectProject' ? await inspectProject({ workspace, sessionId: params.sessionId }) : await cleanupProject({ workspace, sessionId: params.sessionId, fingerprint: params.fingerprint! });
+        response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result));
+      } catch (error) {
+        const safe = error instanceof Error && ['此聊天沒有可清理的專案', '工作區路徑無效', '專案內容已變更，請重新檢視清單'].includes(error.message) ? error.message : '無法處理專案清理，請稍後再試';
+        response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: safe }));
+      }
+      return;
     }
     if (body.method === 'runner/generatedImages' || body.method === 'runner/generatedImage') {
       const { threadId, imageId } = body.params ?? {};

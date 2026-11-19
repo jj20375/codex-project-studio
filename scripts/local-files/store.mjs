@@ -97,6 +97,38 @@ export class LocalFiles {
     const hasAgents=await lstat(resolve(root,'AGENTS.md')).then(info=>info.isFile()).catch(()=>false);
     return {root,name:basename(root),hasAgents};
   }
+  /** 封閉的藍圖匯入，只讀已登記根目錄內明列的文字檔，整批受容量限制。 */
+  async blueprintRead({ root, paths, excludes }) {
+    validateExcludes(excludes);
+    if (typeof root !== 'string' || !isAbsolute(root) || !Array.isArray(paths) || !paths.length || paths.length > 200) throw Error('無效的藍圖檔案清單');
+    const info = await lstat(root);
+    const connection = { root, device: info.dev, inode: info.ino, excludes };
+    const files = [];
+    let bytes = 0;
+    for (const path of paths) {
+      if (typeof path !== 'string' || !path.split('/').every(part => /^[a-zA-Z0-9._-]+$/.test(part) && part !== '.' && part !== '..')) throw Error('藍圖路徑無效');
+      try {
+        const target = await this.path(connection, path);
+        const rel = relativePath(root, target);
+        if (rel.split('/').some(part => (part.startsWith('.') && !visible(part)) || /\.(?:pem|key|p12|pfx)$/i.test(part)) || isExcluded(rel, effectiveExcludes(connection))) throw Error('已排除的檔案');
+        const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile() || stat.nlink !== 1 || bytes + stat.size > 640 * 1024) throw Error('檔案超出限制');
+          const buffer = Buffer.alloc(stat.size + 1);
+          const { bytesRead } = await file.read({ buffer });
+          if (bytesRead !== stat.size || (await file.stat()).mtimeMs !== stat.mtimeMs) throw Error('檔案已改變');
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead));
+          if (text.includes('\0')) throw Error('只能匯入文字檔');
+          bytes += bytesRead;
+          files.push({ path, text });
+        } finally { await file.close(); }
+      } catch {
+        throw Error(`無法讀取藍圖檔案 ${path}，請確認檔案存在、未排除、是一般 UTF-8 文字檔且整批不超過 640 KiB`);
+      }
+    }
+    return files;
+  }
   async fingerprint(path) { const info=await lstat(path);if(!info.isFile()||info.isSymbolicLink()||info.nlink>1||info.size>20*1024*1024)throw Error('變更只支援 20 MB 以內、沒有硬連結的一般檔案');return createHash('sha256').update(await readFile(path)).digest('hex'); }
   async propose(input) {
     const connection=this.connection(input);if(connection.mode!=='readwrite')throw Error('此資料夾僅允許讀取');
@@ -178,6 +210,7 @@ export class LocalFiles {
     if(method==='read')return this.read(input);
     if(method==='tree')return this.tree(input);
     if(method==='inspect')return this.inspect(input);
+    if(method==='blueprintRead')return this.blueprintRead(input);
     if(method==='propose')return this.propose(input);
     if(method==='apply')return this.apply(input);
     if(method==='reject'){const plan=this.state.plans.find(row=>row.id===input.planId&&row.sessionId===input.sessionId);if(!plan||plan.state!=='proposed')throw Error('此清單已處理或不存在');plan.state='rejected';await this.save();return plan;}

@@ -1,6 +1,7 @@
 /** @file 以 Sequelize 管理專用 MariaDB 資料庫；模型與 migration 分離，不在服務啟動時修改既有 schema。 */
 import { DataTypes, Model, Sequelize } from 'sequelize';
 import { config } from './config';
+import type { CapabilityLevel } from './capability-catalog';
 /** 不輸出 SQL 或連線密碼。 */
 export const database = new Sequelize(config.DB_NAME, config.DB_USER, config.DB_PASSWORD, { dialect: 'mysql', host: config.DB_HOST, port: config.DB_PORT, logging: false, timezone: '+00:00', pool: { max: 5 } });
 /** MariaDB 的 JSON 可能透過 mysql2 以字串傳回，統一解析。 @param field 欄位名稱。 @returns JSON getter。 */
@@ -11,8 +12,23 @@ export function jsonGetter(field: string) {
     return typeof value === 'string' ? JSON.parse(value) : value;
   };
 }
+/** 建立聊天當下的能力選擇，用來產生指示與追溯新專案採用的規範版本。 */
+export interface SessionSelection {
+  /** 解析當時的能力目錄版本。 */ catalogVersion: string;
+  /** 解析當時的範本設定版本。 */ templateVersion: number;
+  /** 最終啟用的能力代號。 */ capabilities: string[];
+  /** 藍圖建案時鎖定的版本、內容與能力條文；參考範本聊天可省略。 */
+  blueprint?: {
+    /** 專案代號。 */ name: string;
+    /** 架構藍圖版本。 */ version: string;
+    /** 已發布內容的指紋。 */ digest: string;
+    /** 實際採用的能力規範及驗收條文。 */
+    rules: Array<Pick<import('./capability-catalog').Capability, 'id' | 'name' | 'rules' | 'verification'>>;
+  };
+}
 export class Session extends Model {
   /** 由範本建立的新專案聊天；一般聊天為 null。 */ declare templateId: string | null;
+  /** 建立時解析的能力快照；之後範本或目錄改版也不影響此聊天。一般聊天與舊範本聊天為 null。 */ declare selection: SessionSelection | null;
   /** 官方 thread 建立時已註冊本機資料夾工具。 */ declare localFilesEnabled: boolean;
   /** 本機工作階段識別碼。 */ declare id: string;
   /** Codex 原生持久對話識別碼。 */ declare threadId: string | null;
@@ -89,12 +105,14 @@ export class Template extends Model {
   /** 用途說明，顯示於選擇畫面。 */ declare description: string;
   /** 主機上的範本資料夾實際路徑。 */ declare root: string;
   /** 不參考的相對路徑樣式，例如 apps/api/src/legacy*。 */ declare excludes: string[];
+  /** 對能力目錄的覆寫；未列出的能力沿用目錄設定。 */ declare capabilities: Record<string, CapabilityLevel>;
+  /** 能力設定的版本，每次變更遞增，寫入聊天快照。 */ declare version: number;
 }
-export const templateFields = { id: { type: DataTypes.UUID, primaryKey: true }, name: { type: DataTypes.STRING(100), allowNull: false }, description: { type: DataTypes.TEXT, allowNull: false }, root: { type: DataTypes.STRING(1000), allowNull: false }, excludes: { type: DataTypes.JSON, allowNull: false, get: jsonGetter('excludes') } };
+export const templateFields = { id: { type: DataTypes.UUID, primaryKey: true }, name: { type: DataTypes.STRING(100), allowNull: false }, description: { type: DataTypes.TEXT, allowNull: false }, root: { type: DataTypes.STRING(1000), allowNull: false }, excludes: { type: DataTypes.JSON, allowNull: false, get: jsonGetter('excludes') }, capabilities: { type: DataTypes.JSON, allowNull: true, get(this: Model): unknown { /** 舊範本沒有設定，視為全部沿用目錄。 */ const value: unknown = this.getDataValue('capabilities'); return typeof value === 'string' ? JSON.parse(value) ?? {} : value ?? {}; } }, version: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 } };
 Template.init(templateFields, { sequelize: database, tableName: 'templates', timestamps: true });
 /** 模型欄位與 migration 共用，避免初始化與執行時結構漂移。 */
 export const tables = {
-  sessions: { templateId: { type: DataTypes.UUID, allowNull: true }, localFilesEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }, id: { type: DataTypes.UUID, primaryKey: true }, threadId: { type: DataTypes.STRING, allowNull: true }, title: { type: DataTypes.STRING, allowNull: false }, model: { type: DataTypes.STRING, allowNull: false }, effort: { type: DataTypes.STRING, allowNull: false }, usage: { type: DataTypes.JSON, allowNull: true, get: jsonGetter('usage') }, usageBaselinePending: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false } },
+  sessions: { templateId: { type: DataTypes.UUID, allowNull: true }, selection: { type: DataTypes.JSON, allowNull: true, get: jsonGetter('selection') }, localFilesEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }, id: { type: DataTypes.UUID, primaryKey: true }, threadId: { type: DataTypes.STRING, allowNull: true }, title: { type: DataTypes.STRING, allowNull: false }, model: { type: DataTypes.STRING, allowNull: false }, effort: { type: DataTypes.STRING, allowNull: false }, usage: { type: DataTypes.JSON, allowNull: true, get: jsonGetter('usage') }, usageBaselinePending: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false } },
   messages: { id: { type: DataTypes.UUID, primaryKey: true }, sessionId: { type: DataTypes.UUID, allowNull: false }, role: { type: DataTypes.STRING(20), allowNull: false }, text: { type: DataTypes.TEXT('long'), allowNull: false }, attachments: { type: DataTypes.JSON, allowNull: false, get: jsonGetter('attachments') } },
   jobs: { id: { type: DataTypes.UUID, primaryKey: true }, sessionId: { type: DataTypes.UUID, allowNull: false }, prompt: { type: DataTypes.TEXT('long'), allowNull: false }, featurePrompt: { type: DataTypes.TEXT, allowNull: false }, attachments: { type: DataTypes.JSON, allowNull: false, get: jsonGetter('attachments') }, state: { type: DataTypes.STRING(30), allowNull: false }, runAt: { type: DataTypes.DATE(3), allowNull: false }, turnId: { type: DataTypes.STRING, allowNull: true }, attempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 }, detail: { type: DataTypes.TEXT, allowNull: false, defaultValue: '' }, scheduleId: { type: DataTypes.UUID, allowNull: true } },
   features: { id: { type: DataTypes.UUID, primaryKey: true }, name: { type: DataTypes.STRING(100), allowNull: false }, prompt: { type: DataTypes.TEXT, allowNull: false } },

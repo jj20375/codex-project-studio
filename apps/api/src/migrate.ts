@@ -52,6 +52,16 @@ async function migrate() {
     if (!columns.templateId) await query.addColumn('sessions', 'templateId', { type: DataTypes.UUID, allowNull: true });
     await query.bulkInsert('schema_migrations', [{ name: '005_templates' }]);
   }
+  /** 範本的能力設定與版本、聊天的能力快照；既有範本沿用目錄設定，既有聊天沒有快照。 */
+  const capabilitiesApplied = await query.select(null, 'schema_migrations', { where: { name: '006_template_capabilities' } }) as unknown[];
+  if (!capabilitiesApplied.length) {
+    const templateColumns = await query.describeTable('templates');
+    if (!templateColumns.capabilities) await query.addColumn('templates', 'capabilities', { type: DataTypes.JSON, allowNull: true });
+    if (!templateColumns.version) await query.addColumn('templates', 'version', { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 });
+    const sessionColumns = await query.describeTable('sessions');
+    if (!sessionColumns.selection) await query.addColumn('sessions', 'selection', { type: DataTypes.JSON, allowNull: true });
+    await query.bulkInsert('schema_migrations', [{ name: '006_template_capabilities' }]);
+  }
   await database.close();
   console.log('資料庫 migration 完成');
 }

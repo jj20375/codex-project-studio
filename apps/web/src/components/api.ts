@@ -14,6 +14,53 @@ export interface Session {
   /** 官方累積用量；未回傳時為未知。 */ usage: Usage | null;
   /** 最近更新時間。 */ updatedAt: string;
   /** 由範本建立的新專案聊天；一般聊天為 null。 */ templateId: string | null;
+  /** 建立時保存的能力快照；一般聊天與舊範本聊天為 null。 */ selection: { catalogVersion: string; templateVersion: number; capabilities: string[]; blueprint?: { /** 建案代號。 */ name: string; /** 鎖定版。 */ version: string } } | null;
+}
+/** 建立專案時可勾選的一項能力，同時描述導入的規範與驗收方式。 */
+export interface Capability {
+  /** 穩定代號，送回伺服器與寫入專案紀錄。 */ id: string;
+  /** 顯示名稱。 */ name: string;
+  /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。 */ group: 'rules' | 'modules' | 'topology' | 'delivery';
+  /** 必要、預設啟用、選配或不提供。 */ level: 'required' | 'default' | 'optional' | 'off';
+  /** 實際交付程度；只有 ready 代表已有通過驗證的模組。 */ status: 'planned' | 'rules_ready' | 'template_pending' | 'ready';
+  /** 一句話用途說明。 */ summary: string;
+  /** 會被連帶啟用的能力代號。 */ requires: string[];
+  /** 不可同時啟用的能力代號。 */ conflicts: string[];
+  /** 建立專案時導入的規範條文。 */ rules: string[];
+  /** 交付時要回報的驗證項目。 */ verification: string[];
+}
+/** 已發布的架構版本或等待發布的來源清單。 */
+export interface BlueprintVersion {
+  /** 可選用的版本編號。 */ version: string;
+  /** 發布時鎖定的能力目錄版本。 */ catalogVersion: string;
+  /** 發布時鎖定的範本設定版本。 */ templateVersion: number;
+  /** 發布時適用的能力及條文。 */ items: Capability[];
+  /** 該版本的預設勾選。 */ defaults: string[];
+  /** 防止確認前來源被修改。 */ digest: string;
+  /** 預設會建立的標準檔案。 */ files: string[];
+  /** 按能力勾選加入的檔案及版本。 */ modules: Record<string, { version: string; files: string[] }>;
+  /** 專案可用的功能產生器。 */ generators: Array<{ id: string; label: string; sources: string[] }>;
+  /** 團隊核准的例外及其範圍。 */ exceptions: Array<{ rule: string; path: string; reason: string; approvedBy: string }>;
+}
+/** 使用者確認前看到的實際寫入計畫。 */
+export interface BlueprintPlan {
+  /** 綁定畫面所列檔案內容。 */ digest: string;
+  /** 將新增的相對路徑。 */ files: string[];
+  /** 實際套用的模組版本。 */ modules: Array<{ id: string; version: string }>;
+}
+/** 某個範本實際提供的能力與預設勾選。 */
+export interface TemplateCapabilities {
+  /** 能力目錄版本。 */ catalogVersion: string;
+  /** 範本能力設定的版本。 */ templateVersion: number;
+  /** 此範本提供的能力，不含設為不提供的項目。 */ items: Capability[];
+  /** 進入畫面時預先勾選的代號。 */ defaults: string[];
+}
+/** 伺服器的相依解析結果。 */
+export interface Resolution {
+  /** 最終啟用的代號。 */ capabilities: string[];
+  /** 連帶加入的項目與要求它的能力。 */ added: Array<{ id: string; requiredBy: string }>;
+  /** 互斥的成對能力；非空時不能建立。 */ conflicts: Array<{ id: string; with: string }>;
+  /** 此範本無法提供的代號；非空時不能建立。 */ unavailable: string[];
 }
 /** 可重複使用的參考專案。 */
 export interface Template {
@@ -22,6 +69,8 @@ export interface Template {
   /** 用途說明。 */ description: string;
   /** 主機實際路徑。 */ root: string;
   /** 不參考的相對路徑樣式。 */ excludes: string[];
+  /** 對能力目錄的覆寫；未列出的沿用目錄設定。 */ capabilities: Record<string, Capability['level']>;
+  /** 能力設定的版本，每次變更遞增。 */ version: number;
 }
 export interface Message {
   /** 訊息建立時間，用於排列產生的圖片。 */ createdAt: string;

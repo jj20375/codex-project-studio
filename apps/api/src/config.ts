@@ -8,7 +8,7 @@ const environment = z.object({
   ADMIN_PASSWORD: z.string().min(12), SESSION_SECRET: z.string().min(32), RUNNER_SECRET: z.string().min(32),
   RUNNER_URL: z.url().default('http://127.0.0.1:3041'), WEB_ORIGIN: z.url().default('http://localhost:4337'),
   LOCAL_FILES_URL: z.url().default('http://127.0.0.1:3052'), LOCAL_FILES_SECRET: z.string().default(''),
-  API_HOST: z.string().default('127.0.0.1'), API_PORT: z.coerce.number().int().default(3001),
+  API_HOST: z.string().default('127.0.0.1'), API_PORT: z.coerce.number().int().default(5200),
   DATA_DIR: z.string().default('../../.runtime/api'), WORKSPACE_DIR: z.string().default('../../.runtime/workspaces'),
   UPLOAD_DIR: z.string().default('../../.runtime/uploads'), COOKIE_SECURE: z.enum(['true', 'false']).default('false'),
 }).parse(process.env);

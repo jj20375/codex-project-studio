@@ -1,0 +1,25 @@
+{
+  "name": "{{projectName}}",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "check": "npm run format:check && npm run check --workspaces",
+    "build": "npm run build --workspaces",
+    "test": "npm run build --workspace @starter/api && node --test tests/*.test.mjs",
+    "dev:api": "npm run dev --workspace @starter/api",
+    "dev:web": "npm run dev --workspace @starter/web",
+    "format:check": "prettier --check 'apps/**/*.{ts,tsx,mjs,json}' 'tests/**/*.mjs'",
+    "format": "prettier --write 'apps/**/*.{ts,tsx,mjs,json}' 'tests/**/*.mjs'"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "prettier": "3.9.10"
+  }
+}

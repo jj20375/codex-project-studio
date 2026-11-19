@@ -1,11 +1,16 @@
-/** @file 專案範本管理：選擇主機資料夾、設定排除樣式；範本根目錄必須有 AGENTS.md。 */
+/** @file 專案範本管理：選擇主機資料夾、設定排除樣式與各項能力的必要／預設／選配；範本根目錄必須有 AGENTS.md。 */
 import { useState } from 'react';
 import useSWR from 'swr';
 import { FolderOpen, LayoutTemplate, Plus, Save } from 'lucide-react';
-import { api, type Template } from './api';
+import { api, type Capability, type Template } from './api';
+import BlueprintPublishing from './BlueprintPublishing';
+import { groupNames, levelNames, statusNames } from './capabilitySelection';
 
 export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */ report: (message: string) => void }) {
   const { data: templates = [], mutate } = useSWR<Template[]>('/templates', api);
+  const { data: catalog } = useSWR<{ version: string; items: Capability[] }>('/capabilities', api);
+  /** 此範本對能力目錄的覆寫；沒有列出的能力沿用目錄設定。 */
+  const [levels, setLevels] = useState<Record<string, Capability['level']>>({});
   /** 正在編輯的範本；null 表示新增。 */
   const [editing, setEditing] = useState<Template | null>(null);
   /** 範本名稱草稿，送出成功後才寫入資料庫。 */
@@ -19,7 +24,7 @@ export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */
   /** 等待主機視窗或儲存時停用按鈕。 */
   const [busy, setBusy] = useState(false);
   /** 切換範本時同步表單，空白表示新增。 */
-  function edit(template: Template | null) { setEditing(template); setName(template?.name ?? ''); setDescription(template?.description ?? ''); setPath(template?.root ?? ''); setExcludes(template?.excludes.join('\n') ?? ''); }
+  function edit(template: Template | null) { setEditing(template); setName(template?.name ?? ''); setDescription(template?.description ?? ''); setPath(template?.root ?? ''); setExcludes(template?.excludes.join('\n') ?? ''); setLevels(template?.capabilities ?? {}); }
   /** 由主機原生視窗選擇資料夾，避免手動輸入路徑錯誤。 */
   async function pick() {
     setBusy(true);
@@ -31,7 +36,7 @@ export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */
   async function save(event: { preventDefault(): void }) {
     event.preventDefault(); setBusy(true);
     try {
-      const body = JSON.stringify({ name, description, path, excludes: excludes.split('\n').map(line => line.trim()).filter(Boolean) });
+      const body = JSON.stringify({ name, description, path, excludes: excludes.split('\n').map(line => line.trim()).filter(Boolean), capabilities: Object.fromEntries(Object.entries(levels).filter(([id, level]) => catalog?.items.find(item => item.id === id)?.level !== level)) });
       const saved = await api<Template>(editing ? `/templates/${editing.id}` : '/templates', { method: editing ? 'PATCH' : 'POST', body });
       await mutate(); edit(saved);
     } catch (error) { report(error instanceof Error ? error.message : '儲存範本失敗'); }
@@ -48,6 +53,8 @@ export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */
         <button type="button" className="text-button" disabled={busy} onClick={() => void pick()}><FolderOpen size={15} />選擇資料夾</button>
         <label>排除樣式（每行一個）<textarea rows={5} value={excludes} onChange={event => setExcludes(event.target.value)} placeholder={'apps/api/src/legacy*\ndocs/**'} /></label>
         <p className="form-hint">node_modules、.git、dist、.astro、.runtime 與 .env 一律排除。範本根目錄必須有 AGENTS.md。</p>
+        {catalog && <fieldset className="capability-group"><legend>可勾選的能力{editing ? `（設定第 ${editing.version} 版）` : ''}</legend><p className="form-hint">決定從這個範本建立專案時，每項能力是必要、預先勾選、可選或不提供。共同必要規範不能調整；變更後會產生新的設定版本，已建立的聊天不受影響。</p>{groupNames.map(group => catalog.items.filter(item => item.group === group.id).map(item => <label key={item.id} className="capability-level"><span><strong>{item.name}</strong><em className={'capability-status ' + item.status}>{statusNames[item.status]}</em><small>{item.summary}</small></span>{item.level === 'required' ? <em className="capability-note">必要</em> : <select aria-label={`${item.name}的設定`} value={levels[item.id] ?? item.level} onChange={event => setLevels({ ...levels, [item.id]: event.target.value as Capability['level'] })}>{(['required', 'default', 'optional', 'off'] as const).map(level => <option key={level} value={level}>{levelNames[level]}</option>)}</select>}</label>))}</fieldset>}
+        {editing && <BlueprintPublishing key={editing.id} templateId={editing.id} />}
         <button disabled={busy} className="primary-button"><Save size={16} />{busy ? '處理中…' : '儲存範本'}</button>
       </form></div>
   </>;

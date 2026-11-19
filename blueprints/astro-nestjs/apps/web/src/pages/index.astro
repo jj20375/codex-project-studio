@@ -1,0 +1,13 @@
+---
+/** @file 顯示專案首頁並載入服務狀態元件。 */
+import StatusCard from '../components/StatusCard';
+---
+<html lang="zh-Hant">
+  <head><meta charset="utf-8" /><title>{{projectName}}</title></head>
+  <body>
+    <main>
+      <h1>{{projectName}}</h1>
+      <StatusCard client:load />
+    </main>
+  </body>
+</html>

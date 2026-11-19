@@ -1,7 +1,7 @@
 /** @file 檢查範本、建立聊天與匯出輸入的伺服器端驗證。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionInput, exportInput, parse, sessionInput, templateInput } from '../apps/api/src/validation';
+import { createSessionInput, exportInput, parse, resolveInput, sessionInput, templateInput } from '../apps/api/src/validation';
 
 test('建立聊天可帶範本，更新聊天不接受範本欄位', () => {
   const templateId = '7b3a75a4-0787-48c1-821b-61729c7e2238';
@@ -17,4 +17,14 @@ test('範本排除樣式只允許範本內相對路徑，預設值完整', () =>
 test('匯出資料夾名稱與主機服務規則一致', () => {
   assert.equal(parse({ schema: exportInput, value: { parent: '/tmp', name: 'my-app.v2' } }).name, 'my-app.v2');
   for (const name of ['My App', '-x', '../x', '']) assert.throws(() => parse({ schema: exportInput, value: { parent: '/tmp', name } }));
+});
+test('能力勾選與範本能力設定只接受合法代號與設定值', () => {
+  const base = { title: 'a', model: 'm', effort: 'medium', templateId: '7b3a75a4-0787-48c1-821b-61729c7e2238' };
+  assert.deepEqual(parse({ schema: createSessionInput, value: { ...base, capabilities: ['permissions'] } }).capabilities, ['permissions']);
+  for (const capabilities of [['Permissions'], ['../x'], ['a', 'a'], 'permissions']) assert.throws(() => parse({ schema: createSessionInput, value: { ...base, capabilities } }));
+  assert.throws(() => parse({ schema: sessionInput, value: { title: 'a', model: 'm', effort: 'medium', capabilities: [] } }));
+  assert.deepEqual(parse({ schema: templateInput, value: { name: '範本', path: '/tmp/t' } }).capabilities, {});
+  assert.deepEqual(parse({ schema: templateInput, value: { name: '範本', path: '/tmp/t', capabilities: { permissions: 'off' } } }).capabilities, { permissions: 'off' });
+  assert.throws(() => parse({ schema: templateInput, value: { name: '範本', path: '/tmp/t', capabilities: { permissions: 'always' } } }));
+  assert.throws(() => parse({ schema: resolveInput, value: { selected: ['ok'], extra: 1 } }));
 });

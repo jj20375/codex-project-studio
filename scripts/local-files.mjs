@@ -21,7 +21,7 @@ async function pickFolder(){
   const path=selected.stdout.trim();if(!path)throw Error('未選取資料夾');return path;
 }
 /** 範本設定與匯出位置選擇不屬於任何聊天。 */
-const sessionlessMethods=new Set(['inspect','pickPath']);
+const sessionlessMethods=new Set(['inspect','pickPath','blueprintRead']);
 createServer((request,response)=>{
   const supplied=request.headers['x-local-files-secret'];
   if(request.headers.origin||typeof supplied!=='string'||Buffer.byteLength(supplied)!==Buffer.byteLength(secret)||!timingSafeEqual(Buffer.from(supplied),Buffer.from(secret))){response.writeHead(401).end();return;}

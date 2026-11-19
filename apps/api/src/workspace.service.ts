@@ -12,9 +12,14 @@ import { usageDelta } from './usage';
 import { rpc, subscribe } from './runner';
 import { localFiles, localFilesTool } from './local-files';
 import { isQuotaError, quotaRetryAt, type Limits } from './quota';
-import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier } from './validation';
-import { findTemplate } from './templates';
+import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier, cleanupInput } from './validation';
+import { findTemplate, selectionSnapshot } from './templates';
+import { capabilitiesById } from './capability-catalog';
 import { templateInstructions } from './template-instructions';
+import { exportProject } from './project-export';
+import { blueprintFeatureInput, blueprintVersionInput } from './blueprint-validation';
+import { renderBlueprintFeature } from './blueprints';
+import { compareProjectBlueprint, managedProjectInstructions, planProject, projectAudit, sessionBlueprint } from './project-blueprints';
 
 /** 僅使用與此應用相關的官方協定欄位，未知的新增欄位可向前相容。 */
 interface Turn {
@@ -40,6 +45,7 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   /** 停止 runner 事件串流。 */ private readonly abort = new AbortController();
   /** 單機安裝只啟動一個排程器，資料列另以 CAS 避免重複 claim。 */ private timer?: NodeJS.Timeout;
   /** 防止同一程序內兩次 tick 重疊。 */ private ticking = false;
+  /** 防止同一聊天的匯出和清理互相干擾。 */ private readonly projectOperations = new Set<string>();
   /** runner 事件須完成訂閱後才能開始 dispatch，避免漏掉第一個回應。 */ private connected = false;
   /** 保留輪詢檢查時間，避免每秒讀取完整 thread。 */ private lastReconcile = 0;
 
@@ -112,14 +118,118 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
     if (!session) throw new NotFoundException('找不到聊天');
     return { session, messages: await Message.findAll({ where: { sessionId: id }, order: [['createdAt', 'ASC'], ['id', 'ASC']] }), jobs: await Job.findAll({ where: { sessionId: id }, order: [['createdAt', 'ASC']] }) };
   }
+  /** 查詢範本專案是否仍有工作區目錄。 */
+  async projectExists(id: string) {
+    const { session } = await this.session(id);
+    if (!session.templateId) throw new BadRequestException('只有範本專案可使用此功能');
+    return rpc<{ exists: boolean }>({ method: 'runner/projectExists', params: { sessionId: id } });
+  }
+  /** 盤點範本專案的待清理內容，不修改檔案。 */
+  async inspectProject(id: string) {
+    const { session } = await this.session(id);
+    if (!session.templateId) throw new BadRequestException('只有範本專案可使用此功能');
+    try { return await rpc({ method: 'runner/inspectProject', params: { sessionId: id } }); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '無法讀取清理清單'); }
+  }
+  /** 列出鎖定版可產生的功能。 */
+  async projectGenerators(id: string) {
+    const { session } = await this.session(id);
+    const { release } = await sessionBlueprint(session);
+    return release.manifest.generators.map(({ id, label }) => ({ id, label }));
+  }
+  /** 預覽或寫入功能檔案，實際寫入需提供相符的預覽指紋。 */
+  async projectFeature({ id, value }: { id: string; value: unknown }) {
+    const input = parse({ schema: blueprintFeatureInput, value });
+    const { session } = await this.session(id);
+    const { release, name } = await sessionBlueprint(session);
+    const { files, digest } = renderBlueprintFeature({ release, generator: input.generator, name: input.name, projectName: name });
+    if (!input.digest) return { files: files.map(file => file.path), digest };
+    if (digest !== input.digest) throw new ConflictException('功能清單已變更，請重新預覽');
+    if (this.ticking || this.projectOperations.has(id)) throw new ConflictException('任務或專案操作正在進行，請稍後再試');
+    this.ticking = true;
+    this.projectOperations.add(id);
+    try {
+      const latest = await Job.findOne({ where: { sessionId: id }, order: [['createdAt', 'DESC']] });
+      const pending = await Job.count({ where: { sessionId: id, state: { [Op.in]: ['queued', 'dispatching', 'running', 'waiting_quota'] } } });
+      if (pending || latest?.state === 'cancelled') throw new ConflictException('請在任務停止後再產生功能檔案');
+      await rpc({ method: 'runner/writeBlueprint', params: { sessionId: id, files, mode: 'feature' } });
+      this.emit({ type: 'refresh', sessionId: id });
+      return { files: files.map(file => file.path), digest };
+    } catch (error) {
+      if (error instanceof ConflictException) throw error;
+      throw new BadRequestException(error instanceof Error ? error.message : '無法產生功能檔案');
+    } finally { this.ticking = false; this.projectOperations.delete(id); }
+  }
+  /** 檢查專案並回傳可核對的檔案問題。 */
+  async auditProject(id: string) {
+    const { session } = await this.session(id);
+    try { return await projectAudit(session); }
+    catch (error) {
+      if (error instanceof BadRequestException || error instanceof NotFoundException) throw error;
+      throw new BadRequestException('無法完成架構驗收，請確認工作區存在且檔案在檢查上限內');
+    }
+  }
+  /** 查看兩版的差異與可能需要人工合併的檔案。 */
+  async compareBlueprint({ id, version }: { id: string; version: unknown }) {
+    const parsed = parse({ schema: blueprintVersionInput, value: version });
+    const { session } = await this.session(id);
+    try { return await compareProjectBlueprint({ session, version: parsed }); }
+    catch (error) {
+      if (error instanceof BadRequestException || error instanceof NotFoundException) throw error;
+      throw new BadRequestException('無法比較藍圖，請確認工作區存在');
+    }
+  }
+  /** 將專案匯出期間禁止同一聊天的清理。 */
+  async exportProject({ id, value }: { id: string; value: unknown }) {
+    await this.session(id);
+    if (this.projectOperations.has(id)) throw new ConflictException('此專案有其他操作正在進行，請稍後再試');
+    this.projectOperations.add(id);
+    try { return await exportProject({ sessionId: id, value }); }
+    finally { this.projectOperations.delete(id); }
+  }
+  /** 暫停本程序派送，確認無待處理工作並核對盤點後清理。 */
+  async cleanupProject({ id, value }: { id: string; value: unknown }) {
+    const { fingerprint } = parse({ schema: cleanupInput, value });
+    const { session } = await this.session(id);
+    if (!session.templateId) throw new BadRequestException('只有範本專案可使用此功能');
+    if (this.ticking || this.projectOperations.has(id)) throw new ConflictException('任務或專案操作正在進行，請稍後再試');
+    this.ticking = true;
+    this.projectOperations.add(id);
+    try {
+      const jobs = await Job.findAll({ where: { sessionId: id }, order: [['createdAt', 'DESC']] });
+      if (jobs.some(job => ['queued', 'dispatching', 'running', 'waiting_quota'].includes(job.state)) || jobs[0]?.state === 'cancelled') throw new ConflictException('此聊天有未完成或剛取消的任務，請確認任務已停止後再清理');
+      try { return await rpc({ method: 'runner/cleanupProject', params: { sessionId: id, fingerprint } }); }
+      catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '無法清理專案'); }
+    } finally { this.ticking = false; this.projectOperations.delete(id); }
+  }
   /** 建立本機 session；選擇範本時同時以唯讀方式連接範本資料夾。官方 thread 延遲到第一個任務才建立。 @param value 使用者輸入。 @returns 新 session。 */
   async createSession(value: unknown) {
     /** 所有寫入資料先完成邊界驗證。 */
-    const { templateId, ...input } = parse({ schema: createSessionInput, value });
+    const { templateId, capabilities, blueprint, ...input } = parse({ schema: createSessionInput, value });
+    if ((capabilities || blueprint) && !templateId) throw new BadRequestException('能力勾選只適用於從範本建立的聊天');
     await this.checkModel(input);
+    if (blueprint && templateId) {
+      const plan = await planProject({ templateId, ...blueprint, selected: capabilities });
+      if (plan.rendered.digest !== blueprint.digest) throw new ConflictException('建案清單已變更，請重新預覽');
+      const rules = plan.rendered.lock.rules;
+      const selection = {
+        ...plan.selection,
+        blueprint: { name: blueprint.name, version: blueprint.version, digest: plan.release.digest, rules },
+      };
+      const session = await Session.create({ id: randomUUID(), ...input, templateId, selection, usage: null });
+      try {
+        await rpc({ method: 'runner/writeBlueprint', params: { sessionId: session.id, files: plan.rendered.files, mode: 'project' } });
+      } catch (error) {
+        await session.destroy();
+        throw new BadRequestException(error instanceof Error ? error.message : '無法建立藍圖專案');
+      }
+      return session;
+    }
     /** 先確認範本存在，避免建立無法使用的聊天。 */
     const template = templateId ? await findTemplate(templateId) : null;
-    const session = await Session.create({ id: randomUUID(), ...input, templateId: template?.id ?? null, usage: null });
+    /** 由伺服器重新解析相依與衝突並保存快照，之後範本或目錄改版不影響此聊天。 */
+    const selection = template ? selectionSnapshot({ template, selected: capabilities }) : null;
+    const session = await Session.create({ id: randomUUID(), ...input, templateId: template?.id ?? null, selection, usage: null });
     if (template) {
       try { await localFiles({ method: 'connect', input: { sessionId: session.id, path: template.root, mode: 'read', excludes: template.excludes } }); }
       catch (error) { await session.destroy(); throw error; }
@@ -129,11 +239,14 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   /** 找出此聊天連接的範本資料夾並產生指示；連接被中斷時讓任務明確失敗。 @param session 範本聊天。 @returns 附加在開發者指示後的文字。 */
   private async templateBlock(session: Session) {
     if (!session.templateId) return '';
+    if (session.selection?.blueprint) return '\n' + managedProjectInstructions(session.selection);
     const template = await findTemplate(session.templateId);
     const connections = await localFiles<Array<{ id: string; root: string }>>({ method: 'connections', input: { sessionId: session.id } });
     const connection = connections.find(row => row.root === template.root);
     if (!connection) throw new Error('範本資料夾已中斷連接，請從範本重新建立聊天');
-    return '\n' + templateInstructions({ name: template.name, connectionId: connection.id });
+    /** 舊的範本聊天沒有快照，維持原本由對話確認模組的流程。 */
+    const selection = session.selection ? { ...session.selection, capabilities: capabilitiesById(session.selection.capabilities) } : undefined;
+    return '\n' + templateInstructions({ name: template.name, connectionId: connection.id, selection });
   }
   /** 更新聊天模型與名稱，執行中的 turn 維持其原始設定。 @param input ID 與完整欄位。 @returns 更新 session。 */
   async updateSession({ id, value }: { id: string; value: unknown }) {

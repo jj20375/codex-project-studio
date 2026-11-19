@@ -12,11 +12,13 @@ import { OwnerGuard, authenticated, sameSecret, sessionToken, verifyWrite } from
 import { config } from './config';
 import { rpc } from './runner';
 import { localFiles } from './local-files';
-import { listTemplates, saveTemplate } from './templates';
-import { exportProject } from './project-export';
-import { parse } from './validation';
+import { capabilityCatalog, listTemplates, previewSelection, saveTemplate, templateCapabilities } from './templates';
+import { capabilitySelection, identifier, parse } from './validation';
+import { blueprintProjectInput, blueprintVersionInput, publishBlueprintInput } from './blueprint-validation';
+import { describeBlueprint, listBlueprints, loadBlueprint, publishBlueprint, readBlueprintDraft } from './blueprints';
+import { planProject, projectPlanView } from './project-blueprints';
+import { resolveSelection } from './capability-catalog';
 import { Attachment } from './db';
-import { identifier } from './validation';
 import { resolve } from 'node:path';
 import { artifacts, artifactPath, artifactContent, saveAttachments, maxFileSize, extensions } from './files';
 
@@ -77,7 +79,13 @@ export class WorkspaceController {
   /** 主機原生視窗選擇匯出位置。 @param id 聊天 ID。 @returns 選取的路徑。 */
   @Post('sessions/:id/export/pick') async pickExport(@Param('id') id: string) { await this.workspace.session(id); return localFiles({ method: 'pickPath', input: {} }); }
   /** 擁有者確認後才把 project/ 寫入主機的新資料夾。 @param id 聊天 ID。 @param body 匯出位置與名稱。 @returns 匯出紀錄。 */
-  @Post('sessions/:id/export') async exportSession(@Param('id') id: string, @Body() body: unknown) { await this.workspace.session(id); return exportProject({ sessionId: id, value: body }); }
+  @Post('sessions/:id/export') exportSession(@Param('id') id: string, @Body() body: unknown) { return this.workspace.exportProject({ id, value: body }); }
+  /** 查詢專案目錄是否存在以顯示清理入口。 */
+  @Get('sessions/:id/project-exists') projectExists(@Param('id') id: string) { return this.workspace.projectExists(id); }
+  /** 清理前顯示專案清單與容量。 */
+  @Get('sessions/:id/project-cleanup') inspectProject(@Param('id') id: string) { return this.workspace.inspectProject(id); }
+  /** 僅清理使用者已確認的專案副本。 */
+  @Post('sessions/:id/project-cleanup') cleanupProject(@Param('id') id: string, @Body() body: unknown) { return this.workspace.cleanupProject({ id, value: body }); }
   @Get('sessions/:id/local-plans') async localPlans(@Param('id') id: string) { await this.workspace.session(id); return localFiles({ method: 'plans', input: { sessionId: id } }); }
   @Post('sessions/:id/local-plans/:planId/apply') async applyLocalPlan(@Param('id') id: string, @Param('planId') planId: string) { await this.workspace.session(id); parse({schema:identifier,value:planId}); return localFiles({ method: 'apply', input: { sessionId: id, planId } }); }
   @Post('sessions/:id/local-plans/:planId/reject') async rejectLocalPlan(@Param('id') id: string, @Param('planId') planId: string) { await this.workspace.session(id); parse({schema:identifier,value:planId}); return localFiles({ method: 'reject', input: { sessionId: id, planId } }); }
@@ -97,6 +105,47 @@ export class WorkspaceController {
   @Post('templates') createTemplate(@Body() body: unknown) { return saveTemplate({ value: body }); }
   /** 修改範本。 @param id 範本 ID。 @param body 範本表單。 @returns 範本。 */
   @Patch('templates/:id') updateTemplate(@Param('id') id: string, @Body() body: unknown) { return saveTemplate({ id, value: body }); }
+  /** 完整能力目錄，供範本管理頁設定必要、預設與選配。 @returns 目錄版本與項目。 */
+  @Get('capabilities') capabilities() { return capabilityCatalog(); }
+  /** 預覽即將匯入的藍圖版本及檔案。 */
+  @Get('templates/:id/blueprints/draft') async blueprintDraft(@Param('id') id: string) {
+    return describeBlueprint(await readBlueprintDraft(id));
+  }
+  /** 查看已發布且可選用的藍圖版本。 */
+  @Get('templates/:id/blueprints') blueprints(@Param('id') id: string) { return listBlueprints(id); }
+  /** 匯入並發布已預覽的版本。 */
+  @Post('templates/:id/blueprints') publishBlueprint(@Param('id') id: string, @Body() body: unknown) {
+    const { digest } = parse({ schema: publishBlueprintInput, value: body });
+    return publishBlueprint({ id, digest });
+  }
+  /** 用發布時的能力版本解析相依與衝突。 */
+  @Post('templates/:id/blueprints/resolve') async resolveBlueprint(@Param('id') id: string, @Body() body: unknown) {
+    parse({ schema: identifier, value: id });
+    const { version, selected } = parse({ schema: z.object({ version: blueprintVersionInput, selected: capabilitySelection }).strict(), value: body });
+    const { published } = await loadBlueprint({ id, version });
+    return resolveSelection({ selected, items: published.items });
+  }
+  /** 依專案代號與能力產生建案清單。 */
+  @Post('templates/:id/blueprints/plan') async blueprintPlan(@Param('id') id: string, @Body() body: unknown) {
+    const input = parse({ schema: blueprintProjectInput.extend({ selected: capabilitySelection }).strict(), value: body });
+    return projectPlanView(await planProject({ templateId: id, ...input }));
+  }
+  /** 讀取鎖定版本可用的功能產生器。 */
+  @Get('sessions/:id/blueprint/generators') projectGenerators(@Param('id') id: string) { return this.workspace.projectGenerators(id); }
+  /** 預覽功能或確認產生。 */
+  @Post('sessions/:id/blueprint/features') projectFeature(@Param('id') id: string, @Body() body: unknown) {
+    return this.workspace.projectFeature({ id, value: body });
+  }
+  /** 取得最新工作區的靜態驗收結果。 */
+  @Get('sessions/:id/blueprint/audit') projectAudit(@Param('id') id: string) { return this.workspace.auditProject(id); }
+  /** 比較另一個已發布版本與此聊天的工作區。 */
+  @Get('sessions/:id/blueprint/compare') compareBlueprint(@Param('id') id: string, @Query('version') version: unknown) {
+    return this.workspace.compareBlueprint({ id, version });
+  }
+  /** 此範本提供的能力與預設勾選。 @param id 範本 ID。 @returns 能力項目與預設代號。 */
+  @Get('templates/:id/capabilities') templateCapabilities(@Param('id') id: string) { return templateCapabilities(id); }
+  /** 建立前預覽連帶選取與衝突，不寫入資料。 @param id 範本 ID。 @param body 勾選內容。 @returns 解析結果。 */
+  @Post('templates/:id/resolve') resolveCapabilities(@Param('id') id: string, @Body() body: unknown) { return previewSelection({ id, value: body }); }
   /** 列出自然語言建立的排程。 @returns 排程列表。 */
   @Get('schedules') schedules() { return this.workspace.schedules(); }
   /** 手動建立待確認排程，與聊天工具共用驗證。 @param id 聊天 ID。 @param body 排程設定。 @returns 提案。 */

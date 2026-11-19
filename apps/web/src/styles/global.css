@@ -165,3 +165,21 @@ select option { background: var(--panel); color: var(--text); }.send-tools { dis
 .artifact-source { background: var(--sidebar); }
 .composer:focus-within { border-color: #dec58e90; }
 .period-controls button.active, .artifact-modes button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.capability-dialog { text-align: left; }.capability-dialog h2 { font-size: 15px; font-weight: 500; }.capability-group { border: 0; border-top: 1px solid var(--line); padding: 16px 0 6px; margin: 0; min-width: 0; }.capability-group legend { font-size: 11px; color: var(--muted); padding: 0 10px 0 0; }
+.capability-row { display: flex; gap: 11px; align-items: flex-start; padding: 9px 0; font-size: 12px; cursor: pointer; }.capability-row input { margin-top: 3px; accent-color: var(--accent); flex-shrink: 0; }.capability-row input:disabled { cursor: not-allowed; }.capability-row strong, .capability-level strong { font-weight: 500; color: var(--text); }.capability-row small, .capability-level small { display: block; font-size: 10px; color: var(--faint); line-height: 1.8; margin-top: 3px; }
+.capability-status, .capability-note { font-style: normal; font-size: 9px; margin-left: 8px; padding: 2px 6px; border-radius: 5px; border: 1px solid #dec58e20; color: var(--muted); white-space: nowrap; }.capability-status.ready { color: var(--teal); border-color: #dec58e40; }.capability-status.planned { border-style: dashed; }.capability-note { color: var(--accent); border-color: #dec58e40; }
+.capability-alert { border: 1px solid #e0736a70; background: #e0736a14; border-radius: 8px; padding: 10px 14px; margin: 12px 0; font-size: 11px; line-height: 1.9; color: var(--text); }
+.capability-details { margin: 14px 0; font-size: 11px; color: var(--muted); }.capability-details summary { cursor: pointer; color: var(--accent); }.capability-details > div { margin-top: 14px; }.capability-details strong { font-weight: 500; color: var(--text); }.capability-details ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.9; font-size: 10px; }
+.capability-actions { display: flex; justify-content: flex-end; align-items: center; gap: 18px; margin-top: 8px; }.capability-level { display: flex !important; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 0 !important; padding: 10px 0; }.capability-level select { flex-shrink: 0; border: 1px solid #dec58e25; border-radius: 7px; background: #102a3050; color: var(--text); font-size: 11px; padding: 7px 9px; }
+
+/* 藍圖清單的路徑可能較長，窄畫面仍可閱讀。 */
+.blueprint-panel { font-size: 12px; line-height: 1.7; }
+.blueprint-panel label { display: block; margin: 8px 0; }
+.blueprint-panel input, .blueprint-panel select { display: block; max-width: 100%; background: var(--sidebar); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; margin-top: 4px; }
+.blueprint-panel ul { margin: 8px 0; padding-left: 20px; list-style: disc; overflow-wrap: anywhere; }
+.blueprint-panel .capability-group + .capability-group { margin-top: 14px; }
+@media (max-width: 540px) {
+  .topbar:has(.topbar-blueprint) { height: auto; min-height: 58px; padding-block: 8px; align-items: flex-start; }
+  .topbar:has(.topbar-blueprint) .topbar-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .topbar:has(.topbar-blueprint) .sandbox-label { display: none; }
+}
