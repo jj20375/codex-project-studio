@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "aspnet-api",
+  "version": "1.0.0",
+  "description": "ASP.NET Core API 範例規範，測試跨語言檢查；外部指令以 node -e 模擬，不需安裝 .NET SDK",
+  "layers": {
+    "controllers": { "include": "src/Api/Controllers/**/*.cs", "modules": ["MyApp.Api.Controllers*"], "description": "HTTP 端點，只處理請求與回應" },
+    "services": { "include": "src/Application/**/*.cs", "modules": ["MyApp.Application*"], "description": "業務規則" },
+    "infrastructure": { "include": "src/Infrastructure/**/*.cs", "modules": ["MyApp.Infrastructure*"], "description": "資料存取與外部服務" }
+  },
+  "boundaries": [{ "from": "controllers", "forbid": ["infrastructure"], "message": "Controller 只能透過 service 取得資料" }],
+  "required": { "files": ["AGENTS.md", "src/Api/Program.cs"], "directories": ["src/Application", "tests"] },
+  "naming": [
+    { "include": "src/Api/Controllers/**/*.cs", "pattern": "^[A-Z][A-Za-z0-9]*Controller$", "message": "Controller 檔名須為 PascalCase 並以 Controller 結尾" },
+    { "include": "src/**/*.cs", "style": "PascalCase" }
+  ],
+  "headers": [{ "include": "src/**/*.cs", "pattern": "^/// <summary>", "message": "檔案開頭須有 XML 文件註解" }],
+  "content": [{ "include": "src/**/*.cs", "forbid": "Console\\.WriteLine", "message": "請改用 ILogger" }],
+  "fixed": [".editorconfig"],
+  "commands": [
+    { "id": "format", "name": "格式檢查", "run": "node -e \"process.exit(0)\"" },
+    { "id": "build", "name": "建置", "run": "node -e \"process.exit(0)\"" }
+  ],
+  "exceptions": [{ "rule": "naming", "path": "src/Api/Controllers/HealthCheck.cs", "reason": "沿用既有監控路徑", "approvedBy": "工程主管" }]
+}

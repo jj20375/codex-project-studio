@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "name": "astro-nestjs",
+  "version": "1.1.0",
+  "description": "Astro 公開網站加 NestJS API，由 blueprints/astro-nestjs 的 rules 轉寫",
+  "ignore": ["architecture.blueprint.json", "generators/**"],
+  "layers": {
+    "api-controllers": { "include": "apps/api/src/**/*.controller.ts", "description": "HTTP 端點，只處理請求與回應" },
+    "api-repositories": { "include": "**/*.repository.ts", "description": "資料存取" },
+    "web": { "include": ["apps/web/src/**/*.ts", "apps/web/src/**/*.tsx"], "description": "前端畫面與呼叫 API 的工具" },
+    "api": { "include": "apps/api/**", "description": "後端程式" }
+  },
+  "boundaries": [
+    { "from": "api-controllers", "forbid": ["api-repositories"], "message": "Controller 只能透過 service 存取資料" },
+    { "from": "web", "forbid": ["api"], "message": "前端不可直接引用後端程式，請透過 HTTP API" }
+  ],
+  "required": {
+    "files": ["AGENTS.md", "package.json"],
+    "directories": ["apps/api/src/modules", "apps/web/src/components", "apps/web/src/components/ui", "apps/web/src/pages", "tests"]
+  },
+  "naming": [
+    { "include": "apps/api/src/**/*.ts", "style": "kebab-case" },
+    { "include": "apps/web/src/components/**/*.tsx", "style": "PascalCase" },
+    { "include": "apps/web/src/components/**/*.ts", "style": "camelCase" },
+    { "include": "tests/**/*.mjs", "style": "kebab-case" }
+  ],
+  "headers": [
+    { "include": "apps/**/*.{ts,tsx}", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" },
+    { "include": "tests/**/*.mjs", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" }
+  ],
+  "content": [
+    { "include": "apps/**/*.{ts,tsx}", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
+    { "include": "tests/**/*.mjs", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
+    { "include": "apps/**/*.{ts,tsx}", "forbid": "[ \\t]+$", "message": "移除行尾空白" },
+    { "include": "tests/**/*.mjs", "forbid": "[ \\t]+$", "message": "移除行尾空白" }
+  ],
+  "fixed": [".editorconfig", ".prettierrc"],
+  "adapters": { "tsx-duplicate-ui": { "include": ["apps/web/src/**/*.tsx"], "minRepeats": 3 } }
+}
