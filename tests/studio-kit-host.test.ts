@@ -73,6 +73,15 @@ test('變動清單：沒有 git、尚無 HEAD、已有提交三種情況', async
   assert.deepEqual(changedFiles({ root }), ['a.txt', 'c.txt']);
 });
 
+test('git 指令失敗時回傳 git-error，不當成沒有變動', async () => {
+  const root = await folder({ 'a.txt': '1' });
+  git({ cwd: root, args: ['init', '-q'] });
+  git({ cwd: root, args: ['add', '-A'] });
+  git({ cwd: root, args: ['commit', '-qm', 'init'] });
+  await writeFile(join(root, '.git/index'), 'corrupt');
+  assert.equal(changedFiles({ root }), 'git-error');
+});
+
 test('tail 只保留最後幾行', () => {
   assert.equal(tail({ text: 'a\nb\nc\n\n', lines: 2 }), 'b\nc');
 });

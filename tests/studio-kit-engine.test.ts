@@ -6,19 +6,20 @@ import { checkProject, type CheckInput } from '../packages/studio-kit/src/engine
 import { createLock } from '../packages/studio-kit/src/lock';
 
 /** 以記憶體檔案執行引擎；預設附上與規範相符的 lock，測試只需描述規範與檔案。 */
-function run({ conventions, files, changed = null, lock = true, loadTypeScript = () => ts }: {
+function run({ conventions, files, changed = null, lock = true, loadTypeScript = () => ts, skipped }: {
   /** 規範欄位，會補上 schemaVersion、name、version。 */ conventions: Record<string, unknown>;
   /** 專案檔案路徑與內容；內容為 null 代表讀不到。 */ files: Record<string, string | null>;
   /** 變動檔案；null 為完整檢查。 */ changed?: string[] | null;
   /** true 依目前規範產生 lock，false 為沒有 lock，字串為 lock 原文。 */ lock?: boolean | string;
   /** TypeScript 載入函式。 */ loadTypeScript?: CheckInput['loadTypeScript'];
+  /** 列檔階段已略過的檔案（符號連結、過大），不在 files 中。 */ skipped?: CheckInput['skipped'];
 }) {
   const conventionsText = JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', ...conventions });
   const fixed = (conventions.fixed as string[] | undefined) ?? [];
   const fixedTexts = Object.fromEntries(fixed.filter(path => typeof files[path] === 'string').map(path => [path, files[path] as string]));
   const lockText = lock === true ? JSON.stringify(createLock({ conventionsText, fixedTexts, tool: 'test', now: new Date(0) })) : lock === false ? null : lock;
   return checkProject({
-    conventionsText, lockText, files: Object.keys(files), changed, loadTypeScript,
+    conventionsText, lockText, files: Object.keys(files), skipped, changed, loadTypeScript,
     read: path => { const text = files[path]; return typeof text === 'string' ? { text } : { skip: '無法讀取' }; },
   });
 }
@@ -142,4 +143,27 @@ test('檢查沒有執行時，對應的例外不列為過期', () => {
     files: { 'a.ts': null },
   });
   assert.deepEqual(unreadable.staleExceptions, []);
+});
+
+test('列檔略過的檔案（符號連結、過大）仍算存在，不回報缺少必要檔案或資料夾', () => {
+  const result = run({
+    conventions: { required: { files: ['CLAUDE.md'], directories: ['docs'] } },
+    files: { 'a.ts': '' },
+    skipped: [{ path: 'CLAUDE.md', reason: '符號連結' }, { path: 'docs/big.txt', reason: '超過 1 MiB' }],
+  });
+  assert.deepEqual(result.findings, []);
+});
+
+test('固定檔被列檔略過時回報略過原因，而不是缺少固定檔', () => {
+  const result = run({
+    conventions: { fixed: ['big.lock'] },
+    files: { 'a.ts': '' },
+    skipped: [{ path: 'big.lock', reason: '超過 1 MiB' }],
+  });
+  assert.deepEqual(result.findings.map(finding => [finding.rule, finding.path, finding.message]), [['fixed', 'big.lock', '固定檔無法核對（超過 1 MiB）']]);
+});
+
+test('.studio 資料夾內的略過檔案不列入略過清單', () => {
+  const result = run({ conventions: {}, files: { 'a.ts': '' }, skipped: [{ path: '.studio/link', reason: '符號連結' }, { path: 'b.ts', reason: '符號連結' }] });
+  assert.deepEqual(result.skipped, [{ path: 'b.ts', reason: '符號連結' }]);
 });

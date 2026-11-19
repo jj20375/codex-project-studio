@@ -25,8 +25,8 @@ const scriptPatterns = [
 const csharpUsing = /^[ \t]*(?:global[ \t]+)?using[ \t]+(?:static[ \t]+)?(?:[A-Za-z_]\w*[ \t]*=[ \t]*)?([A-Za-z_][\w.]*)[ \t]*;/gm;
 /** Python import a.b, c as d。 */
 const pythonImport = /^[ \t]*import[ \t]+([^\n;]+)/gm;
-/** Python from x import y；第 1 群組為相對層級的點，第 2 群組為模組，第 3 群組為匯入名稱。 */
-const pythonFrom = /^[ \t]*from[ \t]+(\.*)([A-Za-z_][\w.]*)?[ \t]+import[ \t]+\(?([^\n;)]*)/gm;
+/** Python from x import y；第 1 群組為相對層級的點，第 2 群組為模組，第 3 群組為括號內（可跨行）的匯入名稱，第 4 群組為不含括號的同一行匯入名稱。 */
+const pythonFrom = /^[ \t]*from[ \t]+(\.*)([A-Za-z_][\w.]*)?[ \t]+import[ \t]+(?:\(([^)]*)|([^\n;(]*))/gm;
 /** 合法的 Python 識別字或點分模組名稱。 */
 const pythonName = /^[A-Za-z_][\w.]*$/;
 
@@ -133,7 +133,8 @@ export function extractImports({ path, text }: { path: string; text: string }): 
       }
     }
     for (const match of masked.matchAll(pythonFrom)) {
-      const [, dots, module = '', names] = match;
+      const [, dots, module = '', grouped, plain] = match;
+      const names = grouped ?? plain ?? '';
       if (!dots) add({ specifier: module, index: match.index, kind: 'module' });
       else if (module) add({ specifier: dots + module, index: match.index, kind: 'path' });
       else {

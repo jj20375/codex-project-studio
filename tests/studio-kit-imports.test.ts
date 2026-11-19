@@ -80,3 +80,19 @@ test('Python 擷取 import 與 from，相對引用標為 path，忽略註解與�
     ['.models', 4, 'path'], ['..config', 5, 'path'], ['..utils', 5, 'path'],
   ]);
 });
+
+test('Python 括號包住的多行 from import 擷取全部名稱，行數為 from 所在行', () => {
+  const text = [
+    'from .. import (',
+    '    infrastructure,  # 註解',
+    '    services as svc,',
+    ')',
+    'from app.x import (',
+    '    a,',
+    '    b)',
+    'import os',
+  ].join('\n');
+  assert.deepEqual(refs({ path: 'app/a.py', text }), [
+    ['..infrastructure', 1, 'path'], ['..services', 1, 'path'], ['app.x', 5, 'module'], ['os', 8, 'module'],
+  ]);
+});

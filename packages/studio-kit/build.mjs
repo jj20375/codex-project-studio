@@ -19,6 +19,7 @@ export async function buildStudio({ outfile = resolve(here, 'dist/studio.mjs') }
     target: 'node24',
     external: ['typescript'],
     define: { STUDIO_VERSION: JSON.stringify(version) },
+    minify: true,
     legalComments: 'none',
     logLevel: 'warning',
     banner: {

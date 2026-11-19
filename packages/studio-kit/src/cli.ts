@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCommands } from './commands';
 import { checkProject } from './engine';
-import { changedFiles, createReader, findRoot, listFiles, typeScriptLoader } from './files';
+import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, typeScriptLoader } from './files';
 import { conventionsPath, createLock, lockPath } from './lock';
 import { buildReport, exitCodeOf, formatText } from './report';
 import { parseConventions } from './validation';
@@ -53,6 +53,9 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
   const options: CliOptions = { command: 'help', changed: false, json: false, commands: true, debug: false };
   const rest = [...argv];
   let named: string | undefined;
+  /** --help、--version 不論出現的位置都優先於子指令，且不受其他旗標組合限制。 */
+  let help = false;
+  let version = false;
   while (rest.length) {
     const arg = rest.shift() as string;
     if (arg === '--changed') options.changed = true;
@@ -63,11 +66,12 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
       const value = rest.shift();
       if (!value) return { error: '--root 需要指定路徑' };
       options.root = value;
-    } else if (arg === '--version') named ??= 'version';
-    else if (arg === '--help' || arg === '-h') named ??= 'help';
+    } else if (arg === '--version') version = true;
+    else if (arg === '--help' || arg === '-h') help = true;
     else if (!arg.startsWith('-') && !named) named = arg;
     else return { error: `不認得的參數 ${arg}` };
   }
+  if (help || version) return { ...options, command: help ? 'help' : 'version' };
   const command = commandNames.find(name => name === (named ?? 'help'));
   if (!command) return { error: `不認得的指令 ${named}` };
   options.command = command;
@@ -94,6 +98,10 @@ async function runCheck({ root, options, io }: { root: string; options: CliOptio
     const result = changedFiles({ root });
     if (result === 'no-git') {
       io.stderr('--changed 需要 git，這個資料夾不是 git repo\n');
+      return 2;
+    }
+    if (result === 'git-error') {
+      io.stderr('無法取得 git 變動清單，請確認 git 可正常執行\n');
       return 2;
     }
     changed = result === 'all' ? listing.files : result;
@@ -126,16 +134,33 @@ function runLock({ root, io }: { root: string; io: CliIo }): number {
   }
   const fixedTexts: Record<string, string> = {};
   const missing: string[] = [];
+  /** 存在但 check 不會核對內容的固定檔，鎖定它們會讓 lock 與 check 的判斷不一致。 */
+  const unusable: string[] = [];
   for (const path of parsed.value.fixed) {
+    let info;
     try {
-      if (!lstatSync(join(root, path)).isFile()) throw new Error('不是一般檔案');
-      fixedTexts[path] = readFileSync(join(root, path), 'utf8');
+      info = lstatSync(join(root, path));
     } catch {
       missing.push(path);
+      continue;
+    }
+    if (info.isSymbolicLink()) unusable.push(`${path}（符號連結）`);
+    else if (!info.isFile()) missing.push(path);
+    else if (info.size > maxFileBytes) unusable.push(`${path}（超過 1 MiB）`);
+    else {
+      try {
+        fixedTexts[path] = readFileSync(join(root, path), 'utf8');
+      } catch {
+        missing.push(path);
+      }
     }
   }
   if (missing.length) {
     io.stderr(`固定檔不存在，未產生 lock：\n${missing.map(path => `  ${path}`).join('\n')}\n`);
+    return 2;
+  }
+  if (unusable.length) {
+    io.stderr(`固定檔無法鎖定（check 不會核對符號連結與超過 1 MiB 的檔案），未產生 lock：\n${unusable.map(entry => `  ${entry}`).join('\n')}\n`);
     return 2;
   }
   const lock = createLock({ conventionsText, fixedTexts, tool: toolVersion, now: new Date() });

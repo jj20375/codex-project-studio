@@ -97,13 +97,14 @@ export function createReader({ root }: { root: string }): (path: string) => Read
   };
 }
 
-/** 取得相對於專案根目錄的變動檔案：git diff HEAD 加上未追蹤檔案。 @param input 專案根目錄。 @returns 變動清單；no-git 表示不是 git repo，all 表示尚無 HEAD、視為全部檔案。 */
-export function changedFiles({ root }: { root: string }): string[] | 'no-git' | 'all' {
+/** 取得相對於專案根目錄的變動檔案：git diff HEAD 加上未追蹤檔案。 @param input 專案根目錄。 @returns 變動清單；no-git 表示不是 git repo，all 表示尚無 HEAD、視為全部檔案，git-error 表示 git 指令失敗、無法確定變動清單（不可當成沒有變動）。 */
+export function changedFiles({ root }: { root: string }): string[] | 'no-git' | 'all' | 'git-error' {
   if (!git({ root, args: ['rev-parse', '--is-inside-work-tree'] })) return 'no-git';
   if (!git({ root, args: ['rev-parse', '--verify', '--quiet', 'HEAD'] })) return 'all';
   const diff = git({ root, args: ['diff', '--name-only', '--relative', '-z', 'HEAD'] });
   const untracked = git({ root, args: ['ls-files', '--others', '--exclude-standard', '-z'] });
-  return [...new Set([...(diff ? splitNul(diff) : []), ...(untracked ? splitNul(untracked) : [])])].sort();
+  if (!diff || !untracked) return 'git-error';
+  return [...new Set([...splitNul(diff), ...splitNul(untracked)])].sort();
 }
 
 /** 建立從使用者專案載入 TypeScript 的函式，依序嘗試傳入的專案相對資料夾。 @param input 專案根目錄。 @returns 載入函式。 */

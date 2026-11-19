@@ -36,7 +36,7 @@ export interface EngineResult {
   /** 統計數字。 */ summary: { files: number; failed: number; excepted: number; skipped: number; unsupportedImports: number };
 }
 
-/** 檢查必要檔案與資料夾；資料夾須為至少一個檔案的上層。 @param input 必要項目與全部檔案。 @returns 必要項目問題。 */
+/** 檢查必要檔案與資料夾；資料夾須為至少一個檔案的上層。符號連結與過大檔案雖不檢查內容，仍算存在，呼叫端須把它們一併放入 files。 @param input 必要項目與全部（含略過）檔案。 @returns 必要項目問題。 */
 export function checkRequired({ required, files }: { required: Conventions['required']; files: ReadonlySet<string> }): Finding[] {
   const directories = new Set(directoriesOf([...files]));
   return [
@@ -77,7 +77,7 @@ export function checkProject(input: CheckInput): EngineResult {
   const allFiles = new Set(files);
   /** 略過清單以路徑去重，列檔與讀檔階段都會加入。 */
   const skipped = new Map<string, string>();
-  for (const entry of input.skipped ?? []) if (!ignored(entry.path)) skipped.set(entry.path, entry.reason);
+  for (const entry of input.skipped ?? []) if (!ignored(entry.path) && !entry.path.startsWith(studioDirectory)) skipped.set(entry.path, entry.reason);
   /** 每個檔案只讀一次，多條規則共用。 */
   const cache = new Map<string, string | undefined>();
   const text: TextOf = path => {
@@ -95,12 +95,12 @@ export function checkProject(input: CheckInput): EngineResult {
   const boundaries = checkBoundaries({ conventions, files: checked, allFiles, text });
   const findings: Finding[] = [
     ...checkLock({ conventionsText: input.conventionsText, lock }),
-    ...checkRequired({ required: conventions.required, files: allFiles }),
+    ...checkRequired({ required: conventions.required, files: new Set([...allFiles, ...skipped.keys()]) }),
     ...checkNaming({ rules: conventions.naming, files: checked }),
     ...checkHeaders({ rules: conventions.headers, files: checked, text }),
     ...checkContent({ rules: conventions.content, files: checked, text }),
     ...boundaries.findings,
-    ...checkFixed({ fixed: conventions.fixed, lock, files: allFiles, text }),
+    ...checkFixed({ fixed: conventions.fixed, lock, files: allFiles, skipped, text }),
   ];
 
   /** 重複 UI 檢查是否真的執行；沒執行時，該規則的例外不能判定為過期。 */

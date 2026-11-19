@@ -1,12 +1,13 @@
 /** @file 打包 studio.mjs 後在暫存資料夾實際執行，驗證結束碼、文字與 JSON 輸出、lock、--changed、--root 與外部指令。測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
+import { parseArgs } from '../packages/studio-kit/src/cli';
 
 /** 打包後的 CLI 路徑。 */
 let studio = '';
@@ -50,6 +51,20 @@ function git({ cwd, args }: { cwd: string; args: string[] }) {
   execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'ignore' });
 }
 
+test('--help 與 --version 不論位置與其他旗標都優先，其餘錯誤組合仍回報錯誤', () => {
+  const command = (argv: string[]) => { const options = parseArgs(argv); return 'error' in options ? 'error' : options.command; };
+  assert.equal(command(['check', '--help']), 'help');
+  assert.equal(command(['--help', 'check']), 'help');
+  assert.equal(command(['check', '--json', '-h']), 'help');
+  assert.equal(command(['check', '--version']), 'version');
+  assert.equal(command(['--version', 'check', '--changed']), 'version');
+  assert.equal(command(['check', '--version', '--help']), 'help');
+  assert.equal(command(['check']), 'check');
+  assert.equal(command(['lock', '--json']), 'error');
+  assert.equal(command(['--root']), 'error');
+  assert.equal(command(['bogus']), 'error');
+});
+
 test('--version 輸出套件版本，打包檔頭註明工具版本', async () => {
   const { version } = JSON.parse(await readFile('packages/studio-kit/package.json', 'utf8'));
   const result = cli({ cwd: tmpdir(), args: ['--version'] });
@@ -58,6 +73,7 @@ test('--version 輸出套件版本，打包檔頭註明工具版本', async () =
   const [shebang, header] = readFileSync(studio, 'utf8').split('\n');
   assert.equal(shebang, '#!/usr/bin/env node');
   assert.ok(header.includes(`studio ${version}`));
+  assert.ok(statSync(studio).size < 700 * 1024, '打包檔應壓縮到遠低於 1 MiB，才能被 studio 自己的檔案大小上限檢查');
 });
 
 test('找不到規範、未知參數與規範設定錯誤都以結束碼 2 結束，設定錯誤時不執行指令', async () => {
@@ -116,6 +132,16 @@ test('固定檔不存在時拒絕產生 lock', async () => {
   assert.equal(existsSync(join(root, '.studio/lock.json')), false);
 });
 
+test('固定檔是符號連結或超過 1 MiB 時拒絕產生 lock，與 check 的判斷一致', async () => {
+  const root = await project({ conventions: { fixed: ['link.txt', 'big.txt'] }, files: { 'target.txt': 'x', 'big.txt': 'x'.repeat(1024 * 1024 + 1) } });
+  await symlink('target.txt', join(root, 'link.txt'));
+  const result = cli({ cwd: root, args: ['lock'] });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /link\.txt（符號連結）/);
+  assert.match(result.stderr, /big\.txt（超過 1 MiB）/);
+  assert.equal(existsSync(join(root, '.studio/lock.json')), false);
+});
+
 test('外部指令回報成功、失敗、找不到與逾時；--no-commands 略過', async () => {
   const root = await project({ conventions: { commands: [
     { id: 'ok', name: '成功', run: `${node} -e "process.exit(0)"` },
@@ -161,6 +187,10 @@ test('--changed 只檢查 git 變動檔案並只執行標記 changed 的指令�
   assert.deepEqual(report.commands.map((command: { id: string }) => command.id), ['quick']);
   const full = checkJson({ cwd: root, args: ['--no-commands'] });
   assert.deepEqual(full.report.findings.map((finding: { path: string }) => finding.path), ['src/NewName.ts', 'src/OldName.ts']);
+  await writeFile(join(root, '.git/index'), 'corrupt');
+  const broken = cli({ cwd: root, args: ['check', '--changed', '--no-commands'] });
+  assert.equal(broken.status, 2);
+  assert.match(broken.stderr, /無法取得 git 變動清單/);
 });
 
 test('找不到 typescript 時略過重複 UI 檢查並說明原因；--root 可從其他位置指定專案', async () => {

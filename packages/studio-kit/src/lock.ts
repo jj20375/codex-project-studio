@@ -20,12 +20,15 @@ export function checkLock({ conventionsText, lock }: { conventionsText: string; 
   return [];
 }
 
-/** 確認固定檔存在且內容與 lock 紀錄一致；尚未 lock 時只檢查是否存在，避免同一個原因重複回報。 @param input 固定檔清單、lock、專案檔案與讀檔函式。 @returns 固定檔問題。 */
-export function checkFixed({ fixed, lock, files, text }: { fixed: readonly string[]; lock: Lock | null; files: ReadonlySet<string>; text: TextOf }): Finding[] {
+/** 確認固定檔存在且內容與 lock 紀錄一致；尚未 lock 時只檢查是否存在，避免同一個原因重複回報。列檔階段略過的檔案（符號連結、過大）無法核對，回報略過原因而不是缺少。 @param input 固定檔清單、lock、專案檔案、略過清單與讀檔函式。 @returns 固定檔問題。 */
+export function checkFixed({ fixed, lock, files, skipped = new Map(), text }: {
+  fixed: readonly string[]; lock: Lock | null; files: ReadonlySet<string>; skipped?: ReadonlyMap<string, string>; text: TextOf;
+}): Finding[] {
   const findings: Finding[] = [];
   for (const path of fixed) {
     if (!files.has(path)) {
-      findings.push({ rule: 'fixed', path, message: '缺少固定檔' });
+      const reason = skipped.get(path);
+      findings.push({ rule: 'fixed', path, message: reason === undefined ? '缺少固定檔' : `固定檔無法核對（${reason}）` });
       continue;
     }
     const source = text(path);
