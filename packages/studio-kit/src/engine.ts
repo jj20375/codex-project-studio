@@ -103,13 +103,18 @@ export function checkProject(input: CheckInput): EngineResult {
     ...checkFixed({ fixed: conventions.fixed, lock, files: allFiles, text }),
   ];
 
+  /** 重複 UI 檢查是否真的執行；沒執行時，該規則的例外不能判定為過期。 */
+  let duplicateUiRan = false;
   const adapter = conventions.adapters['tsx-duplicate-ui'];
   if (adapter) {
     const matches = globMatcher(adapter.include);
     const sources = files.filter(path => !path.startsWith(studioDirectory) && /\.[jt]sx$/.test(path) && matches(path));
     if (sources.length) {
       const typescript = input.loadTypeScript?.(['.', posix.dirname(sources[0])]) ?? null;
-      if (typescript) findings.push(...checkDuplicateUi({ adapter, files: sources, text, typescript, changed }));
+      if (typescript) {
+        duplicateUiRan = true;
+        findings.push(...checkDuplicateUi({ adapter, files: sources, text, typescript, changed }));
+      }
       else notes.push('找不到專案的 typescript 套件，已略過重複 UI 檢查（tsx-duplicate-ui）；安裝前端依賴後即可檢查');
     }
   }
@@ -122,7 +127,10 @@ export function checkProject(input: CheckInput): EngineResult {
     const { reason, approvedBy } = conventions.exceptions[index];
     return { ...finding, exception: { reason, approvedBy } };
   }).sort(compareFindings);
-  const staleExceptions = changed ? [] : conventions.exceptions.filter((_, index) => !used.has(index)).map(({ rule, path }) => ({ rule, path }));
+  /** 檢查沒有真的執行的例外（檔案被略過、重複 UI 檢查未執行）不判定為過期，避免誤導使用者刪除有效的核准例外。 */
+  const staleExceptions = changed ? [] : conventions.exceptions
+    .filter((entry, index) => !used.has(index) && !skipped.has(entry.path) && (entry.rule !== 'tsx-duplicate-ui' || duplicateUiRan))
+    .map(({ rule, path }) => ({ rule, path }));
   const excepted = resolved.filter(finding => finding.exception).length;
 
   return {

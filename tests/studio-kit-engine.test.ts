@@ -31,7 +31,11 @@ test('規範設定錯誤時不做任何檢查', () => {
 });
 
 test('lock 格式錯誤是設定錯誤；沒有 lock 是 lock 問題', () => {
-  assert.ok(run({ conventions: {}, files: {}, lock: '{}' }).configErrors.every(error => error.path.startsWith('lock.json:')));
+  const invalid = run({ conventions: {}, files: {}, lock: '{}' });
+  assert.ok(invalid.configErrors.length > 0);
+  assert.ok(invalid.configErrors.every(error => error.path.startsWith('lock.json:')));
+  assert.equal(invalid.conventions, null);
+  assert.deepEqual(invalid.findings, []);
   assert.deepEqual(run({ conventions: {}, files: {}, lock: false }).findings.map(finding => finding.rule), ['lock']);
 });
 
@@ -121,4 +125,21 @@ test('重複 UI 使用注入的 TypeScript；找不到時略過並留下說明',
   const missing = run({ conventions, files, loadTypeScript: () => null });
   assert.deepEqual(missing.findings, []);
   assert.ok(missing.notes.some(note => note.includes('typescript')));
+});
+
+test('檢查沒有執行時，對應的例外不列為過期', () => {
+  const exception = { rule: 'tsx-duplicate-ui', path: 'web/Summary.tsx', reason: '沿用既有版面結構', approvedBy: '工程主管' };
+  const adapters = { 'tsx-duplicate-ui': { include: ['web/**/*.tsx'] } };
+  const noTypeScript = run({ conventions: { adapters, exceptions: [exception] }, files: { 'web/Summary.tsx': 'export const S = () => <div />;\n' }, loadTypeScript: () => null });
+  assert.deepEqual(noTypeScript.staleExceptions, []);
+  const ran = run({ conventions: { adapters, exceptions: [exception] }, files: { 'web/Summary.tsx': 'export const S = () => <div />;\n' } });
+  assert.deepEqual(ran.staleExceptions, [{ rule: 'tsx-duplicate-ui', path: 'web/Summary.tsx' }]);
+  const unreadable = run({
+    conventions: {
+      headers: [{ include: '*.ts', pattern: '^x', message: '缺檔頭' }],
+      exceptions: [{ rule: 'headers', path: 'a.ts', reason: '沿用既有檔案格式', approvedBy: '工程主管' }],
+    },
+    files: { 'a.ts': null },
+  });
+  assert.deepEqual(unreadable.staleExceptions, []);
 });
