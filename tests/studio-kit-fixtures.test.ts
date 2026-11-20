@@ -92,3 +92,51 @@ test('ASP.NET Core 範例：跨語言規則可用，例外標為已核准，違�
   assert.match(boundary.message, /MyApp\.Infrastructure\.Data/);
   assert.ok(next.findings.some((finding: { rule: string; line?: number }) => finding.rule === 'content' && finding.line === 8));
 });
+
+test('NestJS 範例：api-module 與 ui-component 產出通過 check，插入可重複執行', async () => {
+  const { outfile } = await buildStudio({ outfile: join(await temp('studio-build-'), 'studio.mjs') });
+  const root = await temp('studio-nest-');
+  await cp('tests/fixtures/studio-kit/nest-recipes', root, { recursive: true });
+  /** 在範例專案執行打包後的 CLI。 @param args 參數。 @returns 結束碼與輸出。 */
+  const run = (args: string[]) => spawnSync(process.execPath, [outfile, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  assert.equal(run(['lock']).status, 0);
+  const created = run(['new', 'api-module', 'customer-orders', '--route', 'orders', '--yes', '--json']);
+  const report = JSON.parse(created.stdout);
+  assert.equal(created.status, 0, created.stdout);
+  assert.deepEqual(report.create, [
+    'apps/api/src/modules/customer-orders/customer-orders.controller.ts',
+    'apps/api/src/modules/customer-orders/customer-orders.service.ts',
+    'apps/api/src/modules/customer-orders/customer-orders.module.ts',
+    'tests/customer-orders.service.test.ts',
+  ]);
+  assert.equal(report.check.ok, true);
+  const appModule = readFileSync(join(root, 'apps/api/src/app.module.ts'), 'utf8');
+  assert.ok(appModule.includes("import { CustomerOrdersModule } from './modules/customer-orders/customer-orders.module';\n// studio:module-imports"));
+  assert.ok(appModule.includes('    StatusModule,\n    CustomerOrdersModule,\n    // studio:module-list'));
+  assert.match(readFileSync(join(root, 'apps/api/src/modules/customer-orders/customer-orders.controller.ts'), 'utf8'), /@Controller\('orders'\)/);
+  assert.equal(run(['new', 'ui-component', 'info-panel', '--yes']).status, 0);
+  assert.equal(run(['check']).status, 0);
+
+  for (const path of report.create) await rm(join(root, path));
+  const again = JSON.parse(run(['new', 'api-module', 'customer-orders', '--route', 'orders', '--yes', '--json']).stdout);
+  assert.deepEqual(again.modify, []);
+  assert.equal(again.skipped.length, 2);
+  assert.equal(readFileSync(join(root, 'apps/api/src/app.module.ts'), 'utf8'), appModule);
+});
+
+test('ASP.NET Core 範例：api-feature 使用專案變數與 enum 條件，產出通過 check', async () => {
+  const { outfile } = await buildStudio({ outfile: join(await temp('studio-build-'), 'studio.mjs') });
+  const root = await temp('studio-aspnet-new-');
+  await cp('tests/fixtures/studio-kit/aspnet-api', root, { recursive: true });
+  /** 在範例專案執行打包後的 CLI。 @param args 參數。 @returns 結束碼與輸出。 */
+  const run = (args: string[]) => spawnSync(process.execPath, [outfile, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  assert.equal(run(['lock']).status, 0);
+  const created = run(['new', 'api-feature', 'payments', '--kind', 'crud', '--yes', '--json']);
+  const report = JSON.parse(created.stdout);
+  assert.equal(created.status, 0, created.stdout);
+  assert.deepEqual(report.create, ['src/Api/Controllers/PaymentsController.cs', 'src/Application/PaymentsService.cs', 'src/Application/PaymentsValidator.cs']);
+  assert.match(readFileSync(join(root, 'src/Api/Controllers/PaymentsController.cs'), 'utf8'), /namespace MyApp\.Api\.Controllers;/);
+  assert.match(readFileSync(join(root, 'src/Api/Program.cs'), 'utf8'), /builder\.Services\.AddScoped<MyApp\.Application\.PaymentsService>\(\);\n\/\/ studio:services/);
+  const check = run(['check']);
+  assert.equal(check.status, 0, check.stdout);
+});

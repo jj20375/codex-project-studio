@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "nest-recipes",
+  "version": "1.0.0",
+  "description": "studio new 範例：NestJS 後端模組與共用 UI 元件",
+  "layers": {
+    "api-controllers": { "include": "apps/api/src/**/*.controller.ts", "description": "HTTP 端點，只處理請求與回應" },
+    "api-repositories": { "include": "**/*.repository.ts", "description": "資料存取" }
+  },
+  "boundaries": [{ "from": "api-controllers", "forbid": ["api-repositories"], "message": "Controller 只能透過 service 存取資料" }],
+  "naming": [
+    { "include": "apps/api/src/**/*.ts", "style": "kebab-case" },
+    { "include": "apps/web/src/components/**/*.tsx", "style": "PascalCase" }
+  ],
+  "headers": [
+    { "include": "apps/**/*.{ts,tsx}", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" },
+    { "include": "tests/**/*.ts", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" }
+  ],
+  "content": [
+    { "include": "apps/**/*.{ts,tsx}", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
+    { "include": "tests/**/*.ts", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
+    { "include": "apps/**/*.{ts,tsx}", "forbid": "[ \\t]+$", "message": "移除行尾空白" },
+    { "include": "tests/**/*.ts", "forbid": "[ \\t]+$", "message": "移除行尾空白" }
+  ]
+}

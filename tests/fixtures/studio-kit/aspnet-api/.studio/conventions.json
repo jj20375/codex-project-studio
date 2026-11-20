@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "name": "aspnet-api",
   "version": "1.0.0",
+  "variables": { "rootNamespace": "MyApp" },
   "description": "ASP.NET Core API 範例規範，測試跨語言檢查；外部指令以 node -e 模擬，不需安裝 .NET SDK",
   "layers": {
     "controllers": { "include": "src/Api/Controllers/**/*.cs", "modules": ["MyApp.Api.Controllers*"], "description": "HTTP 端點，只處理請求與回應" },

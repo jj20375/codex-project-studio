@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "api-feature",
+  "name": "ASP.NET Core API 功能",
+  "description": "建立 Controller 與 Service，並在 Program.cs 註冊相依注入",
+  "params": {
+    "kind": { "type": "enum", "values": ["read", "crud"], "default": "read", "description": "crud 時另外產生輸入檢查類別" }
+  },
+  "files": [
+    { "template": "Controller.cs.tpl", "target": "src/Api/Controllers/{{name.pascal}}Controller.cs" },
+    { "template": "Service.cs.tpl", "target": "src/Application/{{name.pascal}}Service.cs" },
+    { "template": "Validator.cs.tpl", "target": "src/Application/{{name.pascal}}Validator.cs", "when": "kind=crud" }
+  ],
+  "inserts": [
+    { "target": "src/Api/Program.cs", "marker": "studio:services", "text": "builder.Services.AddScoped<{{project.rootNamespace}}.Application.{{name.pascal}}Service>();" }
+  ]
+}

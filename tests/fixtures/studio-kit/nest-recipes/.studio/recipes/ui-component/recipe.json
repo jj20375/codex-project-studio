@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "ui-component",
+  "name": "共用 UI 元件",
+  "description": "在 components/ui 建立可重用元件，頁面只傳入內容",
+  "files": [
+    { "template": "Component.tsx.tpl", "target": "apps/web/src/components/ui/{{name.pascal}}.tsx" }
+  ],
+  "next": ["把重複出現的 {{name.kebab}} 區塊改用 <{{name.pascal}}> 元件"]
+}
