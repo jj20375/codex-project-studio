@@ -178,3 +178,14 @@ test('引擎把 .studio/recipes 的檔案交給 lock 比對', () => {
   const result = checkProject({ conventionsText, lockText, files: Object.keys(files), read, changed: null });
   assert.deepEqual(result.findings.map(finding => [finding.rule, finding.path]), [['lock', '.studio/recipes/a/recipe.json']]);
 });
+
+test('範本不受 ignore 影響：lock 記錄的 .tpl 範本在 ignore 下仍與 check 一致', () => {
+  const conventionsText = JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', ignore: ['**/*.tpl'] });
+  const files: Record<string, string> = { '.studio/recipes/a/x.tpl': 'x\n' };
+  const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts: {}, recipeTexts: files, tool: 'test', now: new Date(0) }));
+  const read = (path: string) => (path in files ? { text: files[path] } : { skip: '無法讀取' });
+  assert.deepEqual(checkProject({ conventionsText, lockText, files: Object.keys(files), read, changed: null }).findings, []);
+  files['.studio/recipes/a/x.tpl'] = 'changed\n';
+  const result = checkProject({ conventionsText, lockText, files: Object.keys(files), read, changed: null });
+  assert.deepEqual(result.findings.map(finding => [finding.rule, finding.path]), [['lock', '.studio/recipes/a/x.tpl']]);
+});

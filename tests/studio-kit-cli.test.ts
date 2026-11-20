@@ -217,3 +217,19 @@ test('lock 記錄範本檔，範本被修改後 check 回報', async () => {
   assert.equal(status, 1);
   assert.deepEqual(report.findings.map((finding: { rule: string; path: string }) => [finding.rule, finding.path]), [['lock', '.studio/recipes/a/x.tpl']]);
 });
+
+test('lock 拒絕二進位或符號連結的範本檔，不寫入 lock.json', async () => {
+  const binary = await project({ conventions: {}, files: { '.studio/recipes/a/recipe.json': '{}\n', '.studio/recipes/a/bin.dat': 'a\0b' } });
+  const refused = cli({ cwd: binary, args: ['lock'] });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /\.studio\/recipes\/a\/bin\.dat（含有二進位內容）/);
+  assert.match(refused.stderr, /未產生 lock/);
+  assert.equal(existsSync(join(binary, '.studio/lock.json')), false);
+
+  const linked = await project({ conventions: {}, files: { '.studio/recipes/a/recipe.json': '{}\n', 'target.txt': 'x\n' } });
+  await symlink('../../../target.txt', join(linked, '.studio/recipes/a/link.tpl'));
+  const refusedLink = cli({ cwd: linked, args: ['lock'] });
+  assert.equal(refusedLink.status, 2);
+  assert.match(refusedLink.stderr, /\.studio\/recipes\/a\/link\.tpl（符號連結）/);
+  assert.equal(existsSync(join(linked, '.studio/lock.json')), false);
+});

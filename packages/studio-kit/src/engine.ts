@@ -91,9 +91,9 @@ export function checkProject(input: CheckInput): EngineResult {
   const changed = input.changed ? new Set(input.changed) : null;
   const checked = files.filter(path => !path.startsWith(studioDirectory) && (!changed || changed.has(path)));
   const notes: string[] = [];
-  /** 範本檔交給 lock 比對；讀不到的範本不放入，會被視為與 lock 不符。 */
+  /** 範本檔交給 lock 比對；範本不可被 ignore 排除（與 studio lock 的認定一致），讀不到的範本不放入，會被視為與 lock 不符。 */
   const recipes = new Map<string, string>();
-  for (const path of files) {
+  for (const path of input.files) {
     if (!path.startsWith(recipesDirectory)) continue;
     const source = text(path);
     if (source !== undefined) recipes.set(path, source);

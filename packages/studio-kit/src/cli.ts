@@ -158,7 +158,13 @@ function runLock({ root, io }: { root: string; io: CliIo }): number {
   /** 範本檔一併鎖定；列檔時略過的範本（符號連結、過大）無法鎖定。 */
   const listing = listFiles({ root });
   const recipeTexts: Record<string, string> = {};
-  for (const path of listing.files) if (path.startsWith(recipesDirectory)) recipeTexts[path] = readFileSync(join(root, path), 'utf8');
+  const read = createReader({ root });
+  for (const path of listing.files) {
+    if (!path.startsWith(recipesDirectory)) continue;
+    const result = read(path);
+    if ('text' in result) recipeTexts[path] = result.text;
+    else unusable.push(`${path}（${result.skip}）`);
+  }
   for (const entry of listing.skipped) if (entry.path.startsWith(recipesDirectory)) unusable.push(`${entry.path}（${entry.reason}）`);
   if (missing.length) {
     io.stderr(`固定檔不存在，未產生 lock：\n${missing.map(path => `  ${path}`).join('\n')}\n`);
