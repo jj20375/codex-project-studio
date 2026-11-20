@@ -1,8 +1,10 @@
-/** @file 找專案根目錄、列出與讀取專案檔案、取得 git 變動清單、從專案載入 TypeScript；只讀取，不寫入任何檔案。 */
+/** @file 找專案根目錄、列出與讀取專案檔案、取得 git 變動清單、從專案載入 TypeScript；不寫入任何檔案，唯一的寫入是 setHooksPath 設定 git 的 core.hooksPath。 */
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { studioHooksPath } from './git-hook';
+import type { HooksPathState } from './sync';
 import type { ReadResult, Skipped, TypeScriptApi } from './types';
 
 /** 超過此大小的檔案不檢查，避免把產物或資料檔讀進記憶體。 */
@@ -119,4 +121,18 @@ export function typeScriptLoader({ root }: { root: string }): (directories: stri
     }
     return null;
   };
+}
+
+/** 查詢 git core.hooksPath 的狀態。 @param input 專案根目錄。 @returns 狀態：不是 git repo、根目錄不是 repo 頂層、未設定或目前的值。 */
+export function readHooksPath({ root }: { root: string }): HooksPathState {
+  const top = git({ root, args: ['rev-parse', '--show-toplevel'] });
+  if (!top) return { kind: 'no-git' };
+  if (realpathSync(top.toString('utf8').trim()) !== realpathSync(root)) return { kind: 'not-top-level' };
+  const value = git({ root, args: ['config', '--get', 'core.hooksPath'] });
+  return value ? { kind: 'value', value: value.toString('utf8').trim() } : { kind: 'unset' };
+}
+
+/** 把 core.hooksPath 設為 .studio/hooks。 @param input 專案根目錄。 @returns 是否成功。 */
+export function setHooksPath({ root }: { root: string }): boolean {
+  return git({ root, args: ['config', 'core.hooksPath', studioHooksPath] }) !== null;
 }

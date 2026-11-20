@@ -2,13 +2,13 @@
 
 /** 解析後的指令列參數。 */
 export interface CliOptions {
-  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'new' | 'version' | 'help';
+  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'new' | 'sync' | 'version' | 'help';
   /** 只檢查 git 變動的檔案。 */ changed: boolean;
   /** 輸出 JSON 報告。 */ json: boolean;
   /** 是否執行規範宣告的外部指令。 */ commands: boolean;
   /** 工具錯誤時輸出堆疊。 */ debug: boolean;
   /** --root 指定的專案根目錄。 */ root?: string;
-  /** new：確認寫入。 */ yes: boolean;
+  /** new、sync：確認寫入。 */ yes: boolean;
   /** new：列出範本。 */ list: boolean;
   /** new：範本代號、功能名稱與範本參數，依出現順序保留。 */ newArgs: string[];
 }

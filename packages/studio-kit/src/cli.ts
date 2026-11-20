@@ -1,4 +1,4 @@
-/** @file studio 指令列：解析參數、讀取規範、呼叫引擎與外部指令並輸出；除 studio lock 寫入 .studio/lock.json、studio new --yes 寫入變更清單中的檔案外不寫任何檔案，錯誤訊息不含堆疊（--debug 除外）。 */
+/** @file studio 指令列：解析參數、讀取規範、呼叫引擎與外部指令並輸出；除 studio lock 寫入 .studio/lock.json、studio new／sync --yes 寫入變更清單中的檔案（sync 另設定 git core.hooksPath）外不寫任何檔案，錯誤訊息不含堆疊（--debug 除外）。 */
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CliIo, CliOptions } from './cli-types';
@@ -9,6 +9,7 @@ import { conventionsPath, createLock, lockPath, recipesDirectory } from './lock'
 import { runNew } from './new-command';
 import { readOptional } from './project-io';
 import { buildReport, exitCodeOf, formatText } from './report';
+import { runSync } from './sync-command';
 import { parseConventions } from './validation';
 import { toolVersion } from './version';
 
@@ -21,10 +22,11 @@ export const helpText = `用法：node .studio/studio.mjs <指令> [選項]
   check            檢查專案是否符合 .studio/conventions.json
   lock             記錄規範檔、固定檔與範本檔的雜湊（由負責人確認規範後執行）
   new              依 .studio/recipes 的範本產生功能骨架（先列出變更，加 --yes 才寫入）
+  sync             依規範產生 AGENTS.md／CLAUDE.md 區塊、Claude Code hook 與 pre-commit（先列出變更，加 --yes 才寫入）
 
 選項：
   --changed        只檢查 git 變動的檔案（check）
-  --json           輸出 JSON 報告（check、new）
+  --json           輸出 JSON 報告（check、new、sync）
   --no-commands    略過規範宣告的外部檢查指令（check）
   --root <path>    指定專案根目錄
   --debug          工具發生錯誤時輸出堆疊
@@ -39,7 +41,7 @@ new 的用法：
 `;
 
 /** 子指令名稱。 */
-const commandNames = ['check', 'lock', 'new', 'version', 'help'] as const;
+const commandNames = ['check', 'lock', 'new', 'sync', 'version', 'help'] as const;
 
 /** 解析指令列參數；未知參數或指令回傳錯誤。new 之後的其他參數保留給範本參數解析。 @param argv 不含 node 與腳本路徑的參數。 @returns 參數或錯誤。 */
 export function parseArgs(argv: readonly string[]): CliOptions | { error: string } {
@@ -72,8 +74,9 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
   if (!command) return { error: `不認得的指令 ${named}` };
   options.command = command;
   if (command !== 'check' && (options.changed || !options.commands)) return { error: '--changed、--no-commands 只能搭配 check 使用' };
-  if (command !== 'check' && command !== 'new' && options.json) return { error: '--json 只能搭配 check 或 new 使用' };
-  if (command !== 'new' && (options.yes || options.list)) return { error: '--yes、--list 只能搭配 new 使用' };
+  if (command !== 'check' && command !== 'new' && command !== 'sync' && options.json) return { error: '--json 只能搭配 check、new 或 sync 使用' };
+  if (command !== 'new' && options.list) return { error: '--list 只能搭配 new 使用' };
+  if (command !== 'new' && command !== 'sync' && options.yes) return { error: '--yes 只能搭配 new 或 sync 使用' };
   return options;
 }
 
@@ -191,6 +194,7 @@ export async function main({ argv, io }: { argv: readonly string[]; io: CliIo })
     }
     if (options.command === 'lock') return runLock({ root, io });
     if (options.command === 'new') return runNew({ root, options, io });
+    if (options.command === 'sync') return runSync({ root, options, io });
     return await runCheck({ root, options, io });
   } catch (error) {
     io.stderr('studio 發生未預期的錯誤，請加上 --debug 重新執行以查看細節\n');
