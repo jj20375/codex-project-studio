@@ -31,6 +31,8 @@
 - `NewReport.recipe` 在範本尚未載入就失敗時為 `null`。
 - 參數代號保留字 `name`、`json`、`root`、`debug`、`yes`、`list`、`help`、`version`、`changed`、`commands`，避免與通用旗標衝突。
 - enum 預設值須在選項內、保留字、參數數量上限在 `parseRecipe` 的關聯檢查中處理，不寫成 zod refine。
+- 範本資料夾內超過 1 MiB（而非 256 KiB）的檔案會被拒絕，這是與既有檢查共用 `listFiles` 的上限。
+- 範本資料夾內的符號連結或過大的檔案會被 `studio lock` 拒絕；在 `new` 中則表現為未核准（lock 不符），而不是另一種範本設定錯誤。
 
 ---
 

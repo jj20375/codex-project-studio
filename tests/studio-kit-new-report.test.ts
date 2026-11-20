@@ -41,11 +41,16 @@ test('文字輸出列出新增、修改、略過、手動、提示，預覽時�
   assert.match(text, /~ 修改  src\/app\.ts（studio:list）/);
   assert.match(text, /= 略過  src\/app\.ts（studio:imports）：內容已存在/);
   assert.match(text, /! 手動  src\/menu\.ts（studio:menu）：找不到標記 studio:menu\n {4}請加入：\n {8}a\n {8}b/);
+  const crlf = formatNewText({ report: { ...newReportFromPlan({ recipe, name: 'orders', params: {}, plan }), manual: [{ path: 'm.ts', marker: 'studio:m', text: 'a\r\nb', reason: 'r' }] }, color: false });
+  assert.ok(!crlf.includes('\r'));
   assert.match(text, /結果：尚未寫入；確認清單後加上 --yes 套用/);
   assert.match(text, /後續：\n {4}- 請新增 migration\n$/);
   assert.ok(!text.includes('\u001b['));
   const failed = formatNewText({ report: emptyNewReport([{ path: '--route', message: '必填參數' }]), color: false });
-  assert.match(failed, /✗ 錯誤  --route\n {4}必填參數\n結果：有 1 個錯誤，未寫入任何檔案\n$/);
+  assert.match(failed, /✗ 錯誤  --route\n {4}必填參數\n結果：有 1 個錯誤\n$/);
+  const written = formatNewText({ report: { ...newReportFromPlan({ recipe, name: 'orders', params: {}, plan }), applied: true, errors: [{ path: '(檢查)', message: '檔案已寫入，但寫入後檢查失敗' }] }, color: false });
+  assert.match(written, /結果：檔案已寫入，但有 1 個錯誤\n/);
+  assert.ok(!written.includes('未寫入任何檔案'));
 });
 
 test('範本清單列出參數用法與預設值；沒有範本時說明', () => {

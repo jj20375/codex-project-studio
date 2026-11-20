@@ -70,10 +70,12 @@ export function formatNewText({ report, color }: { report: NewReport; color: boo
   for (const path of report.create) lines.push(`${green('+')} 新增  ${path}`);
   for (const item of report.modify) lines.push(`${green('~')} 修改  ${item.path}（${item.marker}）`);
   for (const item of report.skipped) lines.push(`${dim('=')} 略過  ${item.path}（${item.marker}）：${item.reason}`);
-  for (const item of report.manual) lines.push(`${yellow('!')} 手動  ${item.path}（${item.marker}）：${item.reason}`, `${indent}請加入：`, ...item.text.split('\n').map(line => indent + indent + line));
+  for (const item of report.manual) lines.push(`${yellow('!')} 手動  ${item.path}（${item.marker}）：${item.reason}`, `${indent}請加入：`, ...item.text.split(/\r?\n/).map(line => indent + indent + line));
   for (const path of report.conflicts) lines.push(`${red('✗')} 衝突  ${path}：檔案已存在`);
   for (const error of report.errors) lines.push(`${red('✗')} 錯誤  ${error.path}`, `${indent}${error.message}`);
-  if (report.errors.length) lines.push(`結果：有 ${report.errors.length} 個錯誤，未寫入任何檔案`);
+  /** 已寫入後才出現的錯誤（檢查例外、部分還原失敗）不能說成未寫入；未寫入時由錯誤訊息自己說明是否已還原。 */
+  if (report.applied && report.errors.length) lines.push(`結果：檔案已寫入，但有 ${report.errors.length} 個錯誤`);
+  else if (report.errors.length) lines.push(`結果：有 ${report.errors.length} 個錯誤`);
   else if (report.applied) lines.push(`結果：已新增 ${report.create.length} 個檔案、插入 ${report.modify.length} 處`);
   else if (report.conflicts.length) lines.push(`結果：有 ${report.conflicts.length} 個檔案已存在，不會寫入任何檔案`);
   else lines.push('結果：尚未寫入；確認清單後加上 --yes 套用');

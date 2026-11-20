@@ -267,6 +267,11 @@ function executeNew({ root, options, io, emit, markWritten }: { root: string; op
 /** 執行 studio new：確認核准、載入範本、解析參數、產生變更清單，加 --yes 時寫入並檢查；讀取或檢查拋出例外時仍以報告回報，不讓 --json 輸出為空。 @param input 專案根目錄、參數與輸入輸出。 @returns 結束碼。 */
 function runNew({ root, options, io }: { root: string; options: CliOptions; io: CliIo }): number {
   const emit = (report: NewReport) => {
+    /** new --list 一律輸出 { recipes, errors }（--json）或範本清單；提前失敗時 recipes 為空。 */
+    if (options.list) {
+      io.stdout(options.json ? `${JSON.stringify({ recipes: [], errors: report.errors }, null, 2)}\n` : formatRecipeList({ entries: [], errors: report.errors }));
+      return exitCodeOfNew({ report, yes: false });
+    }
     io.stdout(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatNewText({ report, color: io.color }));
     return exitCodeOfNew({ report, yes: options.yes });
   };

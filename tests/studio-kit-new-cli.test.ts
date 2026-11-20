@@ -138,6 +138,19 @@ test('範本在 lock 之後被修改時拒絕產生，check 也回報', async ()
   assert.ok(check.findings.some((finding: { rule: string; path: string }) => finding.rule === 'lock' && finding.path === '.studio/recipes/widget/widget.ts.tpl'));
 });
 
+test('new --list 在範本未核准時仍輸出 { recipes, errors } 並以結束碼 2 結束', async () => {
+  const root = await project();
+  await writeFile(join(root, '.studio/recipes/widget/widget.ts.tpl'), 'changed\n');
+  const json = cli({ cwd: root, args: ['new', '--list', '--json'] });
+  assert.equal(json.status, 2);
+  const parsed = JSON.parse(json.stdout);
+  assert.deepEqual(parsed.recipes, []);
+  assert.ok(parsed.errors.length > 0);
+  const text = cli({ cwd: root, args: ['new', '--list'] });
+  assert.equal(text.status, 2);
+  assert.match(text.stdout, /✗ 範本設定錯誤  \.studio\/recipes\/widget\/widget\.ts\.tpl/);
+});
+
 test('參數錯誤、名稱錯誤、範本不存在與缺少參數都以結束碼 2 回報', async () => {
   const root = await project();
   const paths = (args: string[]) => {
