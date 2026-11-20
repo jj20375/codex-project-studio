@@ -61,3 +61,37 @@ test('pre-commit 腳本檢查暫存區', () => {
   assert.ok(preCommitScript.startsWith('#!/bin/sh\n'));
   assert.ok(preCommitScript.endsWith('exec node .studio/studio.mjs check --staged\n'));
 });
+
+test('根層的 reason 鍵不會被誤判為解析失敗', () => {
+  const merged = mergeClaudeSettings('{"reason":"x","permissions":{}}');
+  assert.equal(merged.status, 'update');
+  const value = JSON.parse(textOf(merged));
+  assert.equal(value.reason, 'x');
+  assert.deepEqual(value.permissions, {});
+  assert.equal(claudeSettingsIsCurrent(textOf(merged)), true);
+  assert.deepEqual(mergeClaudeSettings(textOf(merged)), { status: 'unchanged', text: textOf(merged) });
+});
+
+test('已是最新的設定加上根層 reason 鍵仍為最新', () => {
+  const current = JSON.parse(textOf(mergeClaudeSettings(null)));
+  current.reason = 'x';
+  const text = JSON.stringify(current, null, 2);
+  assert.equal(claudeSettingsIsCurrent(text), true);
+  assert.deepEqual(mergeClaudeSettings(text), { status: 'unchanged', text });
+});
+
+test('同一項目內混有使用者 hook 時只移除 studio 的 hook，保留使用者 hook 並附加應有項目', () => {
+  const existing = JSON.stringify({
+    hooks: {
+      PostToolUse: [
+        { matcher: 'Edit', hooks: [{ type: 'command', command: 'echo u' }, { type: 'command', command: 'node .studio/studio.mjs hook claude-post-edit' }] },
+      ],
+    },
+  });
+  const merged = mergeClaudeSettings(existing);
+  assert.equal(merged.status, 'update');
+  const entries = studioHookEntries();
+  assert.deepEqual(JSON.parse(textOf(merged)).hooks.PostToolUse, [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'echo u' }] }, entries.PostToolUse]);
+  assert.equal(claudeSettingsIsCurrent(existing), false);
+  assert.deepEqual(mergeClaudeSettings(textOf(merged)), { status: 'unchanged', text: textOf(merged) });
+});
