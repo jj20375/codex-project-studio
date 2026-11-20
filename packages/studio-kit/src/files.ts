@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { studioHooksPath } from './git-hook';
-import type { HooksPathState } from './sync';
+import type { HooksPathState, SyncTargetInfo } from './sync';
 import type { ReadResult, Skipped, TypeScriptApi } from './types';
 
 /** 超過此大小的檔案不檢查，避免把產物或資料檔讀進記憶體。 */
@@ -123,13 +123,51 @@ export function typeScriptLoader({ root }: { root: string }): (directories: stri
   };
 }
 
-/** 查詢 git core.hooksPath 的狀態。 @param input 專案根目錄。 @returns 狀態：不是 git repo、根目錄不是 repo 頂層、未設定或目前的值。 */
+/** 列出 git 預設 hook 資料夾中實際使用的 hook（排除 git init 附帶的 .sample）；設定 core.hooksPath 後它們不會再執行。 @param input 專案根目錄。 @returns 排序後的 hook 名稱；資料夾不存在時為空。 */
+function existingGitHooks({ root }: { root: string }): string[] {
+  const output = git({ root, args: ['rev-parse', '--git-path', 'hooks'] });
+  if (!output) return [];
+  try {
+    return readdirSync(resolve(root, output.toString('utf8').trim()), { withFileTypes: true })
+      .filter(entry => entry.isFile() && !entry.name.endsWith('.sample'))
+      .map(entry => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** 查詢 git core.hooksPath 的狀態。 @param input 專案根目錄。 @returns 狀態：不是 git repo、根目錄不是 repo 頂層、未設定（另分出 .git/hooks 已有 hook 的情況）或目前的值。 */
 export function readHooksPath({ root }: { root: string }): HooksPathState {
   const top = git({ root, args: ['rev-parse', '--show-toplevel'] });
   if (!top) return { kind: 'no-git' };
   if (realpathSync(top.toString('utf8').trim()) !== realpathSync(root)) return { kind: 'not-top-level' };
   const value = git({ root, args: ['config', '--get', 'core.hooksPath'] });
-  return value ? { kind: 'value', value: value.toString('utf8').trim() } : { kind: 'unset' };
+  if (value) return { kind: 'value', value: value.toString('utf8').trim() };
+  const hooks = existingGitHooks({ root });
+  return hooks.length ? { kind: 'existing-hooks', hooks } : { kind: 'unset' };
+}
+
+/** 建立查詢 sync 目標檔案系統事實的函式：存在但不是一般檔案的回報原因，CLAUDE.md 符號連結的實際位置與 AGENTS.md 相同時標記為連到 AGENTS.md。只讀取。 @param input 專案根目錄。 @returns 查詢函式。 */
+export function syncTargetInspector({ root }: { root: string }): (path: string) => SyncTargetInfo {
+  return path => {
+    let info;
+    try {
+      info = lstatSync(join(root, path));
+    } catch {
+      return { unusable: null, linksToAgents: false };
+    }
+    if (info.isFile()) return { unusable: null, linksToAgents: false };
+    let linksToAgents = false;
+    if (info.isSymbolicLink() && path !== 'AGENTS.md') {
+      try {
+        linksToAgents = realpathSync(join(root, path)) === realpathSync(join(root, 'AGENTS.md'));
+      } catch {
+        // 連結失效或 AGENTS.md 不存在，視為一般的符號連結。
+      }
+    }
+    return { unusable: '是符號連結或非一般檔案', linksToAgents };
+  };
 }
 
 /** 把 core.hooksPath 設為 .studio/hooks。 @param input 專案根目錄。 @returns 是否成功。 */

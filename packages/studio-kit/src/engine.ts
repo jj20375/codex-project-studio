@@ -6,7 +6,7 @@ import { globMatcher } from './glob';
 import { checkFixed, checkLock, recipesDirectory } from './lock';
 import { checkNaming, directoriesOf } from './naming';
 import { loadAllRecipes } from './recipes';
-import { syncFindings } from './sync';
+import { syncFindings, type SyncTargetInfo } from './sync';
 import { checkContent, checkHeaders } from './text-rules';
 import type { Finding, ReadResult, Skipped, TextOf, TypeScriptApi } from './types';
 import { parseConventions, parseLock, type ConfigError, type Conventions, type Lock, type RuleId } from './validation';
@@ -25,6 +25,7 @@ export interface CheckInput {
   /** 讀取檔案文字；不能檢查時回傳略過原因。 */ read: (path: string) => ReadResult;
   /** --changed 模式的變動檔案；完整檢查為 null。 */ changed: readonly string[] | null;
   /** 載入使用者專案的 TypeScript，參數為依序嘗試的專案相對資料夾；找不到回傳 null。 */ loadTypeScript?: (directories: string[]) => TypeScriptApi | null;
+  /** sync 目標的檔案系統事實（是否為符號連結、CLAUDE.md 是否連到 AGENTS.md）；未提供時視為一般檔案。讀檔會跟隨符號連結，沒有它就無法分辨。 */ syncTargetInfo?: (path: string) => SyncTargetInfo;
 }
 
 /** 引擎輸出；CLI 再加上外部指令結果組成報告。 */
@@ -110,7 +111,7 @@ export function checkProject(input: CheckInput): EngineResult {
   const boundaries = checkBoundaries({ conventions, files: checked, allFiles, text });
   const findings: Finding[] = [
     ...checkLock({ conventionsText: input.conventionsText, lock, recipes }),
-    ...syncFindings({ conventions, recipes: loadedRecipes, readText: readSyncTarget }),
+    ...syncFindings({ conventions, recipes: loadedRecipes, readText: readSyncTarget, targetInfo: input.syncTargetInfo }),
     ...checkRequired({ required: conventions.required, files: new Set([...allFiles, ...skipped.keys()]) }),
     ...checkNaming({ rules: conventions.naming, files: checked }),
     ...checkHeaders({ rules: conventions.headers, files: checked, text }),

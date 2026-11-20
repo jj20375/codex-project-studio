@@ -1,12 +1,14 @@
-/** @file 打包 studio.mjs 後在暫存專案實際執行 sync：未啟用、預覽不寫入、寫入與冪等、保留手寫內容、git hooksPath、未核准、改規範後 check 回報過期。測試只操作暫存資料夾。 */
+/** @file 打包 studio.mjs 後在暫存專案實際執行 sync：未啟用、預覽不寫入、寫入與冪等、保留手寫內容、git hooksPath（含既有 .git/hooks）、符號連結、未核准、改規範後 check 回報過期。測試只操作暫存資料夾，並隔離開發者的 git 設定。 */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
+import { lacksExecBit } from '../packages/studio-kit/src/sync-command';
+import { isolatedEnv } from './studio-kit-test-env';
 
 /** 打包後的 CLI 路徑。 */
 let studio = '';
@@ -21,12 +23,12 @@ after(async () => { await Promise.all(temps.map(path => rm(path, { recursive: tr
 
 /** 執行打包後的 CLI。 @param input 工作目錄與參數。 @returns 結束碼與輸出。 */
 function cli({ cwd, args }: { cwd: string; args: string[] }) {
-  const result = spawnSync(process.execPath, [studio, ...args], { cwd, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  const result = spawnSync(process.execPath, [studio, ...args], { cwd, encoding: 'utf8', env: isolatedEnv() });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 /** 以固定身分執行 git。 @param input 工作目錄與參數。 @returns 標準輸出。 */
 function git({ cwd, args }: { cwd: string; args: string[] }) {
-  return execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  return execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: isolatedEnv() });
 }
 /** 建立已 lock 的暫存專案。 @param input 規範欄位、其他檔案與是否初始化 git。 @returns 專案根目錄。 */
 async function project({ conventions, files = {}, repo = false }: { conventions: Record<string, unknown>; files?: Record<string, string>; repo?: boolean }) {
@@ -127,6 +129,40 @@ test('AGENTS.md 是符號連結時改為手動處理：不寫入連結與目標�
   assert.equal(readFileSync(join(root, 'REAL.md'), 'utf8'), '# 真正的檔案\n');
   assert.ok(existsSync(join(root, 'CLAUDE.md')));
   assert.ok(existsSync(join(root, '.studio/hooks/pre-commit')));
+  /** sync 無法管理的目標，check 要說明怎麼處理，而不是一直要求執行 sync。 */
+  const check = cli({ cwd: root, args: ['check', '--json'] });
+  assert.equal(check.status, 1);
+  assert.deepEqual(JSON.parse(check.stdout).findings.map((finding: { rule: string; path: string; message: string }) => [finding.rule, finding.path, finding.message]), [
+    ['sync', 'AGENTS.md', 'AGENTS.md 是符號連結或非一般檔案，studio sync 無法管理；請改為一般檔案，或在 conventions.json 的 sync 關閉此項（例如 "agents": false）'],
+  ]);
+  assert.match(cli({ cwd: root, args: ['sync'] }).stdout, /結果：有 1 項需要手動處理\n$/);
+});
+
+test('CLAUDE.md 連結到 AGENTS.md：sync 視為已是最新、不動連結，check 通過', async () => {
+  const root = await project({ conventions: { sync: {} }, files: { 'AGENTS.md': '# 團隊說明\n' } });
+  await symlink('AGENTS.md', join(root, 'CLAUDE.md'));
+  const applied = cli({ cwd: root, args: ['sync', '--yes'] });
+  assert.equal(applied.status, 0, applied.stdout);
+  assert.ok(lstatSync(join(root, 'CLAUDE.md')).isSymbolicLink());
+  const preview = syncJson({ cwd: root });
+  assert.deepEqual(preview.report.targets.map((item: { target: string; status: string; reason?: string }) => [item.target, item.status, item.reason]), [
+    ['agents', 'unchanged', undefined], ['claude', 'unchanged', 'CLAUDE.md 連結到 AGENTS.md'], ['claudeHooks', 'unchanged', undefined], ['gitHook', 'unchanged', undefined], ['hooksPath', 'skipped', '不是 git repo'],
+  ]);
+  const check = cli({ cwd: root, args: ['check'] });
+  assert.equal(check.status, 0, check.stdout);
+});
+
+test('git repo：.git/hooks 已有 hook 時不設定 core.hooksPath，改為手動處理', async () => {
+  const root = await project({ conventions: { sync: {} }, repo: true });
+  writeFileSync(join(root, '.git/hooks/pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  assert.match(cli({ cwd: root, args: ['sync'] }).stdout, /結果：尚未寫入，另有 1 項需要手動處理；確認清單後加上 --yes 套用\n$/);
+  const { status, report } = syncJson({ cwd: root, args: ['--yes'] });
+  assert.equal(status, 0);
+  const hooksPath = report.targets.find((item: { target: string }) => item.target === 'hooksPath');
+  assert.equal(hooksPath.status, 'manual');
+  assert.match(hooksPath.reason, /^\.git\/hooks 已有 pre-push；設定 core\.hooksPath 會停用它們/);
+  assert.equal(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: root, env: isolatedEnv() }).status, 1);
+  assert.match(cli({ cwd: root, args: ['sync'] }).stdout, /結果：有 1 項需要手動處理\n$/);
 });
 
 test('pre-commit 失去執行權限：預覽列為更新，--yes 補回權限', async () => {
@@ -141,4 +177,13 @@ test('pre-commit 失去執行權限：預覽列為更新，--yes 補回權限', 
   assert.equal(syncJson({ cwd: root, args: ['--yes'] }).status, 0);
   assert.ok(statSync(hook).mode & 0o111);
   assert.ok(syncJson({ cwd: root }).report.targets.every((item: { status: string }) => item.status === 'unchanged' || item.status === 'skipped'));
+});
+
+test('lacksExecBit：Windows 沒有執行權限位元，一律視為不需補權限，避免 sync 永遠回報更新', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-exec-'));
+  temps.push(root);
+  writeFileSync(join(root, 'hook'), '', { mode: 0o644 });
+  assert.equal(lacksExecBit({ root, path: 'hook', platform: 'linux' }), true);
+  assert.equal(lacksExecBit({ root, path: 'hook', platform: 'win32' }), false);
+  assert.equal(lacksExecBit({ root, path: 'missing', platform: 'linux' }), false);
 });

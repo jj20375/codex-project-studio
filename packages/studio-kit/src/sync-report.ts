@@ -32,9 +32,12 @@ export function formatSyncText({ report, color }: { report: SyncReport; color: b
   for (const item of report.targets) lines.push(`${statusLabels[item.status]}  ${item.path}${item.reason ? `：${item.reason}` : ''}`);
   for (const error of report.errors) lines.push(`${red('✗')} 錯誤  ${error.path}`, `${indent}${error.message}`);
   const pending = report.targets.filter(item => item.status === 'create' || item.status === 'update').length;
+  /** 需要手動處理的項目不是「最新」，結果行要提醒，避免使用者以為已完成。 */
+  const manual = report.targets.filter(item => item.status === 'manual').length;
+  const also = manual ? `，另有 ${manual} 項需要手動處理` : '';
   if (report.errors.length) lines.push(`結果：有 ${report.errors.length} 個錯誤`);
-  else if (!pending) lines.push('結果：全部已是最新');
-  else if (report.applied) lines.push(`結果：已套用 ${pending} 項變更`);
-  else lines.push('結果：尚未寫入；確認清單後加上 --yes 套用');
+  else if (!pending) lines.push(manual ? `結果：有 ${manual} 項需要手動處理` : '結果：全部已是最新');
+  else if (report.applied) lines.push(`結果：已套用 ${pending} 項變更${also}`);
+  else lines.push(`結果：尚未寫入${also}；確認清單後加上 --yes 套用`);
   return `${lines.join('\n')}\n`;
 }

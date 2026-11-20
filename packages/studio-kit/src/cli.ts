@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { CliIo, CliOptions } from './cli-types';
 import { runCommands } from './commands';
 import { checkProject } from './engine';
-import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, stagedFiles, typeScriptLoader } from './files';
+import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, stagedFiles, syncTargetInspector, typeScriptLoader } from './files';
 import { hookNames, runHook, type HookName } from './hook-command';
 import { conventionsPath, createLock, lockPath, recipesDirectory } from './lock';
 import { runNew } from './new-command';
@@ -126,6 +126,7 @@ async function runCheck({ root, options, io }: { root: string; options: CliOptio
     read: createReader({ root }),
     changed,
     loadTypeScript: typeScriptLoader({ root }),
+    syncTargetInfo: syncTargetInspector({ root }),
   });
   if (!listing.git) result.notes.unshift('未使用 git，已走訪資料夾並套用預設排除清單');
   const commands = result.conventions && options.commands
@@ -197,7 +198,8 @@ export async function main({ argv, io }: { argv: readonly string[]; io: CliIo })
   const options = parseArgs(argv);
   if ('error' in options) {
     io.stderr(`${options.error}\n\n${helpText}`);
-    return 2;
+    /** hook 由 Claude Code 呼叫，結束碼 2 會擋下 AI；參數錯誤屬工具錯誤，以 1 回報不擋。 */
+    return argv[0] === 'hook' ? 1 : 2;
   }
   if (options.command === 'version') {
     io.stdout(`${toolVersion}\n`);

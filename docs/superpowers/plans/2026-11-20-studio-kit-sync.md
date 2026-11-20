@@ -32,6 +32,10 @@
 - 範本參數說明沿用 `new --list` 的格式；把該格式抽成 `new-report.ts` 的 `describeParam` 供兩處共用。
 - `CliIo` 增加選填的 `readStdin`，供 hook 讀取 Claude Code 傳入的 JSON。
 - `CliOptions`、`CliIo` 移到 `cli-types.ts`，`cli.ts` 再匯出，避免 `new-command.ts`／`sync-command.ts` 與 `cli.ts` 互相引用。
+- pre-commit 逐位元組比對，不正規化 CRLF：CRLF 會讓 shebang 失效、git 無法執行，因此 CRLF 內容在 sync 列為更新、在 check 回報過期。
+- core.hooksPath 未設定但 `.git/hooks` 已有非 `.sample` 的 hook（如 git-lfs 的 pre-push）時，sync 不設定 hooksPath，改列為需要手動處理並說明，因為設定後這些 hook 會停止執行。
+- sync 目標是符號連結或非一般檔案時，check 回報「無法管理，請改為一般檔案或關閉該項」，而不是要求執行 sync；CLAUDE.md 是指向本專案 AGENTS.md 的符號連結時視為已滿足（Claude Code 會直接讀到 AGENTS.md）。檔案系統事實由 `files.ts` 的 `syncTargetInspector` 查詢，經 `CheckInput.syncTargetInfo` 注入引擎。
+- Node 版本不足或 hook 參數錯誤時，`hook` 以結束碼 1（工具錯誤、不擋）結束，避免擋下每次編輯或讓 Stop 無限重試。
 
 ---
 

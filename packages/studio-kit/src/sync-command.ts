@@ -3,17 +3,18 @@ import { chmodSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { applyPlan } from './apply';
 import type { CliIo, CliOptions } from './cli-types';
-import { createReader, listFiles, readHooksPath, setHooksPath } from './files';
+import { createReader, listFiles, readHooksPath, setHooksPath, syncTargetInspector } from './files';
 import { preCommitPath } from './git-hook';
 import { conventionsPath, recipesDirectory } from './lock';
-import { approvalErrors, pathExists, readRegularFile } from './project-io';
+import { approvalErrors, readRegularFile } from './project-io';
 import { loadAllRecipes } from './recipes';
 import { exitCodeOfSync, formatSyncText, type SyncReport } from './sync-report';
 import { hooksPathLabel, planSync } from './sync';
 import { parseConventions, type ConfigError } from './validation';
 
-/** 檔案是否缺少任何執行權限位元；讀不到時視為不需要補權限。 @param input 專案根目錄與相對路徑。 @returns 是否缺少執行權限。 */
-function lacksExecBit({ root, path }: { root: string; path: string }): boolean {
+/** 檔案是否缺少任何執行權限位元；讀不到時視為不需要補權限。Windows 沒有執行權限位元（stat 的結果與 chmod 無關），一律回傳 false，否則 sync 永遠列為更新。 @param input 專案根目錄、相對路徑，以及作業系統（測試用，預設為目前平台）。 @returns 是否缺少執行權限。 */
+export function lacksExecBit({ root, path, platform = process.platform }: { root: string; path: string; platform?: NodeJS.Platform }): boolean {
+  if (platform === 'win32') return false;
   try {
     return (statSync(join(root, path)).mode & 0o111) === 0;
   } catch {
@@ -49,7 +50,7 @@ export function runSync({ root, options, io }: { root: string; options: CliOptio
       recipes,
       readText: path => readRegularFile({ root, path }),
       hooksPath: readHooksPath({ root }),
-      unusable: path => (pathExists({ root, path }) && readRegularFile({ root, path }) === null ? '是符號連結或非一般檔案，請手動處理' : null),
+      targetInfo: syncTargetInspector({ root }),
     });
     if (!plan) return emit({ enabled: false, targets: [], applied: false, errors: [] });
     /** 內容已是最新但失去執行權限的 pre-commit，改列為更新（只補權限）。 */

@@ -1,9 +1,9 @@
-/** @file 驗證 sync 變更清單（各目標狀態、開關、hooksPath 各情況、保留手寫內容）與過期偵測，以及引擎的 sync 規則。 */
+/** @file 驗證 sync 變更清單（各目標狀態、開關、hooksPath 各情況、保留手寫內容、符號連結與 CRLF）與過期偵測，以及引擎的 sync 規則。 */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkProject } from '../packages/studio-kit/src/engine';
 import { createLock } from '../packages/studio-kit/src/lock';
-import { planSync, syncFindings, type HooksPathState } from '../packages/studio-kit/src/sync';
+import { planSync, syncFindings, type HooksPathState, type SyncTargetInfo } from '../packages/studio-kit/src/sync';
 import { parseConventions, type Conventions } from '../packages/studio-kit/src/validation';
 
 /** 解析測試用規範。 @param value 規範欄位。 @returns 規範。 */
@@ -53,14 +53,60 @@ test('個別關閉、保留手寫內容、hooksPath 的其他情況', () => {
   assert.equal(planSync({ conventions, recipes: [], readText: () => null, hooksPath: { kind: 'not-top-level' } })?.targets.at(-1)?.status, 'manual');
 });
 
-test('unusable 回報原因的路徑改為手動處理，不產生新增或修改', () => {
+/** 讓指定路徑回報「不是一般檔案」的 targetInfo。 @param paths 不可用的路徑。 @returns targetInfo。 */
+const blockedAt = (...paths: string[]) => (path: string): SyncTargetInfo => ({ unusable: paths.includes(path) ? '是符號連結或非一般檔案' : null, linksToAgents: false });
+
+test('targetInfo 回報不可用的路徑改為手動處理，不產生新增或修改，原因說明如何處理', () => {
   const conventions = conventionsOf({ sync: {} });
-  const plan = planSync({ conventions, recipes: [], readText: () => null, hooksPath: unset, unusable: path => (path === 'AGENTS.md' || path === '.studio/hooks/pre-commit' ? '不是一般檔案' : null) });
+  const plan = planSync({ conventions, recipes: [], readText: () => null, hooksPath: unset, targetInfo: blockedAt('AGENTS.md', '.studio/hooks/pre-commit') });
   assert.deepEqual(plan?.targets.map(item => [item.target, item.status, item.reason]), [
-    ['agents', 'manual', '不是一般檔案'], ['claude', 'create', undefined], ['claudeHooks', 'create', undefined], ['gitHook', 'manual', '不是一般檔案'], ['hooksPath', 'create', undefined],
+    ['agents', 'manual', '是符號連結或非一般檔案，studio sync 無法管理；請改為一般檔案，或在 conventions.json 的 sync 關閉此項（例如 "agents": false）'],
+    ['claude', 'create', undefined], ['claudeHooks', 'create', undefined],
+    ['gitHook', 'manual', '是符號連結或非一般檔案，studio sync 無法管理；請改為一般檔案，或在 conventions.json 的 sync 關閉此項（例如 "gitHook": false）'],
+    ['hooksPath', 'create', undefined],
   ]);
   assert.deepEqual(plan?.create.map(file => file.path), ['CLAUDE.md', '.claude/settings.json']);
   assert.deepEqual(plan?.edits, []);
+});
+
+test('過期偵測：不可用的目標回報可行的處理方式，不再要求執行 studio sync', () => {
+  const conventions = conventionsOf({ sync: { claudeHooks: false, gitHook: false } });
+  /** 符號連結的目標檔內容是最新的，也不能算通過，因為 sync 無法維護它。 */
+  const findings = syncFindings({ conventions, recipes: [], readText: () => null, targetInfo: blockedAt('AGENTS.md') });
+  assert.deepEqual(findings.map(finding => [finding.path, finding.message]), [
+    ['AGENTS.md', 'AGENTS.md 是符號連結或非一般檔案，studio sync 無法管理；請改為一般檔案，或在 conventions.json 的 sync 關閉此項（例如 "agents": false）'],
+    ['CLAUDE.md', 'studio 規範區塊已過期，請執行 studio sync'],
+  ]);
+});
+
+test('CLAUDE.md 連結到 AGENTS.md 視為已滿足：sync 列為已是最新，check 不回報', () => {
+  const conventions = conventionsOf({ sync: { claudeHooks: false, gitHook: false } });
+  const agents = planSync({ conventions, recipes: [], readText: () => null, hooksPath: unset })?.create[0].text ?? '';
+  const files = new Map([['AGENTS.md', agents], ['CLAUDE.md', agents]]);
+  const targetInfo = (path: string): SyncTargetInfo => (path === 'CLAUDE.md' ? { unusable: '是符號連結或非一般檔案', linksToAgents: true } : { unusable: null, linksToAgents: false });
+  const plan = planSync({ conventions, recipes: [], readText: reader(files), hooksPath: unset, targetInfo });
+  assert.deepEqual(plan?.targets.map(item => [item.target, item.status, item.reason]), [['agents', 'unchanged', undefined], ['claude', 'unchanged', 'CLAUDE.md 連結到 AGENTS.md']]);
+  assert.deepEqual([plan?.create, plan?.edits], [[], []]);
+  assert.deepEqual(syncFindings({ conventions, recipes: [], readText: reader(files), targetInfo }), []);
+});
+
+test('pre-commit 逐位元組比對：CRLF 換行讓 shebang 失效，列為更新並回報過期', () => {
+  const conventions = conventionsOf({ sync: { agents: false, claude: false, claudeHooks: false } });
+  const script = planSync({ conventions, recipes: [], readText: () => null, hooksPath: unset })?.create[0].text ?? '';
+  const crlf = new Map([['.studio/hooks/pre-commit', script.replace(/\n/g, '\r\n')]]);
+  const plan = planSync({ conventions, recipes: [], readText: reader(crlf), hooksPath: unset });
+  assert.equal(plan?.targets[0].status, 'update');
+  assert.deepEqual(plan?.edits.map(edit => [edit.path, edit.after]), [['.studio/hooks/pre-commit', script]]);
+  assert.deepEqual(syncFindings({ conventions, recipes: [], readText: reader(crlf) }).map(finding => finding.path), ['.studio/hooks/pre-commit']);
+  assert.deepEqual(syncFindings({ conventions, recipes: [], readText: reader(new Map([['.studio/hooks/pre-commit', script]])) }), []);
+});
+
+test('.git/hooks 已有 hook 時不設定 core.hooksPath，改為手動處理並說明原因', () => {
+  const conventions = conventionsOf({ sync: {} });
+  const plan = planSync({ conventions, recipes: [], readText: () => null, hooksPath: { kind: 'existing-hooks', hooks: ['pre-push', 'post-checkout'] } });
+  const hooksPath = plan?.targets.find(item => item.target === 'hooksPath');
+  assert.equal(hooksPath?.status, 'manual');
+  assert.equal(hooksPath?.reason, '.git/hooks 已有 pre-push、post-checkout；設定 core.hooksPath 會停用它們。請把這些 hook 複製到 .studio/hooks 後手動執行 git config core.hooksPath .studio/hooks，或在既有 pre-commit 加入 node .studio/studio.mjs check --staged');
 });
 
 test('過期偵測列出每個過期的目標', () => {
@@ -96,4 +142,14 @@ test('引擎直接讀取 sync 目標：不在列檔清單也能比對，讀不�
   const unreadable = checkProject({ conventionsText, lockText, files: ['AGENTS.md'], read: () => ({ skip: '檔案過大' }), changed: null });
   assert.deepEqual(unreadable.findings.map(finding => [finding.rule, finding.path]), [['sync', 'AGENTS.md']]);
   assert.deepEqual(unreadable.skipped, []);
+});
+
+test('引擎把 syncTargetInfo 交給 sync 規則：符號連結的目標即使內容最新也回報無法管理', () => {
+  const settings = { claude: false, claudeHooks: false, gitHook: false };
+  const conventionsText = JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', sync: settings });
+  const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts: {}, tool: 'test', now: new Date(0) }));
+  const current = planSync({ conventions: conventionsOf({ sync: settings }), recipes: [], readText: () => null, hooksPath: unset })?.create[0].text ?? '';
+  const result = checkProject({ conventionsText, lockText, files: [], read: () => ({ text: current }), changed: null, syncTargetInfo: blockedAt('AGENTS.md') });
+  assert.deepEqual(result.findings.map(finding => [finding.rule, finding.path]), [['sync', 'AGENTS.md']]);
+  assert.match(result.findings[0].message, /無法管理/);
 });

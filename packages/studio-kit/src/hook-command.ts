@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CliIo } from './cli-types';
 import { runCommands } from './commands';
 import { checkProject, type EngineResult } from './engine';
-import { changedFiles, createReader, findRoot, listFiles, typeScriptLoader } from './files';
+import { changedFiles, createReader, findRoot, listFiles, syncTargetInspector, typeScriptLoader } from './files';
 import { conventionsPath, lockPath } from './lock';
 import { readOptional } from './project-io';
 import { buildReport, exitCodeOf, formatText, ruleLabels } from './report';
@@ -29,6 +29,7 @@ function runEngine({ root, changed }: { root: string; changed: string[] | null }
     read: createReader({ root }),
     changed,
     loadTypeScript: typeScriptLoader({ root }),
+    syncTargetInfo: syncTargetInspector({ root }),
   });
 }
 
@@ -37,7 +38,7 @@ function postEdit({ root, input, io }: { root: string; input: ClaudeHookInput; i
   const filePath = input.tool_input?.file_path;
   if (!filePath) return 0;
   const target = relative(root, resolve(input.cwd ?? root, filePath)).split(sep).join('/');
-  if (!target || target.startsWith('..') || isAbsolute(target) || target === '.studio' || target.startsWith('.studio/')) return 0;
+  if (!target || target === '..' || target.startsWith('../') || isAbsolute(target) || target === '.studio' || target.startsWith('.studio/')) return 0;
   const result = runEngine({ root, changed: [target] });
   if (result.configErrors.length) {
     io.stderr(`studio：規範設定有誤，請告知負責人：\n${result.configErrors.map(error => `  ${error.path}：${error.message}`).join('\n')}\n`);
@@ -61,7 +62,8 @@ async function stop({ root, input, io }: { root: string; input: ClaudeHookInput;
     else if (result === 'all') changed = listing.files;
   }
   const result = runEngine({ root, changed });
-  const commands = result.conventions && changed ? await runCommands({ commands: result.conventions.commands, root, changedMode: true }) : [];
+  /** 沒有任何變動時不執行外部指令，避免每次結束回合都跑一輪無關的檢查。 */
+  const commands = result.conventions && changed?.length ? await runCommands({ commands: result.conventions.commands, root, changedMode: true }) : [];
   const report = buildReport({ result, commands, mode: changed ? 'changed' : 'full', toolVersion });
   if (exitCodeOf(report) === 0) return 0;
   io.stderr(`studio 檢查未通過，請修正後再結束：\n${formatText({ report, color: false })}`);
