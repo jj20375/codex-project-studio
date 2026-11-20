@@ -35,6 +35,7 @@ test('路徑經過符號連結或要修改的檔案已變更時，不寫入任�
   symlinkSync(outside, join(root, 'linked'), 'dir');
   const viaLink = applyPlan({ root, plan: { create: [{ path: 'src/ok.ts', text: 'x' }, { path: 'linked/x.ts', text: 'x' }], edits: [] } });
   assert.equal(viaLink.ok, false);
+  assert.match(viaLink.ok ? '' : viaLink.message, /符號連結/);
   assert.equal(existsSync(join(root, 'src/ok.ts')), false);
   assert.equal(existsSync(join(outside, 'x.ts')), false);
   const stale = applyPlan({ root, plan: { create: [{ path: 'src/ok.ts', text: 'x' }], edits: [{ path: 'src/app.ts', before: 'other\n', after: 'after\n' }] } });
@@ -58,4 +59,37 @@ test('寫入中途失敗時刪除新建檔案與資料夾、還原修改過的�
   assert.equal(existsSync(join(root, 'src/orders')), false);
   assert.equal(readFileSync(join(root, 'src/app.ts'), 'utf8'), 'before\n');
   assert.equal(readFileSync(join(root, 'src/readonly.ts'), 'utf8'), 'locked\n');
+});
+
+test('新增目標已存在時不覆蓋也不刪除該檔案，並還原其他新建內容', async () => {
+  const root = await project();
+  writeFileSync(join(root, 'src/exists.ts'), 'mine\n');
+  const result = applyPlan({ root, plan: {
+    create: [{ path: 'fresh/a.ts', text: 'a\n' }, { path: 'src/exists.ts', text: 'new\n' }],
+    edits: [],
+  } });
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? '' : result.message, /已還原/);
+  assert.equal(readFileSync(join(root, 'src/exists.ts'), 'utf8'), 'mine\n');
+  assert.equal(existsSync(join(root, 'fresh')), false);
+});
+
+test('要修改的檔案無法讀取時回傳失敗而不拋出例外，也不寫入任何檔案', async context => {
+  if (process.getuid?.() === 0) return context.skip('root 不受檔案權限限制');
+  const root = await project();
+  writeFileSync(join(root, 'src/secret.ts'), 'hidden\n');
+  chmodSync(join(root, 'src/secret.ts'), 0o000);
+  let result;
+  try {
+    result = applyPlan({ root, plan: {
+      create: [{ path: 'src/ok.ts', text: 'x' }],
+      edits: [{ path: 'src/secret.ts', before: 'hidden\n', after: 'changed\n' }],
+    } });
+  } finally {
+    chmodSync(join(root, 'src/secret.ts'), 0o644);
+  }
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? '' : result.message, /無法讀取/);
+  assert.equal(existsSync(join(root, 'src/ok.ts')), false);
+  assert.equal(readFileSync(join(root, 'src/secret.ts'), 'utf8'), 'hidden\n');
 });
