@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 /** 引擎支援的規則代號，例外與輸出都使用這些值。 */
-export const ruleIds = ['required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'lock', 'tsx-duplicate-ui'] as const;
+export const ruleIds = ['required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'lock', 'tsx-duplicate-ui', 'sync'] as const;
 /** 單一規則代號。 */
 export type RuleId = (typeof ruleIds)[number];
 /** 命名規則可選的風格。 */
@@ -119,6 +119,14 @@ export const conventionsSchema = z.strictObject({
   adapters: z.strictObject({ 'tsx-duplicate-ui': duplicateUiSchema.optional() }).default({}),
   exceptions: z.array(exceptionSchema).max(256).default([]),
   variables: z.record(identifier, singleLine).default({}),
+  sync: z
+    .strictObject({
+      agents: z.boolean().default(true),
+      claude: z.boolean().default(true),
+      claudeHooks: z.boolean().default(true),
+      gitHook: z.boolean().default(true),
+    })
+    .optional(),
 });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/, { error: '須為 sha256 十六進位字串' });
@@ -189,6 +197,8 @@ export type Command = Conventions['commands'][number];
 export type DuplicateUiAdapter = NonNullable<Conventions['adapters']['tsx-duplicate-ui']>;
 /** 驗證後的 lock。 */
 export type Lock = z.output<typeof lockSchema>;
+/** 已啟用的 sync 設定。 */
+export type SyncSettings = NonNullable<Conventions['sync']>;
 /** 驗證後的範本。 */
 export type Recipe = z.output<typeof recipeSchema>;
 /** 單一範本參數定義。 */
@@ -282,4 +292,25 @@ export function parseRecipe(text: string): ParseResult<Recipe> {
   if (!parsed.success) return { value: null, errors: parsed.error.issues.map(issue => ({ path: `recipe.json:${formatPath(issue.path)}`, message: issue.message })) };
   const errors = crossCheckRecipe(parsed.data);
   return errors.length ? { value: null, errors } : { value: parsed.data, errors: [] };
+}
+
+/** Claude Code hook 從 stdin 傳入的 JSON；只取需要的欄位，其他欄位忽略。 */
+const claudeHookInputSchema = z.object({
+  cwd: z.string().optional(),
+  tool_input: z.object({ file_path: z.string().optional() }).optional(),
+  stop_hook_active: z.boolean().optional(),
+});
+/** hook 需要的輸入欄位。 */
+export type ClaudeHookInput = z.output<typeof claudeHookInputSchema>;
+
+/** 解析 Claude Code 傳入的 JSON；不是合法 JSON 或欄位型別錯誤時回傳 null。 @param text stdin 原文。 @returns 輸入或 null。 */
+export function parseClaudeHookInput(text: string): ClaudeHookInput | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = claudeHookInputSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }

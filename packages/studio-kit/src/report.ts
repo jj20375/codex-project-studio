@@ -39,6 +39,7 @@ export interface CheckReport {
 /** 規則在輸出中的中文名稱。 */
 export const ruleLabels: Record<RuleId, string> = {
   lock: '規範鎖定',
+  sync: 'AI 規則同步',
   required: '必要項目',
   naming: '命名',
   headers: '檔頭',

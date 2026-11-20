@@ -10,7 +10,7 @@ import type { Finding, ReadResult, Skipped, TextOf, TypeScriptApi } from './type
 import { parseConventions, parseLock, type ConfigError, type Conventions, type Lock, type RuleId } from './validation';
 
 /** 輸出時的規則順序，與設計文件的執行順序一致，讓同一次執行輸出穩定。 */
-export const ruleOrder: readonly RuleId[] = ['lock', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui'];
+export const ruleOrder: readonly RuleId[] = ['lock', 'sync', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui'];
 /** 工具自己的資料夾，不受檔案層級規則檢查。 */
 const studioDirectory = '.studio/';
 
