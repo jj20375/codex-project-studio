@@ -143,11 +143,11 @@ export function parseRecipeArgs({ recipe, args, names, project }: {
   return errors.length ? { value: null, errors } : { value: values, errors: [] };
 }
 
-/** 判斷渲染後的路徑是否可以寫入：專案內、POSIX 相對路徑、沒有空段落或 . ..、不在 .studio/。 @param path 渲染後的路徑。 @returns 是否安全。 */
+/** 判斷渲染後的路徑是否可以寫入：專案內、POSIX 相對路徑、沒有空段落或 . ..、不在 .studio/（不分大小寫，因為 macOS／Windows 預設的檔案系統不分大小寫）。 @param path 渲染後的路徑。 @returns 是否安全。 */
 export function isSafeTarget(path: string): boolean {
   const segments = path.split('/');
   return !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && !path.includes('\\') && !/[\u0000-\u001f]/.test(path)
-    && segments.every(segment => segment !== '' && segment !== '.' && segment !== '..') && segments[0] !== '.studio';
+    && segments.every(segment => segment !== '' && segment !== '.' && segment !== '..') && segments[0].toLowerCase() !== '.studio';
 }
 
 /** 依範本與參數計算變更清單；不寫入任何檔案。 @param input 範本、名稱、參數、專案變數，以及查詢檔案是否存在與讀取文字的函式。 @returns 變更清單或範本錯誤。 */
@@ -167,11 +167,13 @@ export function planRecipe({ loaded, names, params, project, exists, readText }:
       errors.push({ path: `recipe.json:files[${index}].target`, message: `產生的路徑 ${path} 不在專案內或位於 .studio/` });
       return;
     }
-    if (targets.has(path)) {
+    /** 目標以小寫比對，避免只差大小寫的路徑在不分大小寫的檔案系統上互相覆蓋。 */
+    const key = path.toLowerCase();
+    if (targets.has(key)) {
       errors.push({ path: `recipe.json:files[${index}].target`, message: `產生的路徑 ${path} 與其他檔案重複` });
       return;
     }
-    targets.add(path);
+    targets.add(key);
     if (exists(path)) plan.conflicts.push(path);
     else plan.create.push({ path, text: render(templates.get(file.template) as string) });
   });

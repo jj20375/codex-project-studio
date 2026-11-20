@@ -111,10 +111,18 @@ test('變更清單：新增、插入、略過、手動、衝突與 next', () => 
 
 test('渲染後的路徑必須在專案內且不在 .studio/，同目標重複是範本錯誤', () => {
   assert.ok(isSafeTarget('src/a.ts'));
-  for (const path of ['/etc/x', '../x', 'a/../../x', 'a//b', '.studio/x', 'C:/x', 'a\\b', './a']) assert.equal(isSafeTarget(path), false, path);
+  for (const path of ['/etc/x', '../x', 'a/../../x', 'a//b', '.studio/x', '.Studio/x', '.STUDIO/recipes/a/recipe.json', 'C:/x', 'a\\b', './a']) assert.equal(isSafeTarget(path), false, path);
   const escaping = { ...recipe, params: { dir: { type: 'string', default: '..', description: '目錄' } }, files: [{ template: 'test.ts.tpl', target: '{{param.dir}}/x.ts' }, { template: 'test.ts.tpl', target: 'same.ts' }, { template: 'test.ts.tpl', target: 'same.ts' }], inserts: [], next: [] };
   const value = loadRecipe({ id: 'api-module', files: new Map([...files, ['recipe.json', JSON.stringify(escaping)]]), conventions }).value!;
   const result = planRecipe({ loaded: value, names, params: { dir: '..' }, project, exists: () => false, readText: () => null });
   assert.equal(result.value, null);
   assert.deepEqual(result.errors.map(error => error.path), ['recipe.json:files[0].target', 'recipe.json:files[2].target']);
+});
+
+test('同目標只差大小寫也視為重複（大小寫不分的檔案系統）', () => {
+  const dup = { ...recipe, params: {}, files: [{ template: 'test.ts.tpl', target: 'A.ts' }, { template: 'test.ts.tpl', target: 'a.ts' }], inserts: [], next: [] };
+  const value = loadRecipe({ id: 'api-module', files: new Map([...files, ['recipe.json', JSON.stringify(dup)]]), conventions }).value!;
+  const result = planRecipe({ loaded: value, names, params: {}, project, exists: () => false, readText: () => null });
+  assert.equal(result.value, null);
+  assert.deepEqual(result.errors.map(error => error.path), ['recipe.json:files[1].target']);
 });
