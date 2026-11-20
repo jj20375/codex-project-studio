@@ -1,8 +1,8 @@
 /** @file 打包 studio.mjs 後在暫存專案實際執行 sync：未啟用、預覽不寫入、寫入與冪等、保留手寫內容、git hooksPath、未核准、改規範後 check 回報過期。測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmodSync, existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -111,4 +111,34 @@ test('規範未核准時拒絕；改規範並重新 lock 後 check 回報過期�
   assert.deepEqual(check.findings.map((finding: { rule: string; path: string }) => [finding.rule, finding.path]), [['sync', 'AGENTS.md']]);
   assert.equal(cli({ cwd: root, args: ['sync', '--yes'] }).status, 0);
   assert.equal(cli({ cwd: root, args: ['check'] }).status, 0);
+});
+
+test('AGENTS.md 是符號連結時改為手動處理：不寫入連結與目標檔，其餘目標照常寫入', async () => {
+  const root = await project({ conventions: { sync: {} }, files: { 'REAL.md': '# 真正的檔案\n' } });
+  await symlink('REAL.md', join(root, 'AGENTS.md'));
+  const preview = syncJson({ cwd: root });
+  assert.deepEqual(preview.report.targets.map((item: { target: string; status: string }) => [item.target, item.status]), [
+    ['agents', 'manual'], ['claude', 'create'], ['claudeHooks', 'create'], ['gitHook', 'create'], ['hooksPath', 'skipped'],
+  ]);
+  assert.match(preview.report.targets[0].reason, /符號連結/);
+  const applied = syncJson({ cwd: root, args: ['--yes'] });
+  assert.equal(applied.status, 0);
+  assert.ok(lstatSync(join(root, 'AGENTS.md')).isSymbolicLink());
+  assert.equal(readFileSync(join(root, 'REAL.md'), 'utf8'), '# 真正的檔案\n');
+  assert.ok(existsSync(join(root, 'CLAUDE.md')));
+  assert.ok(existsSync(join(root, '.studio/hooks/pre-commit')));
+});
+
+test('pre-commit 失去執行權限：預覽列為更新，--yes 補回權限', async () => {
+  const root = await project({ conventions: { sync: {} } });
+  assert.equal(cli({ cwd: root, args: ['sync', '--yes'] }).status, 0);
+  const hook = join(root, '.studio/hooks/pre-commit');
+  chmodSync(hook, 0o644);
+  const preview = syncJson({ cwd: root });
+  const target = preview.report.targets.find((item: { target: string }) => item.target === 'gitHook');
+  assert.deepEqual([target.status, target.reason], ['update', '補上執行權限']);
+  assert.equal(statSync(hook).mode & 0o111, 0);
+  assert.equal(syncJson({ cwd: root, args: ['--yes'] }).status, 0);
+  assert.ok(statSync(hook).mode & 0o111);
+  assert.ok(syncJson({ cwd: root }).report.targets.every((item: { status: string }) => item.status === 'unchanged' || item.status === 'skipped'));
 });

@@ -53,6 +53,16 @@ test('個別關閉、保留手寫內容、hooksPath 的其他情況', () => {
   assert.equal(planSync({ conventions, recipes: [], readText: () => null, hooksPath: { kind: 'not-top-level' } })?.targets.at(-1)?.status, 'manual');
 });
 
+test('unusable 回報原因的路徑改為手動處理，不產生新增或修改', () => {
+  const conventions = conventionsOf({ sync: {} });
+  const plan = planSync({ conventions, recipes: [], readText: () => null, hooksPath: unset, unusable: path => (path === 'AGENTS.md' || path === '.studio/hooks/pre-commit' ? '不是一般檔案' : null) });
+  assert.deepEqual(plan?.targets.map(item => [item.target, item.status, item.reason]), [
+    ['agents', 'manual', '不是一般檔案'], ['claude', 'create', undefined], ['claudeHooks', 'create', undefined], ['gitHook', 'manual', '不是一般檔案'], ['hooksPath', 'create', undefined],
+  ]);
+  assert.deepEqual(plan?.create.map(file => file.path), ['CLAUDE.md', '.claude/settings.json']);
+  assert.deepEqual(plan?.edits, []);
+});
+
 test('過期偵測列出每個過期的目標', () => {
   const conventions = conventionsOf({ sync: {} });
   assert.deepEqual(syncFindings({ conventions, recipes: [], readText: () => null }).map(finding => [finding.rule, finding.path]), [

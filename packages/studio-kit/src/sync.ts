@@ -27,9 +27,9 @@ export interface SyncPlan {
 /** 回報中代表 git 設定的路徑名稱。 */
 export const hooksPathLabel = 'git config core.hooksPath';
 
-/** 依規範算出變更清單；規範沒有 sync 時回傳 null。 @param input 規範、可用範本、讀檔函式與 hooksPath 狀態。 @returns 變更清單或 null。 */
-export function planSync({ conventions, recipes, readText, hooksPath }: {
-  conventions: Conventions; recipes: readonly Recipe[]; readText: (path: string) => string | null; hooksPath: HooksPathState;
+/** 依規範算出變更清單；規範沒有 sync 時回傳 null。 @param input 規範、可用範本、讀檔函式、hooksPath 狀態，以及判斷「路徑存在但不是一般檔案」的函式（回傳原因代表要改為手動處理，避免寫入符號連結或資料夾失敗）。 @returns 變更清單或 null。 */
+export function planSync({ conventions, recipes, readText, hooksPath, unusable = () => null }: {
+  conventions: Conventions; recipes: readonly Recipe[]; readText: (path: string) => string | null; hooksPath: HooksPathState; unusable?: (path: string) => string | null;
 }): SyncPlan | null {
   const settings = conventions.sync;
   if (!settings) return null;
@@ -39,6 +39,11 @@ export function planSync({ conventions, recipes, readText, hooksPath }: {
     target: SyncTarget; path: string; before: string | null;
     result: { status: 'create' | 'update' | 'unchanged'; text: string } | { status: 'manual'; reason: string };
   }) => {
+    const blocked = unusable(path);
+    if (blocked) {
+      plan.targets.push({ target, path, status: 'manual', reason: blocked });
+      return;
+    }
     if (result.status === 'manual') {
       plan.targets.push({ target, path, status: 'manual', reason: result.reason });
       return;
