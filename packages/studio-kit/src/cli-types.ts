@@ -1,0 +1,23 @@
+/** @file studio 指令列共用的型別：解析後的參數與輸入輸出介面；不含執行邏輯。 */
+
+/** 解析後的指令列參數。 */
+export interface CliOptions {
+  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'new' | 'version' | 'help';
+  /** 只檢查 git 變動的檔案。 */ changed: boolean;
+  /** 輸出 JSON 報告。 */ json: boolean;
+  /** 是否執行規範宣告的外部指令。 */ commands: boolean;
+  /** 工具錯誤時輸出堆疊。 */ debug: boolean;
+  /** --root 指定的專案根目錄。 */ root?: string;
+  /** new：確認寫入。 */ yes: boolean;
+  /** new：列出範本。 */ list: boolean;
+  /** new：範本代號、功能名稱與範本參數，依出現順序保留。 */ newArgs: string[];
+}
+
+/** CLI 的輸入輸出，讓測試可以在同一個程序內執行。 */
+export interface CliIo {
+  /** 目前工作目錄，往上尋找專案根目錄的起點。 */ cwd: string;
+  /** 寫出一般輸出。 */ stdout: (text: string) => void;
+  /** 寫出錯誤訊息。 */ stderr: (text: string) => void;
+  /** 是否輸出色碼。 */ color: boolean;
+  /** 讀取標準輸入的全部內容；hook 讀取 Claude Code 傳入的 JSON。 */ readStdin?: () => string;
+}
