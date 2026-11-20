@@ -2,9 +2,11 @@
 
 /** 解析後的指令列參數。 */
 export interface CliOptions {
-  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'new' | 'sync' | 'version' | 'help';
+  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'new' | 'sync' | 'hook' | 'version' | 'help';
   /** 只檢查 git 變動的檔案。 */ changed: boolean;
   /** 輸出 JSON 報告。 */ json: boolean;
+  /** check：只檢查 git 暫存區的檔案（pre-commit 使用）。 */ staged: boolean;
+  /** hook：要執行的 hook 名稱。 */ hookName?: string;
   /** 是否執行規範宣告的外部指令。 */ commands: boolean;
   /** 工具錯誤時輸出堆疊。 */ debug: boolean;
   /** --root 指定的專案根目錄。 */ root?: string;

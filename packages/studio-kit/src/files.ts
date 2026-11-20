@@ -136,3 +136,10 @@ export function readHooksPath({ root }: { root: string }): HooksPathState {
 export function setHooksPath({ root }: { root: string }): boolean {
   return git({ root, args: ['config', 'core.hooksPath', studioHooksPath] }) !== null;
 }
+
+/** 取得暫存區中的檔案（相對於專案根目錄，不含刪除的檔案）。 @param input 專案根目錄。 @returns 檔案清單；no-git 表示不是 git repo，git-error 表示 git 指令失敗。 */
+export function stagedFiles({ root }: { root: string }): string[] | 'no-git' | 'git-error' {
+  if (!git({ root, args: ['rev-parse', '--is-inside-work-tree'] })) return 'no-git';
+  const staged = git({ root, args: ['diff', '--cached', '--name-only', '--relative', '-z', '--diff-filter=d'] });
+  return staged ? splitNul(staged).sort() : 'git-error';
+}
