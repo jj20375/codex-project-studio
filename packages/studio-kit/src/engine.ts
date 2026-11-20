@@ -5,6 +5,8 @@ import { checkDuplicateUi } from './duplicate-ui';
 import { globMatcher } from './glob';
 import { checkFixed, checkLock, recipesDirectory } from './lock';
 import { checkNaming, directoriesOf } from './naming';
+import { loadAllRecipes } from './recipes';
+import { syncFindings } from './sync';
 import { checkContent, checkHeaders } from './text-rules';
 import type { Finding, ReadResult, Skipped, TextOf, TypeScriptApi } from './types';
 import { parseConventions, parseLock, type ConfigError, type Conventions, type Lock, type RuleId } from './validation';
@@ -98,10 +100,15 @@ export function checkProject(input: CheckInput): EngineResult {
     const source = text(path);
     if (source !== undefined) recipes.set(path, source);
   }
+  /** 只讀取列檔清單中存在的檔案，避免把不存在的 AGENTS.md 等記成「無法讀取」。 */
+  const listed = new Set(input.files);
+  const readListed = (path: string) => (listed.has(path) ? text(path) ?? null : null);
+  const loadedRecipes = conventions.sync ? loadAllRecipes({ files: recipes, conventions }).recipes.map(item => item.recipe) : [];
 
   const boundaries = checkBoundaries({ conventions, files: checked, allFiles, text });
   const findings: Finding[] = [
     ...checkLock({ conventionsText: input.conventionsText, lock, recipes }),
+    ...syncFindings({ conventions, recipes: loadedRecipes, readText: readListed }),
     ...checkRequired({ required: conventions.required, files: new Set([...allFiles, ...skipped.keys()]) }),
     ...checkNaming({ rules: conventions.naming, files: checked }),
     ...checkHeaders({ rules: conventions.headers, files: checked, text }),
