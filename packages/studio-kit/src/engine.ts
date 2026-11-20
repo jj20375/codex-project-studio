@@ -100,15 +100,17 @@ export function checkProject(input: CheckInput): EngineResult {
     const source = text(path);
     if (source !== undefined) recipes.set(path, source);
   }
-  /** 只讀取列檔清單中存在的檔案，避免把不存在的 AGENTS.md 等記成「無法讀取」。 */
-  const listed = new Set(input.files);
-  const readListed = (path: string) => (listed.has(path) ? text(path) ?? null : null);
+  /** sync 目標直接讀取，不依賴列檔清單（可能被 .gitignore 排除）；讀不到視為不存在，且不加入略過清單，避免把尚未產生的 AGENTS.md 等記成「無法讀取」。 */
+  const readSyncTarget = (path: string) => {
+    const result = input.read(path);
+    return 'text' in result ? result.text : null;
+  };
   const loadedRecipes = conventions.sync ? loadAllRecipes({ files: recipes, conventions }).recipes.map(item => item.recipe) : [];
 
   const boundaries = checkBoundaries({ conventions, files: checked, allFiles, text });
   const findings: Finding[] = [
     ...checkLock({ conventionsText: input.conventionsText, lock, recipes }),
-    ...syncFindings({ conventions, recipes: loadedRecipes, readText: readListed }),
+    ...syncFindings({ conventions, recipes: loadedRecipes, readText: readSyncTarget }),
     ...checkRequired({ required: conventions.required, files: new Set([...allFiles, ...skipped.keys()]) }),
     ...checkNaming({ rules: conventions.naming, files: checked }),
     ...checkHeaders({ rules: conventions.headers, files: checked, text }),

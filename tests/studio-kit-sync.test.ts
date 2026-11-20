@@ -72,3 +72,18 @@ test('引擎在規範宣告 sync 時加入 sync 規則，排在 lock 之後', ()
   files['AGENTS.md'] = plan?.create[0].text ?? '';
   assert.deepEqual(checkProject({ conventionsText, lockText, files: Object.keys(files), read, changed: [] }).findings, []);
 });
+
+test('引擎直接讀取 sync 目標：不在列檔清單也能比對，讀不到不進略過清單', () => {
+  const settings = { claude: false, claudeHooks: false, gitHook: false };
+  const conventionsText = JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', sync: settings });
+  const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts: {}, tool: 'test', now: new Date(0) }));
+  const current = planSync({ conventions: conventionsOf({ sync: settings }), recipes: [], readText: () => null, hooksPath: unset })?.create[0].text ?? '';
+  /** 目標不在 files（例如被 .gitignore 排除），但讀得到最新內容。 */
+  const unlisted = checkProject({ conventionsText, lockText, files: [], read: path => (path === 'AGENTS.md' ? { text: current } : { skip: '無法讀取' }), changed: null });
+  assert.deepEqual(unlisted.findings, []);
+  assert.deepEqual(unlisted.skipped, []);
+  /** 讀取回報略過時視為過期，且不加入略過清單。 */
+  const unreadable = checkProject({ conventionsText, lockText, files: ['AGENTS.md'], read: () => ({ skip: '檔案過大' }), changed: null });
+  assert.deepEqual(unreadable.findings.map(finding => [finding.rule, finding.path]), [['sync', 'AGENTS.md']]);
+  assert.deepEqual(unreadable.skipped, []);
+});
