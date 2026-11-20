@@ -39,3 +39,20 @@ test('固定檔缺少或修改時回報；換行差異不算修改；尚未 lock
   const unlocked = checkFixed({ fixed, lock: null, files: new Set(Object.keys(files)), text: path => files[path] });
   assert.deepEqual(unlocked.map(finding => finding.path), ['missing.txt']);
 });
+
+test('範本檔納入 lock：新增、刪除、修改都回報，換行差異不算修改', () => {
+  const recipeTexts = { '.studio/recipes/a/recipe.json': '{}\n', '.studio/recipes/a/x.tpl': 'x\n' };
+  const lock = createLock({ conventionsText, fixedTexts: {}, recipeTexts, tool: '1.0.0', now: new Date(0) });
+  assert.deepEqual(Object.keys(lock.recipes), ['.studio/recipes/a/recipe.json', '.studio/recipes/a/x.tpl']);
+  assert.deepEqual(parseLock(JSON.stringify(lock)).errors, []);
+  assert.deepEqual(checkLock({ conventionsText, lock, recipes: new Map([['.studio/recipes/a/recipe.json', '{}\r\n'], ['.studio/recipes/a/x.tpl', 'x\n']]) }), []);
+  const changed = checkLock({ conventionsText, lock, recipes: new Map([['.studio/recipes/a/recipe.json', '{}\n'], ['.studio/recipes/a/y.tpl', 'y\n']]) });
+  assert.deepEqual(changed.map(finding => [finding.rule, finding.path]), [['lock', '.studio/recipes/a/x.tpl'], ['lock', '.studio/recipes/a/y.tpl']]);
+  assert.match(changed[0].message, /範本已修改/);
+});
+
+test('舊 lock 沒有範本紀錄、專案也沒有範本時不回報', () => {
+  const lock = createLock({ conventionsText, fixedTexts: {}, tool: '1.0.0', now: new Date(0) });
+  assert.deepEqual(lock.recipes, {});
+  assert.deepEqual(checkLock({ conventionsText, lock }), []);
+});

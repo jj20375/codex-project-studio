@@ -3,7 +3,7 @@ import { posix } from 'node:path';
 import { checkBoundaries } from './boundaries';
 import { checkDuplicateUi } from './duplicate-ui';
 import { globMatcher } from './glob';
-import { checkFixed, checkLock } from './lock';
+import { checkFixed, checkLock, recipesDirectory } from './lock';
 import { checkNaming, directoriesOf } from './naming';
 import { checkContent, checkHeaders } from './text-rules';
 import type { Finding, ReadResult, Skipped, TextOf, TypeScriptApi } from './types';
@@ -91,10 +91,17 @@ export function checkProject(input: CheckInput): EngineResult {
   const changed = input.changed ? new Set(input.changed) : null;
   const checked = files.filter(path => !path.startsWith(studioDirectory) && (!changed || changed.has(path)));
   const notes: string[] = [];
+  /** 範本檔交給 lock 比對；讀不到的範本不放入，會被視為與 lock 不符。 */
+  const recipes = new Map<string, string>();
+  for (const path of files) {
+    if (!path.startsWith(recipesDirectory)) continue;
+    const source = text(path);
+    if (source !== undefined) recipes.set(path, source);
+  }
 
   const boundaries = checkBoundaries({ conventions, files: checked, allFiles, text });
   const findings: Finding[] = [
-    ...checkLock({ conventionsText: input.conventionsText, lock }),
+    ...checkLock({ conventionsText: input.conventionsText, lock, recipes }),
     ...checkRequired({ required: conventions.required, files: new Set([...allFiles, ...skipped.keys()]) }),
     ...checkNaming({ rules: conventions.naming, files: checked }),
     ...checkHeaders({ rules: conventions.headers, files: checked, text }),

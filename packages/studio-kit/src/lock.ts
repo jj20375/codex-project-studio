@@ -7,17 +7,26 @@ import type { Lock } from './validation';
 export const lockPath = '.studio/lock.json';
 /** 規範檔在專案中的固定位置。 */
 export const conventionsPath = '.studio/conventions.json';
+/** 範本資料夾；底下所有檔案都納入 lock，避免 AI 修改範本繞過規範。 */
+export const recipesDirectory = '.studio/recipes/';
 
 /** 計算 LF 正規化後的 sha256，避免 Windows 換行設定造成誤報。 @param text 檔案文字。 @returns 十六進位雜湊。 */
 export function hashText(text: string): string {
   return createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 }
 
-/** 確認規範檔與 lock 紀錄一致；不一致代表規範未經負責人確認。 @param input 規範原文與 lock。 @returns lock 問題。 */
-export function checkLock({ conventionsText, lock }: { conventionsText: string; lock: Lock | null }): Finding[] {
+/** 確認規範檔與範本檔都與 lock 紀錄一致；不一致代表未經負責人確認。 @param input 規範原文、lock 與範本檔（專案相對路徑 → 文字）。 @returns lock 問題。 */
+export function checkLock({ conventionsText, lock, recipes = new Map() }: { conventionsText: string; lock: Lock | null; recipes?: ReadonlyMap<string, string> }): Finding[] {
   if (!lock) return [{ rule: 'lock', path: lockPath, message: '尚未建立 .studio/lock.json，請由負責人確認規範後執行 studio lock' }];
-  if (lock.conventions !== hashText(conventionsText)) return [{ rule: 'lock', path: conventionsPath, message: '規範檔已修改，需經負責人確認後重新執行 studio lock' }];
-  return [];
+  const findings: Finding[] = [];
+  if (lock.conventions !== hashText(conventionsText)) findings.push({ rule: 'lock', path: conventionsPath, message: '規範檔已修改，需經負責人確認後重新執行 studio lock' });
+  const paths = [...new Set([...Object.keys(lock.recipes), ...recipes.keys()])].sort();
+  for (const path of paths) {
+    const source = recipes.get(path);
+    const recorded = Object.hasOwn(lock.recipes, path) ? lock.recipes[path] : undefined;
+    if (source === undefined || recorded !== hashText(source)) findings.push({ rule: 'lock', path, message: '範本已修改，需經負責人確認後重新執行 studio lock' });
+  }
+  return findings;
 }
 
 /** 確認固定檔存在且內容與 lock 紀錄一致；尚未 lock 時只檢查是否存在，避免同一個原因重複回報。列檔階段略過的檔案（符號連結、過大）無法核對，回報略過原因而不是缺少。 @param input 固定檔清單、lock、專案檔案、略過清單與讀檔函式。 @returns 固定檔問題。 */
@@ -38,16 +47,11 @@ export function checkFixed({ fixed, lock, files, skipped = new Map(), text }: {
   return findings;
 }
 
-/** 依目前規範與固定檔產生 lock 內容。 @param input 規範原文、固定檔文字、工具版本與時間。 @returns lock 物件。 */
-export function createLock({ conventionsText, fixedTexts, tool, now }: {
-  conventionsText: string; fixedTexts: Readonly<Record<string, string>>; tool: string; now: Date;
+/** 依目前規範、固定檔與範本檔產生 lock 內容。 @param input 規範原文、固定檔文字、範本檔文字、工具版本與時間。 @returns lock 物件。 */
+export function createLock({ conventionsText, fixedTexts, recipeTexts = {}, tool, now }: {
+  conventionsText: string; fixedTexts: Readonly<Record<string, string>>; recipeTexts?: Readonly<Record<string, string>>; tool: string; now: Date;
 }): Lock {
-  return {
-    schemaVersion: 1,
-    tool,
-    lockedAt: now.toISOString(),
-    conventions: hashText(conventionsText),
-    fixed: Object.fromEntries(Object.keys(fixedTexts).sort().map(path => [path, hashText(fixedTexts[path])])),
-    recipes: {},
-  };
+  /** 依路徑排序並計算雜湊，讓 lock 內容穩定。 */
+  const hashAll = (texts: Readonly<Record<string, string>>) => Object.fromEntries(Object.keys(texts).sort().map(path => [path, hashText(texts[path])]));
+  return { schemaVersion: 1, tool, lockedAt: now.toISOString(), conventions: hashText(conventionsText), fixed: hashAll(fixedTexts), recipes: hashAll(recipeTexts) };
 }

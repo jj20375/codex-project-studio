@@ -167,3 +167,14 @@ test('.studio 資料夾內的略過檔案不列入略過清單', () => {
   const result = run({ conventions: {}, files: { 'a.ts': '' }, skipped: [{ path: '.studio/link', reason: '符號連結' }, { path: 'b.ts', reason: '符號連結' }] });
   assert.deepEqual(result.skipped, [{ path: 'b.ts', reason: '符號連結' }]);
 });
+
+test('引擎把 .studio/recipes 的檔案交給 lock 比對', () => {
+  const conventionsText = JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0' });
+  const files: Record<string, string> = { '.studio/recipes/a/recipe.json': '{}' };
+  const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts: {}, recipeTexts: files, tool: 'test', now: new Date(0) }));
+  const read = (path: string) => (path in files ? { text: files[path] } : { skip: '無法讀取' });
+  assert.deepEqual(checkProject({ conventionsText, lockText, files: Object.keys(files), read, changed: null }).findings, []);
+  files['.studio/recipes/a/recipe.json'] = '{"changed":true}';
+  const result = checkProject({ conventionsText, lockText, files: Object.keys(files), read, changed: null });
+  assert.deepEqual(result.findings.map(finding => [finding.rule, finding.path]), [['lock', '.studio/recipes/a/recipe.json']]);
+});

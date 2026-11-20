@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { runCommands } from './commands';
 import { checkProject } from './engine';
 import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, typeScriptLoader } from './files';
-import { conventionsPath, createLock, lockPath } from './lock';
+import { conventionsPath, createLock, lockPath, recipesDirectory } from './lock';
 import { buildReport, exitCodeOf, formatText } from './report';
 import { parseConventions } from './validation';
 import { toolVersion } from './version';
@@ -155,17 +155,22 @@ function runLock({ root, io }: { root: string; io: CliIo }): number {
       }
     }
   }
+  /** 範本檔一併鎖定；列檔時略過的範本（符號連結、過大）無法鎖定。 */
+  const listing = listFiles({ root });
+  const recipeTexts: Record<string, string> = {};
+  for (const path of listing.files) if (path.startsWith(recipesDirectory)) recipeTexts[path] = readFileSync(join(root, path), 'utf8');
+  for (const entry of listing.skipped) if (entry.path.startsWith(recipesDirectory)) unusable.push(`${entry.path}（${entry.reason}）`);
   if (missing.length) {
     io.stderr(`固定檔不存在，未產生 lock：\n${missing.map(path => `  ${path}`).join('\n')}\n`);
     return 2;
   }
   if (unusable.length) {
-    io.stderr(`固定檔無法鎖定（check 不會核對符號連結與超過 1 MiB 的檔案），未產生 lock：\n${unusable.map(entry => `  ${entry}`).join('\n')}\n`);
+    io.stderr(`固定檔或範本檔無法鎖定（check 不會核對符號連結與超過 1 MiB 的檔案），未產生 lock：\n${unusable.map(entry => `  ${entry}`).join('\n')}\n`);
     return 2;
   }
-  const lock = createLock({ conventionsText, fixedTexts, tool: toolVersion, now: new Date() });
+  const lock = createLock({ conventionsText, fixedTexts, recipeTexts, tool: toolVersion, now: new Date() });
   writeFileSync(join(root, lockPath), `${JSON.stringify(lock, null, 2)}\n`);
-  io.stdout(`已更新 ${lockPath}：${parsed.value.name} ${parsed.value.version}，固定檔 ${Object.keys(lock.fixed).length} 個\n`);
+  io.stdout(`已更新 ${lockPath}：${parsed.value.name} ${parsed.value.version}，固定檔 ${Object.keys(lock.fixed).length} 個、範本檔 ${Object.keys(lock.recipes).length} 個\n`);
   return 0;
 }
 

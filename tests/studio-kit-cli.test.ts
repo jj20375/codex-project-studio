@@ -203,3 +203,17 @@ test('找不到 typescript 時略過重複 UI 檢查並說明原因；--root 可
   assert.equal(status, 0);
   assert.ok(report.notes.some((note: string) => note.includes('typescript')));
 });
+
+test('lock 記錄範本檔，範本被修改後 check 回報', async () => {
+  const root = await project({ conventions: {}, files: { '.studio/recipes/a/recipe.json': '{}\n', '.studio/recipes/a/x.tpl': 'x\n' } });
+  const locked = cli({ cwd: root, args: ['lock'] });
+  assert.equal(locked.status, 0, locked.stderr);
+  assert.match(locked.stdout, /範本檔 2 個/);
+  const lock = JSON.parse(await readFile(join(root, '.studio/lock.json'), 'utf8'));
+  assert.deepEqual(Object.keys(lock.recipes), ['.studio/recipes/a/recipe.json', '.studio/recipes/a/x.tpl']);
+  assert.equal(checkJson({ cwd: root }).status, 0);
+  await writeFile(join(root, '.studio/recipes/a/x.tpl'), 'changed\n');
+  const { status, report } = checkJson({ cwd: root });
+  assert.equal(status, 1);
+  assert.deepEqual(report.findings.map((finding: { rule: string; path: string }) => [finding.rule, finding.path]), [['lock', '.studio/recipes/a/x.tpl']]);
+});
