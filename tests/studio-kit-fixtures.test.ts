@@ -1,7 +1,7 @@
 /** @file 以兩個範例專案驗證規範格式能表達現有藍圖與 ASP.NET Core 專案：乾淨範例全部通過，刻意違規會被回報。測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -137,6 +137,49 @@ test('ASP.NET Core 範例：api-feature 使用專案變數與 enum 條件，產�
   assert.deepEqual(report.create, ['src/Api/Controllers/PaymentsController.cs', 'src/Application/PaymentsService.cs', 'src/Application/PaymentsValidator.cs']);
   assert.match(readFileSync(join(root, 'src/Api/Controllers/PaymentsController.cs'), 'utf8'), /namespace MyApp\.Api\.Controllers;/);
   assert.match(readFileSync(join(root, 'src/Api/Program.cs'), 'utf8'), /builder\.Services\.AddScoped<MyApp\.Application\.PaymentsService>\(\);\n\/\/ studio:services/);
+  const check = run(['check']);
+  assert.equal(check.status, 0, check.stdout);
+});
+
+/** 在暫存副本的 conventions.json 加入 sync 設定，模擬負責人啟用 sync。 @param root 專案根目錄。 */
+async function enableSync(root: string) {
+  const path = join(root, '.studio/conventions.json');
+  await writeFile(path, `${JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), sync: {} }, null, 2)}\n`);
+}
+
+test('NestJS 範例：啟用 sync 後產生 AI 規則文件與 hook，check 通過，再次 sync 全部已是最新', async () => {
+  const { outfile } = await buildStudio({ outfile: join(await temp('studio-build-'), 'studio.mjs') });
+  const root = await temp('studio-nest-sync-');
+  await cp('tests/fixtures/studio-kit/nest-recipes', root, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  await enableSync(root);
+  /** 在範例專案執行打包後的 CLI。 @param args 參數。 @returns 結束碼與輸出。 */
+  const run = (args: string[]) => spawnSync(process.execPath, [outfile, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  assert.equal(run(['lock']).status, 0);
+  const synced = run(['sync', '--yes']);
+  assert.equal(synced.status, 0, synced.stdout);
+  const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  assert.match(agents, /### 可用範本\n- api-module：NestJS API 模組/);
+  assert.match(agents, /- api-controllers（`apps\/api\/src\/\*\*\/\*\.controller\.ts`）：HTTP 端點，只處理請求與回應\n {2}- 不可引用 api-repositories/);
+  assert.equal(execFileSync('git', ['config', '--get', 'core.hooksPath'], { cwd: root, encoding: 'utf8' }).trim(), '.studio/hooks');
+  assert.ok(statSync(join(root, '.studio/hooks/pre-commit')).mode & 0o111);
+  const check = run(['check']);
+  assert.equal(check.status, 0, check.stdout);
+  const again = JSON.parse(run(['sync', '--json']).stdout);
+  assert.deepEqual(again.targets.map((item: { status: string }) => item.status), ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']);
+});
+
+test('ASP.NET Core 範例：啟用 sync 後 check 通過（含外部指令），沒有 git 時略過 hooksPath', async () => {
+  const { outfile } = await buildStudio({ outfile: join(await temp('studio-build-'), 'studio.mjs') });
+  const root = await temp('studio-aspnet-sync-');
+  await cp('tests/fixtures/studio-kit/aspnet-api', root, { recursive: true });
+  await enableSync(root);
+  /** 在範例專案執行打包後的 CLI。 @param args 參數。 @returns 結束碼與輸出。 */
+  const run = (args: string[]) => spawnSync(process.execPath, [outfile, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  assert.equal(run(['lock']).status, 0);
+  const synced = JSON.parse(run(['sync', '--yes', '--json']).stdout);
+  assert.equal(synced.targets.at(-1).status, 'skipped');
+  assert.match(readFileSync(join(root, 'AGENTS.md'), 'utf8'), /- api-feature：ASP\.NET Core API 功能\n {2}- --kind read\|crud（預設 read）/);
   const check = run(['check']);
   assert.equal(check.status, 0, check.stdout);
 });
