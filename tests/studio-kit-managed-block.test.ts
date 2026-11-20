@@ -40,3 +40,20 @@ test('CRLF 檔案沿用 CRLF，比較時視同 LF', () => {
   const same = `${block.replace(/\n/g, '\r\n')}\r\n`;
   assert.equal(applyManagedBlock({ text: same, body: '內容 A' }).status, 'unchanged');
 });
+
+test('程式碼區塊中的標記被忽略，只有區塊外的真實標記會被處理', () => {
+  const fenced = `\`\`\`\n${block}\n\`\`\`\n`;
+  // 只有範例（在 fence 內）時視為沒有標記：插在開頭，範例原樣保留
+  assert.deepEqual(applyManagedBlock({ text: `# 手寫\n${fenced}`, body: '內容 A' }), { status: 'update', text: `${block}\n\n# 手寫\n${fenced}` });
+  // 真實區塊加範例時只替換真實區塊，範例（用 ~~~ 圍住）完整保留
+  const tildeFenced = `~~~\n${block.replace('內容 A', '範例')}\n~~~\n`;
+  const real = `# 手寫\n${renderBlock('舊')}\n\n${tildeFenced}`;
+  assert.deepEqual(applyManagedBlock({ text: real, body: '內容 A' }), { status: 'update', text: `# 手寫\n${block}\n\n${tildeFenced}` });
+});
+
+test('開始標記必須整行完全相符，行尾有多餘文字或僅前綴相同都不算開始標記', () => {
+  const trailing = `${blockBegin} 手寫尾巴\n舊\n${blockEnd}\n`;
+  assert.equal(applyManagedBlock({ text: trailing, body: '內容 A' }).status, 'manual');
+  const prefixOnly = '<!-- studio:beginning of notes -->\n手寫\n';
+  assert.deepEqual(applyManagedBlock({ text: prefixOnly, body: '內容 A' }), { status: 'update', text: `${block}\n\n${prefixOnly}` });
+});

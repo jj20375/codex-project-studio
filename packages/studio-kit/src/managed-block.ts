@@ -21,8 +21,7 @@ export function applyManagedBlock({ text, body }: { text: string | null; body: s
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
   const blockLines = block.split('\n');
-  const begins = lines.flatMap((line, index) => (line.trim().startsWith('<!-- studio:begin') ? [index] : []));
-  const ends = lines.flatMap((line, index) => (line.trim() === blockEnd ? [index] : []));
+  const { begins, ends } = scanMarkers(lines);
   if (!begins.length && !ends.length) return { status: 'update', text: [...blockLines, '', ...lines].join(newline) };
   if (begins.length !== 1 || ends.length !== 1 || ends[0] < begins[0]) {
     return { status: 'manual', reason: '管理區塊標記不成對或出現多組，請手動整理後再執行 studio sync' };
@@ -31,6 +30,32 @@ export function applyManagedBlock({ text, body }: { text: string | null; body: s
   if (current.length === blockLines.length && current.every((line, index) => line === blockLines[index])) return { status: 'unchanged', text };
   lines.splice(begins[0], ends[0] - begins[0] + 1, ...blockLines);
   return { status: 'update', text: lines.join(newline) };
+}
+
+/** 開始標記的整行比對規則；允許舊版說明文字，但行尾不得有其他文字，避免把手寫內容誤當成區塊。 */
+const beginPattern = /^<!-- studio:begin(?:\s[^>]*)?-->$/;
+
+/** 掃描開始與結束標記的行號，略過 ``` 或 ~~~ 程式碼區塊內的行，範例中的標記不會被改寫。 @param lines 已依換行切開的檔案行。 @returns 開始與結束標記的行號。 */
+function scanMarkers(lines: string[]): { begins: number[]; ends: number[] } {
+  const begins: number[] = [];
+  const ends: number[] = [];
+  let fence: string | null = null;
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    const match = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fence !== null) {
+      // 關閉圍欄需與開啟圍欄同字元且長度不短於開啟者，否則仍在範例內
+      if (match && match[1][0] === fence[0] && match[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (match) {
+      fence = match[1];
+      continue;
+    }
+    if (beginPattern.test(trimmed)) begins.push(index);
+    else if (trimmed === blockEnd) ends.push(index);
+  }
+  return { begins, ends };
 }
 
 /** 判斷檔案中的區塊是否與應有內容一致。 @param input 目前檔案文字與區塊內容。 @returns 是否已是最新。 */
