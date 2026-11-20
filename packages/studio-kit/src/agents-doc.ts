@@ -1,0 +1,51 @@
+/** @file 由規範與範本產生 AGENTS.md、CLAUDE.md 管理區塊的內容；純函式，同一份輸入輸出逐字相同，不含區塊標記。 */
+import { describeParam } from './new-report';
+import type { Conventions, NamingRule, Recipe } from './validation';
+
+/** 把多行文字收成一行，避免破壞 Markdown 清單。 @param text 規範中的文字。 @returns 單行文字。 */
+const oneLine = (text: string) => text.replace(/\s*\r?\n\s*/g, ' ');
+/** 以反引號包住路徑、glob 或指令，避免被 Markdown 解讀。 @param text 原文。 @returns 程式碼樣式文字。 */
+const code = (text: string) => `\`${oneLine(text)}\``;
+
+/** 命名規則沒有自訂訊息時的預設說明。 @param rule 命名規則。 @returns 說明文字。 */
+function namingDefault(rule: NamingRule): string {
+  return [rule.style && `須使用 ${rule.style}`, rule.pattern && `須符合 /${rule.pattern}/`].filter(Boolean).join(' 且 ');
+}
+
+/** 產生 AGENTS.md 管理區塊的內容；各段只在規範有對應內容時出現。 @param input 規範與可用範本。 @returns 不含標記與結尾換行的 Markdown。 */
+export function renderAgentsBody({ conventions, recipes }: { conventions: Conventions; recipes: readonly Recipe[] }): string {
+  const lines: string[] = [`## 專案規範（${conventions.name} ${conventions.version}）`];
+  /** 加入一段；沒有內容時整段省略。 */
+  const section = ({ title, items }: { title: string; items: string[] }) => {
+    if (items.length) lines.push('', `### ${title}`, ...items);
+  };
+  section({ title: '開發流程', items: [
+    ...(recipes.length ? ['- 新增功能前先執行 `node .studio/studio.mjs new --list`；有合適範本就用 `node .studio/studio.mjs new <範本> <名稱> --yes` 產生'] : []),
+    '- 修改完成後執行 `node .studio/studio.mjs check`，結束碼為 0 才算完成',
+    '- 不可修改 `.studio/` 內的檔案；規範需要調整時請告知負責人',
+  ] });
+  section({ title: '說明', items: conventions.description ? [oneLine(conventions.description)] : [] });
+  section({ title: '分層', items: Object.entries(conventions.layers).flatMap(([name, layer]) => [
+    `- ${name}（${layer.include.map(code).join('、')}）：${oneLine(layer.description)}`,
+    ...conventions.boundaries.filter(boundary => boundary.from === name).map(boundary => `  - 不可引用 ${boundary.forbid.join('、')}：${oneLine(boundary.message)}`),
+  ]) });
+  section({ title: '命名', items: conventions.naming.map(rule => `- ${code(rule.include)}${rule.target === 'directory' ? '（資料夾）' : ''}：${oneLine(rule.message ?? namingDefault(rule))}`) });
+  section({ title: '檔頭', items: conventions.headers.map(rule => `- ${code(rule.include)}：${oneLine(rule.message)}`) });
+  section({ title: '禁止寫法', items: conventions.content.map(rule => `- ${code(rule.include)}：${oneLine(rule.message)}`) });
+  section({ title: '必要檔案與資料夾', items: [
+    ...conventions.required.files.map(path => `- ${code(path)}`),
+    ...conventions.required.directories.map(path => `- ${code(`${path.replace(/\/+$/, '')}/`)}`),
+  ] });
+  section({ title: '固定檔（不可修改）', items: conventions.fixed.map(path => `- ${code(path)}`) });
+  section({ title: '可用範本', items: recipes.flatMap(recipe => [
+    `- ${recipe.id}：${oneLine(recipe.name)}`,
+    ...Object.entries(recipe.params).map(([key, param]) => `  - ${oneLine(describeParam({ key, param }))}`),
+  ]) });
+  section({ title: '檢查指令', items: conventions.commands.map(command => `- ${oneLine(command.name)}：${code(command.run)}`) });
+  return lines.join('\n');
+}
+
+/** 產生 CLAUDE.md 管理區塊的內容：引用 AGENTS.md，讓 Claude Code 與 Codex 讀同一份規則。 @param input 是否啟用 Claude Code hook。 @returns 不含標記與結尾換行的 Markdown。 */
+export function renderClaudeBody({ hooks }: { hooks: boolean }): string {
+  return ['@AGENTS.md', ...(hooks ? ['', '- 編輯檔案後與結束回合前，studio 會自動檢查規範；被擋下時請依回報的問題修正後再繼續。'] : [])].join('\n');
+}

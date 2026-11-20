@@ -3,7 +3,7 @@ import { kebabFromCamel } from './names';
 import type { RecipePlan } from './recipes';
 import { formatText, type CheckReport } from './report';
 import type { ParamValues } from './template';
-import type { ConfigError, Recipe } from './validation';
+import type { ConfigError, Recipe, RecipeParam } from './validation';
 
 /** 訊息與內容的縮排。 */
 const indent = '    ';
@@ -22,6 +22,14 @@ export interface NewReport {
   /** 寫入後的規範檢查；未寫入時為 null。 */ check: CheckReport | null;
   /** 後續提示。 */ next: string[];
   /** 規範、範本、參數或寫入錯誤。 */ errors: ConfigError[];
+}
+
+/** 範本參數的一行說明，new --list 與 AGENTS.md 共用。 @param input 參數代號與定義。 @returns 例如「--with-tests / --no-with-tests（預設 true）產生測試」。 */
+export function describeParam({ key, param }: { key: string; param: RecipeParam }): string {
+  const flag = `--${kebabFromCamel(key)}`;
+  const usage = param.type === 'boolean' ? `${flag} / --no-${kebabFromCamel(key)}` : param.type === 'enum' ? `${flag} ${param.values.join('|')}` : `${flag} <值>`;
+  const fallback = param.type === 'string' && param.default === undefined ? '必填' : `預設 ${String(param.default)}`;
+  return `${usage}（${fallback}）${param.description}`;
 }
 
 /** new --list 的一筆範本。 */
@@ -90,12 +98,7 @@ export function formatRecipeList({ entries, errors }: { entries: RecipeListEntry
   if (!entries.length && !errors.length) lines.push('此專案沒有範本');
   for (const entry of entries) {
     lines.push(`${entry.id}  ${entry.name}：${entry.description}`);
-    for (const [key, param] of Object.entries(entry.params)) {
-      const flag = `--${kebabFromCamel(key)}`;
-      const usage = param.type === 'boolean' ? `${flag} / --no-${kebabFromCamel(key)}` : param.type === 'enum' ? `${flag} ${param.values.join('|')}` : `${flag} <值>`;
-      const fallback = param.type === 'string' && param.default === undefined ? '必填' : `預設 ${String(param.default)}`;
-      lines.push(`${indent}${usage}（${fallback}）${param.description}`);
-    }
+    for (const [key, param] of Object.entries(entry.params)) lines.push(`${indent}${describeParam({ key, param })}`);
   }
   for (const error of errors) lines.push(`✗ 範本設定錯誤  ${error.path}`, `${indent}${error.message}`);
   return `${lines.join('\n')}\n`;

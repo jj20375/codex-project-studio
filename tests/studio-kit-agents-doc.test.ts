@@ -1,0 +1,97 @@
+/** @file 驗證 AGENTS.md／CLAUDE.md 區塊內容：各段只在有內容時出現、順序與格式固定，以及從專案檔案載入全部範本。 */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { renderAgentsBody, renderClaudeBody } from '../packages/studio-kit/src/agents-doc';
+import { loadAllRecipes } from '../packages/studio-kit/src/recipes';
+import { parseConventions, parseRecipe, type Conventions, type Recipe } from '../packages/studio-kit/src/validation';
+
+const conventions = parseConventions(JSON.stringify({
+  schemaVersion: 1, name: 'demo', version: '1.2.0', description: '示範\n專案',
+  layers: { web: { include: ['web/**', 'ui/**'], description: '前端' }, api: { include: 'api/**', description: '後端' } },
+  boundaries: [{ from: 'web', forbid: ['api'], message: '前端不可直接引用後端' }],
+  naming: [{ include: 'src/**/*.ts', style: 'kebab-case' }, { include: 'src/**', target: 'directory', pattern: '^[a-z]+$', message: '資料夾小寫' }],
+  headers: [{ include: '**/*.ts', pattern: '^/\\*\\*', message: '要有檔頭' }],
+  content: [{ include: '**/*.ts', forbid: 'console', message: '不要 console' }],
+  required: { files: ['README.md'], directories: ['docs/'] },
+  fixed: ['.editorconfig'],
+  commands: [{ id: 'build', name: '建置', run: 'npm run build' }],
+})).value as Conventions;
+
+const recipe = parseRecipe(JSON.stringify({
+  schemaVersion: 1, id: 'api-module', name: 'API 模組', description: '建立模組',
+  params: { withTests: { type: 'boolean', default: true, description: '產生測試' }, kind: { type: 'enum', values: ['read', 'crud'], default: 'read', description: '種類' } },
+  files: [{ template: 'a.tpl', target: 'a.ts' }],
+})).value as Recipe;
+
+test('完整規範依固定順序輸出各段', () => {
+  assert.equal(renderAgentsBody({ conventions, recipes: [recipe] }), [
+    '## 專案規範（demo 1.2.0）',
+    '',
+    '### 開發流程',
+    '- 新增功能前先執行 `node .studio/studio.mjs new --list`；有合適範本就用 `node .studio/studio.mjs new <範本> <名稱> --yes` 產生',
+    '- 修改完成後執行 `node .studio/studio.mjs check`，結束碼為 0 才算完成',
+    '- 不可修改 `.studio/` 內的檔案；規範需要調整時請告知負責人',
+    '',
+    '### 說明',
+    '示範 專案',
+    '',
+    '### 分層',
+    '- web（`web/**`、`ui/**`）：前端',
+    '  - 不可引用 api：前端不可直接引用後端',
+    '- api（`api/**`）：後端',
+    '',
+    '### 命名',
+    '- `src/**/*.ts`：須使用 kebab-case',
+    '- `src/**`（資料夾）：資料夾小寫',
+    '',
+    '### 檔頭',
+    '- `**/*.ts`：要有檔頭',
+    '',
+    '### 禁止寫法',
+    '- `**/*.ts`：不要 console',
+    '',
+    '### 必要檔案與資料夾',
+    '- `README.md`',
+    '- `docs/`',
+    '',
+    '### 固定檔（不可修改）',
+    '- `.editorconfig`',
+    '',
+    '### 可用範本',
+    '- api-module：API 模組',
+    '  - --with-tests / --no-with-tests（預設 true）產生測試',
+    '  - --kind read|crud（預設 read）種類',
+    '',
+    '### 檢查指令',
+    '- 建置：`npm run build`',
+  ].join('\n'));
+});
+
+test('沒有範本時省略 new 的流程說明；空規範只有標題與開發流程', () => {
+  const minimal = parseConventions(JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0' })).value as Conventions;
+  assert.equal(renderAgentsBody({ conventions: minimal, recipes: [] }), [
+    '## 專案規範（demo 1.0.0）',
+    '',
+    '### 開發流程',
+    '- 修改完成後執行 `node .studio/studio.mjs check`，結束碼為 0 才算完成',
+    '- 不可修改 `.studio/` 內的檔案；規範需要調整時請告知負責人',
+  ].join('\n'));
+});
+
+test('CLAUDE.md 區塊引用 AGENTS.md，hook 關閉時省略自動檢查說明', () => {
+  assert.equal(renderClaudeBody({ hooks: true }), '@AGENTS.md\n\n- 編輯檔案後與結束回合前，studio 會自動檢查規範；被擋下時請依回報的問題修正後再繼續。');
+  assert.equal(renderClaudeBody({ hooks: false }), '@AGENTS.md');
+});
+
+test('從專案檔案載入全部範本，依代號排序，壞掉的範本列為錯誤', () => {
+  const good = { schemaVersion: 1, id: 'b-good', name: '好', description: '好範本', files: [{ template: 'x.tpl', target: 'x.ts' }] };
+  const files = new Map([
+    ['.studio/recipes/b-good/recipe.json', JSON.stringify(good)],
+    ['.studio/recipes/b-good/x.tpl', 'x'],
+    ['.studio/recipes/a-bad/recipe.json', '{'],
+    ['.studio/recipes/no-recipe/readme.md', 'x'],
+  ]);
+  const { recipes, errors } = loadAllRecipes({ files, conventions });
+  assert.deepEqual(recipes.map(item => item.recipe.id), ['b-good']);
+  assert.deepEqual(errors.map(error => error.path), ['a-bad/recipe.json:(根)']);
+});

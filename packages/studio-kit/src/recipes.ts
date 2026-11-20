@@ -1,5 +1,6 @@
 /** @file 範本載入（含佔位符與條件的關聯檢查）、參數解析與變更清單；純函式，讀檔與檔案是否存在由呼叫端注入，不寫入任何檔案。 */
 import { planInsert } from './insert';
+import { recipesDirectory } from './lock';
 import { camelFromKebab, kebabFromCamel, nameCases, type NameVariants } from './names';
 import { evaluateWhen, parseWhen, placeholdersIn, renderTemplate, type ParamValues, type Placeholder } from './template';
 import { parseRecipe, type ConfigError, type Conventions, type ParseResult, type Recipe } from './validation';
@@ -80,6 +81,30 @@ export function loadRecipe({ id, files, conventions }: { id: string; files: Read
     if (param.type === 'string' && param.default !== undefined) scan({ text: param.default, path: `recipe.json:params.${key}.default`, scopes: ['name', 'project'] });
   }
   return errors.length ? { value: null, errors } : { value: { recipe, templates: files }, errors: [] };
+}
+
+/** 從專案檔案載入全部範本：依資料夾分組、只處理有 recipe.json 的資料夾，依代號排序；錯誤路徑加上「代號/」前綴。 @param input 專案相對路徑 → 文字（只需 .studio/recipes/ 底下的檔案）與規範。 @returns 可用範本與錯誤。 */
+export function loadAllRecipes({ files, conventions }: { files: ReadonlyMap<string, string>; conventions: Conventions }): { recipes: LoadedRecipe[]; errors: ConfigError[] } {
+  /** 範本代號 → 範本資料夾內容（相對路徑 → 文字）。 */
+  const groups = new Map<string, Map<string, string>>();
+  for (const [path, text] of files) {
+    if (!path.startsWith(recipesDirectory)) continue;
+    const [id, ...rest] = path.slice(recipesDirectory.length).split('/');
+    if (!id || !rest.length) continue;
+    const group = groups.get(id) ?? new Map<string, string>();
+    group.set(rest.join('/'), text);
+    groups.set(id, group);
+  }
+  const recipes: LoadedRecipe[] = [];
+  const errors: ConfigError[] = [];
+  for (const id of [...groups.keys()].sort()) {
+    const group = groups.get(id) as Map<string, string>;
+    if (!group.has('recipe.json')) continue;
+    const loaded = loadRecipe({ id, files: group, conventions });
+    if (loaded.value) recipes.push(loaded.value);
+    else errors.push(...loaded.errors.map(error => ({ path: `${id}/${error.path}`, message: error.message })));
+  }
+  return { recipes, errors };
 }
 
 /** 解析範本參數旗標、套用預設值並驗證，所有錯誤一次列出。 @param input 範本、旗標、名稱寫法與專案變數。 @returns 參數值。 */
