@@ -44,6 +44,10 @@ const slug = z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, { error: '須�
 const projectPath = z.string().min(1).max(512).refine(isProjectPath, { error: '須為專案內的相對路徑，使用 / 分隔且不可含 ..' });
 const regex = z.string().min(1).max(512).refine(isRegex, { error: '不是合法的正規式' });
 const message = z.string().min(1).max(240);
+/** 專案變數與範本參數代號：小寫開頭的英數字，方便在佔位符與 camelCase 旗標間轉換。 */
+const identifier = z.string().regex(/^[a-z][A-Za-z0-9]*$/, { error: '須為小寫開頭的英數字，例如 rootNamespace' });
+/** 單行文字，不含換行與控制字元，避免插入程式碼時破壞結構。 */
+const singleLine = z.string().min(1).max(200).refine(value => !/[\u0000-\u001f\u007f]/.test(value), { error: '不可含換行或控制字元' });
 /** 單一 glob 或 glob 陣列，解析後一律為陣列。 */
 const globList = z.union([projectPath, z.array(projectPath).min(1).max(32)]).transform(value => (Array.isArray(value) ? value : [value]));
 
@@ -114,6 +118,7 @@ export const conventionsSchema = z.strictObject({
   commands: z.array(commandSchema).max(32).default([]),
   adapters: z.strictObject({ 'tsx-duplicate-ui': duplicateUiSchema.optional() }).default({}),
   exceptions: z.array(exceptionSchema).max(256).default([]),
+  variables: z.record(identifier, singleLine).default({}),
 });
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/, { error: '須為 sha256 十六進位字串' });
@@ -125,6 +130,45 @@ export const lockSchema = z.strictObject({
   lockedAt: z.iso.datetime(),
   conventions: sha256,
   fixed: z.record(projectPath, sha256).default({}),
+  recipes: z.record(projectPath, sha256).default({}),
+});
+
+/** 範本參數代號保留字：與 new 的通用旗標或功能名稱衝突。 */
+export const reservedParamNames: readonly string[] = ['name', 'json', 'root', 'debug', 'yes', 'list', 'help', 'version', 'changed', 'commands'];
+/** 插入標記格式。 */
+export const markerPattern = /^studio:[a-z][a-z0-9-]*$/;
+/** when 條件：是非參數、取反、或「參數=值」。 */
+const whenSchema = z.string().regex(/^(?:!?[a-z][A-Za-z0-9]*|[a-z][A-Za-z0-9]*=[A-Za-z0-9/_.-]+)$/, { error: '條件須為 參數、!參數 或 參數=值' });
+const paramDescription = z.string().min(1).max(240);
+const enumValue = z.string().regex(/^[a-z0-9][a-z0-9-]*$/, { error: '選項須為小寫英數字與連字號' });
+const paramSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('string'), default: z.string().min(1).max(200).optional(), pattern: regex.optional(), description: paramDescription }),
+  z.strictObject({ type: z.literal('enum'), values: z.array(enumValue).min(1).max(16), default: enumValue, description: paramDescription }),
+  z.strictObject({ type: z.literal('boolean'), default: z.boolean(), description: paramDescription }),
+]);
+/** 路徑樣板：渲染後才驗證是否在專案內，這裡只限制長度。 */
+const pathTemplate = z.string().min(1).max(512);
+
+/** .studio/recipes/<id>/recipe.json 的格式；欄位語意見子專案 2 設計文件第 1 節。 */
+export const recipeSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  id: slug,
+  name: z.string().min(1).max(80),
+  description: paramDescription,
+  params: z.record(identifier, paramSchema).default({}),
+  files: z.array(z.strictObject({ template: projectPath, target: pathTemplate, when: whenSchema.optional() })).min(1).max(32),
+  inserts: z
+    .array(
+      z.strictObject({
+        target: pathTemplate,
+        marker: z.string().regex(markerPattern, { error: '標記須為 studio:小寫英數字與連字號' }),
+        text: z.string().min(1).max(4000),
+        when: whenSchema.optional(),
+      }),
+    )
+    .max(32)
+    .default([]),
+  next: z.array(z.string().min(1).max(240)).max(16).default([]),
 });
 
 /** 驗證後的規範。 */
@@ -145,6 +189,10 @@ export type Command = Conventions['commands'][number];
 export type DuplicateUiAdapter = NonNullable<Conventions['adapters']['tsx-duplicate-ui']>;
 /** 驗證後的 lock。 */
 export type Lock = z.output<typeof lockSchema>;
+/** 驗證後的範本。 */
+export type Recipe = z.output<typeof recipeSchema>;
+/** 單一範本參數定義。 */
+export type RecipeParam = Recipe['params'][string];
 
 /** 把 zod 的路徑陣列轉成 naming[1].pattern 形式。 @param path zod issue 路徑。 @returns 可讀的 JSON 路徑。 */
 export function formatPath(path: ReadonlyArray<PropertyKey>): string {
@@ -172,6 +220,7 @@ function crossCheck(conventions: Conventions): ConfigError[] {
     if (ids.has(command.id)) errors.push({ path: `commands[${index}].id`, message: `指令代號 ${command.id} 重複` });
     ids.add(command.id);
   });
+  if (Object.hasOwn(conventions.variables, 'name')) errors.push({ path: 'variables.name', message: 'name 為保留字，{{project.name}} 固定是規範名稱' });
   return errors;
 }
 
@@ -203,4 +252,34 @@ export function parseLock(text: string): ParseResult<Lock> {
   const parsed = lockSchema.safeParse(value, { error: zhTW.localeError });
   if (!parsed.success) return { value: null, errors: parsed.error.issues.map(issue => ({ path: `lock.json:${formatPath(issue.path)}`, message: issue.message })) };
   return { value: parsed.data, errors: [] };
+}
+
+/** 檢查 zod 無法單欄表達的範本關聯：參數數量、保留字、enum 預設值。 @param recipe 已通過 schema 的範本。 @returns 設定錯誤。 */
+function crossCheckRecipe(recipe: Recipe): ConfigError[] {
+  const errors: ConfigError[] = [];
+  const keys = Object.keys(recipe.params);
+  if (keys.length > 16) errors.push({ path: 'recipe.json:params', message: '參數最多 16 個' });
+  for (const key of keys) {
+    const param = recipe.params[key];
+    if (param.type === 'enum' && !param.values.includes(param.default)) errors.push({ path: `recipe.json:params.${key}.default`, message: '預設值須為 values 其中之一' });
+    if (reservedParamNames.includes(key)) errors.push({ path: `recipe.json:params.${key}`, message: `${key} 為保留字，請改用其他參數名稱` });
+  }
+  return errors;
+}
+
+/** 解析並驗證 recipe.json 原文；錯誤路徑加上 recipe.json: 前綴。 @param text 檔案原文。 @returns 解析結果。 */
+export function parseRecipe(text: string): ParseResult<Recipe> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text.replace(/^﻿/, ''));
+  } catch {
+    return { value: null, errors: [{ path: 'recipe.json:(根)', message: 'recipe.json 不是合法的 JSON' }] };
+  }
+  if (isRecord(value) && typeof value.schemaVersion === 'number' && value.schemaVersion !== 1) {
+    return { value: null, errors: [{ path: 'recipe.json:schemaVersion', message: `此範本需要較新版 studio（schemaVersion ${value.schemaVersion}）` }] };
+  }
+  const parsed = recipeSchema.safeParse(value, { error: zhTW.localeError });
+  if (!parsed.success) return { value: null, errors: parsed.error.issues.map(issue => ({ path: `recipe.json:${formatPath(issue.path)}`, message: issue.message })) };
+  const errors = crossCheckRecipe(parsed.data);
+  return errors.length ? { value: null, errors } : { value: parsed.data, errors: [] };
 }

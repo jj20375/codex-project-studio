@@ -48,5 +48,6 @@ export function createLock({ conventionsText, fixedTexts, tool, now }: {
     lockedAt: now.toISOString(),
     conventions: hashText(conventionsText),
     fixed: Object.fromEntries(Object.keys(fixedTexts).sort().map(path => [path, hashText(fixedTexts[path])])),
+    recipes: {},
   };
 }
