@@ -161,3 +161,29 @@ test('產出不符規範時檔案已寫入，但以結束碼 1 回報檢查問�
   assert.equal(report.check.ok, false);
   assert.deepEqual(report.check.findings.map((finding: { rule: string; path: string }) => [finding.rule, finding.path]), [['headers', 'src/orders.ts']]);
 });
+
+test('寫入後的檢查只看本次新增或修改的檔案，既有的違規檔案不影響結果', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-new-'));
+  temps.push(root);
+  const files: Record<string, string> = {
+    '.studio/conventions.json': JSON.stringify({
+      schemaVersion: 1, name: 'demo', version: '1.0.0',
+      headers: [{ include: 'src/**/*.ts', pattern: '^/\\*\\* @file', message: '缺少 @file 檔頭' }],
+    }),
+    'src/Bad.ts': 'export const bad = 1;\n',
+    'src/index.ts': '/** @file 匯出。 */\n// studio:exports\n',
+    '.studio/recipes/widget/recipe.json': JSON.stringify({ ...widget, inserts: [], next: [] }),
+    '.studio/recipes/widget/widget.ts.tpl': "/** @file {{name.pascal}} 元件。 */\nexport const {{name.camel}}Route = '{{param.route}}';\n",
+    '.studio/recipes/widget/widget.test.ts.tpl': '/** @file {{name.pascal}} 測試。 */\nexport {};\n',
+  };
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  assert.equal(cli({ cwd: root, args: ['lock'] }).status, 0);
+  assert.equal(cli({ cwd: root, args: ['check', '--no-commands', '--json'] }).status, 1, '既有違規檔案確實會被完整檢查抓到');
+  const { status, report } = newJson({ cwd: root, args: ['widget', 'orders', '--yes'] });
+  assert.equal(status, 0, JSON.stringify(report));
+  assert.equal(report.applied, true);
+  assert.equal(report.check.ok, true);
+});

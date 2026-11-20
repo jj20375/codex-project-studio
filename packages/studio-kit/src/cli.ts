@@ -211,12 +211,8 @@ function runList({ root, conventions, listing, options, io }: { root: string; co
   return errors.length ? 2 : 0;
 }
 
-/** 執行 studio new：確認核准、載入範本、解析參數、產生變更清單，加 --yes 時寫入並檢查。 @param input 專案根目錄、參數與輸入輸出。 @returns 結束碼。 */
-function runNew({ root, options, io }: { root: string; options: CliOptions; io: CliIo }): number {
-  const emit = (report: NewReport) => {
-    io.stdout(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatNewText({ report, color: io.color }));
-    return exitCodeOfNew({ report, yes: options.yes });
-  };
+/** 執行 studio new 的主要流程；讀取、規劃與寫入後檢查的非預期例外由呼叫端處理。 @param input 專案根目錄、參數、輸入輸出、輸出函式與寫入完成的回報函式。 @returns 結束碼。 */
+function executeNew({ root, options, io, emit, markWritten }: { root: string; options: CliOptions; io: CliIo; emit: (report: NewReport) => number; markWritten: (report: NewReport) => void }): number {
   const fail = (errors: ConfigError[]) => emit(emptyNewReport(errors));
   const conventionsText = readFileSync(join(root, conventionsPath), 'utf8');
   const parsed = parseConventions(conventionsText);
@@ -252,6 +248,8 @@ function runNew({ root, options, io }: { root: string; options: CliOptions; io: 
 
   const applied = applyPlan({ root, plan });
   if (!applied.ok) return emit({ ...report, errors: [{ path: '(寫入)', message: applied.message }] });
+  /** 檔案已在磁碟上，之後即使檢查拋出例外，也要讓呼叫端能回報已寫入的內容。 */
+  markWritten({ ...report, applied: true });
   const touched = [...plan.create.map(file => file.path), ...plan.edits.map(edit => edit.path)];
   const after = listFiles({ root });
   const result = checkProject({
@@ -264,6 +262,23 @@ function runNew({ root, options, io }: { root: string; options: CliOptions; io: 
     loadTypeScript: typeScriptLoader({ root }),
   });
   return emit({ ...report, applied: true, check: buildReport({ result, commands: [], mode: 'changed', toolVersion }) });
+}
+
+/** 執行 studio new：確認核准、載入範本、解析參數、產生變更清單，加 --yes 時寫入並檢查；讀取或檢查拋出例外時仍以報告回報，不讓 --json 輸出為空。 @param input 專案根目錄、參數與輸入輸出。 @returns 結束碼。 */
+function runNew({ root, options, io }: { root: string; options: CliOptions; io: CliIo }): number {
+  const emit = (report: NewReport) => {
+    io.stdout(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatNewText({ report, color: io.color }));
+    return exitCodeOfNew({ report, yes: options.yes });
+  };
+  /** 已寫入磁碟的回報；非 null 代表例外發生在寫入之後。 */
+  let written: NewReport | null = null;
+  try {
+    return executeNew({ root, options, io, emit, markWritten: report => { written = report; } });
+  } catch (error) {
+    if (options.debug) io.stderr(`${error instanceof Error ? error.stack : String(error)}\n`);
+    if (written) return emit({ ...(written as NewReport), errors: [{ path: '(檢查)', message: '檔案已寫入，但寫入後檢查失敗；請執行 studio check 確認' }] });
+    return emit(emptyNewReport([{ path: '(讀取)', message: '讀取範本或專案檔案失敗' }]));
+  }
 }
 
 /** 執行 studio lock：規範須合法、固定檔須存在，才寫入 .studio/lock.json。 @param input 專案根目錄與輸入輸出。 @returns 結束碼。 */
