@@ -1,22 +1,29 @@
-/** @file studio 指令列：解析參數、讀取規範、呼叫引擎與外部指令並輸出；除 studio lock 寫入 .studio/lock.json 外不寫任何檔案，錯誤訊息不含堆疊（--debug 除外）。 */
+/** @file studio 指令列：解析參數、讀取規範、呼叫引擎與外部指令並輸出；除 studio lock 寫入 .studio/lock.json、studio new --yes 寫入變更清單中的檔案外不寫任何檔案，錯誤訊息不含堆疊（--debug 除外）。 */
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { applyPlan } from './apply';
 import { runCommands } from './commands';
 import { checkProject } from './engine';
-import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, typeScriptLoader } from './files';
-import { conventionsPath, createLock, lockPath, recipesDirectory } from './lock';
+import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, typeScriptLoader, type FileListing } from './files';
+import { checkLock, conventionsPath, createLock, lockPath, recipesDirectory } from './lock';
+import { nameVariants } from './names';
+import { emptyNewReport, exitCodeOfNew, formatNewText, formatRecipeList, newReportFromPlan, type NewReport, type RecipeListEntry } from './new-report';
+import { loadRecipe, parseRecipeArgs, planRecipe, projectValues } from './recipes';
 import { buildReport, exitCodeOf, formatText } from './report';
-import { parseConventions } from './validation';
+import { parseConventions, parseLock, type ConfigError, type Conventions } from './validation';
 import { toolVersion } from './version';
 
 /** 解析後的指令列參數。 */
 export interface CliOptions {
-  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'version' | 'help';
+  /** 要執行的子指令。 */ command: 'check' | 'lock' | 'new' | 'version' | 'help';
   /** 只檢查 git 變動的檔案。 */ changed: boolean;
   /** 輸出 JSON 報告。 */ json: boolean;
   /** 是否執行規範宣告的外部指令。 */ commands: boolean;
   /** 工具錯誤時輸出堆疊。 */ debug: boolean;
   /** --root 指定的專案根目錄。 */ root?: string;
+  /** new：確認寫入。 */ yes: boolean;
+  /** new：列出範本。 */ list: boolean;
+  /** new：範本代號、功能名稱與範本參數，依出現順序保留。 */ newArgs: string[];
 }
 
 /** CLI 的輸入輸出，讓測試可以在同一個程序內執行。 */
@@ -32,25 +39,31 @@ export const helpText = `用法：node .studio/studio.mjs <指令> [選項]
 
 指令：
   check            檢查專案是否符合 .studio/conventions.json
-  lock             記錄規範檔與固定檔的雜湊（由負責人確認規範後執行）
+  lock             記錄規範檔、固定檔與範本檔的雜湊（由負責人確認規範後執行）
+  new              依 .studio/recipes 的範本產生功能骨架（先列出變更，加 --yes 才寫入）
 
 選項：
-  --changed        只檢查 git 變動的檔案
-  --json           輸出 JSON 報告
-  --no-commands    略過規範宣告的外部檢查指令
+  --changed        只檢查 git 變動的檔案（check）
+  --json           輸出 JSON 報告（check、new）
+  --no-commands    略過規範宣告的外部檢查指令（check）
   --root <path>    指定專案根目錄
   --debug          工具發生錯誤時輸出堆疊
   --version        顯示工具版本
+
+new 的用法：
+  new --list                         列出可用範本與參數
+  new <範本> <功能名稱> [--參數 值]   預覽變更；功能名稱使用 kebab-case
+  加上 --yes 寫入；是非參數用 --x 或 --no-x
 
 已知限制：C# 未經 using、直接寫完整命名空間的引用，以及以字串拼接的動態 import/require，不會被依賴檢查偵測。
 `;
 
 /** 子指令名稱。 */
-const commandNames = ['check', 'lock', 'version', 'help'] as const;
+const commandNames = ['check', 'lock', 'new', 'version', 'help'] as const;
 
-/** 解析指令列參數；未知參數或指令回傳錯誤。 @param argv 不含 node 與腳本路徑的參數。 @returns 參數或錯誤。 */
+/** 解析指令列參數；未知參數或指令回傳錯誤。new 之後的其他參數保留給範本參數解析。 @param argv 不含 node 與腳本路徑的參數。 @returns 參數或錯誤。 */
 export function parseArgs(argv: readonly string[]): CliOptions | { error: string } {
-  const options: CliOptions = { command: 'help', changed: false, json: false, commands: true, debug: false };
+  const options: CliOptions = { command: 'help', changed: false, json: false, commands: true, debug: false, yes: false, list: false, newArgs: [] };
   const rest = [...argv];
   let named: string | undefined;
   /** --help、--version 不論出現的位置都優先於子指令，且不受其他旗標組合限制。 */
@@ -62,6 +75,8 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
     else if (arg === '--json') options.json = true;
     else if (arg === '--no-commands') options.commands = false;
     else if (arg === '--debug') options.debug = true;
+    else if (arg === '--yes') options.yes = true;
+    else if (arg === '--list') options.list = true;
     else if (arg === '--root') {
       const value = rest.shift();
       if (!value) return { error: '--root 需要指定路徑' };
@@ -69,13 +84,16 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
     } else if (arg === '--version') version = true;
     else if (arg === '--help' || arg === '-h') help = true;
     else if (!arg.startsWith('-') && !named) named = arg;
+    else if (named === 'new') options.newArgs.push(arg);
     else return { error: `不認得的參數 ${arg}` };
   }
   if (help || version) return { ...options, command: help ? 'help' : 'version' };
   const command = commandNames.find(name => name === (named ?? 'help'));
   if (!command) return { error: `不認得的指令 ${named}` };
   options.command = command;
-  if (command !== 'check' && (options.changed || options.json || !options.commands)) return { error: '--changed、--json、--no-commands 只能搭配 check 使用' };
+  if (command !== 'check' && (options.changed || !options.commands)) return { error: '--changed、--no-commands 只能搭配 check 使用' };
+  if (command !== 'check' && command !== 'new' && options.json) return { error: '--json 只能搭配 check 或 new 使用' };
+  if (command !== 'new' && (options.yes || options.list)) return { error: '--yes、--list 只能搭配 new 使用' };
   return options;
 }
 
@@ -122,6 +140,130 @@ async function runCheck({ root, options, io }: { root: string; options: CliOptio
   const report = buildReport({ result, commands, mode: options.changed ? 'changed' : 'full', toolVersion });
   io.stdout(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatText({ report, color: io.color }));
   return exitCodeOf(report);
+}
+
+/** 列出有 recipe.json 的範本代號。 @param files 專案檔案清單。 @returns 排序後的範本代號。 */
+function recipeIds(files: readonly string[]): string[] {
+  return files
+    .filter(path => path.startsWith(recipesDirectory))
+    .map(path => path.slice(recipesDirectory.length).split('/'))
+    .filter(parts => parts.length === 2 && parts[1] === 'recipe.json')
+    .map(parts => parts[0])
+    .sort();
+}
+
+/** 讀取一個範本資料夾的所有檔案，鍵為相對於範本資料夾的路徑。 @param input 專案根目錄、範本代號與檔案清單。 @returns 範本資料夾內容。 */
+function readRecipeFiles({ root, id, files }: { root: string; id: string; files: readonly string[] }): Map<string, string> {
+  const prefix = `${recipesDirectory}${id}/`;
+  return new Map(files.filter(path => path.startsWith(prefix)).map(path => [path.slice(prefix.length), readFileSync(join(root, path), 'utf8')]));
+}
+
+/** 確認規範與範本已由負責人 lock；回傳未核准的原因。 @param input 專案根目錄、規範原文與檔案清單。 @returns 錯誤；空陣列代表已核准。 */
+function approvalErrors({ root, conventionsText, listing }: { root: string; conventionsText: string; listing: FileListing }): ConfigError[] {
+  const lockText = readOptional(join(root, lockPath));
+  if (lockText === null) return [{ path: lockPath, message: '尚未建立 .studio/lock.json，請由負責人確認規範後執行 studio lock' }];
+  const parsedLock = parseLock(lockText);
+  if (!parsedLock.value) return parsedLock.errors;
+  const read = createReader({ root });
+  const recipes = new Map<string, string>();
+  for (const path of listing.files) {
+    if (!path.startsWith(recipesDirectory)) continue;
+    const result = read(path);
+    if ('text' in result) recipes.set(path, result.text);
+  }
+  return checkLock({ conventionsText, lock: parsedLock.value, recipes }).map(finding => ({ path: finding.path, message: finding.message }));
+}
+
+/** 讀取專案內的一般檔案；不存在、符號連結或非一般檔案回傳 null。 @param input 專案根目錄與相對路徑。 @returns 檔案文字或 null。 */
+function readRegularFile({ root, path }: { root: string; path: string }): string | null {
+  try {
+    if (!lstatSync(join(root, path)).isFile()) return null;
+    return readFileSync(join(root, path), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** 判斷專案內路徑是否已存在（含符號連結與資料夾）。 @param input 專案根目錄與相對路徑。 @returns 是否存在。 */
+function pathExists({ root, path }: { root: string; path: string }): boolean {
+  try {
+    lstatSync(join(root, path));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 執行 new --list。 @param input 專案根目錄、規範、檔案清單、參數與輸入輸出。 @returns 結束碼。 */
+function runList({ root, conventions, listing, options, io }: { root: string; conventions: Conventions; listing: FileListing; options: CliOptions; io: CliIo }): number {
+  const entries: RecipeListEntry[] = [];
+  const errors: ConfigError[] = [];
+  for (const id of recipeIds(listing.files)) {
+    const loaded = loadRecipe({ id, files: readRecipeFiles({ root, id, files: listing.files }), conventions });
+    if (loaded.value) {
+      const { recipe } = loaded.value;
+      entries.push({ id: recipe.id, name: recipe.name, description: recipe.description, params: recipe.params });
+    } else {
+      errors.push(...loaded.errors.map(error => ({ path: `${id}/${error.path}`, message: error.message })));
+    }
+  }
+  io.stdout(options.json ? `${JSON.stringify({ recipes: entries, errors }, null, 2)}\n` : formatRecipeList({ entries, errors }));
+  return errors.length ? 2 : 0;
+}
+
+/** 執行 studio new：確認核准、載入範本、解析參數、產生變更清單，加 --yes 時寫入並檢查。 @param input 專案根目錄、參數與輸入輸出。 @returns 結束碼。 */
+function runNew({ root, options, io }: { root: string; options: CliOptions; io: CliIo }): number {
+  const emit = (report: NewReport) => {
+    io.stdout(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatNewText({ report, color: io.color }));
+    return exitCodeOfNew({ report, yes: options.yes });
+  };
+  const fail = (errors: ConfigError[]) => emit(emptyNewReport(errors));
+  const conventionsText = readFileSync(join(root, conventionsPath), 'utf8');
+  const parsed = parseConventions(conventionsText);
+  if (!parsed.value) return fail(parsed.errors);
+  const conventions = parsed.value;
+  const listing = listFiles({ root });
+  const unapproved = approvalErrors({ root, conventionsText, listing });
+  if (unapproved.length) return fail(unapproved);
+  if (options.list) return runList({ root, conventions, listing, options, io });
+
+  const [id, name, ...rest] = options.newArgs;
+  if (!id || id.startsWith('--') || !name || name.startsWith('--')) {
+    return fail([{ path: '(參數)', message: '用法：studio new <範本> <功能名稱> [--參數 值]…；可用 studio new --list 查看範本' }]);
+  }
+  const available = recipeIds(listing.files);
+  if (!available.includes(id)) return fail([{ path: '(參數)', message: `找不到範本 ${id}，可用範本：${available.join('、') || '（無）'}` }]);
+  const loaded = loadRecipe({ id, files: readRecipeFiles({ root, id, files: listing.files }), conventions });
+  if (!loaded.value) return fail(loaded.errors);
+  const names = nameVariants(name);
+  if (!names) return fail([{ path: '(功能名稱)', message: '功能名稱須為 kebab-case（小寫英數字與連字號，1–64 字），例如 customer-orders' }]);
+  const project = projectValues(conventions);
+  const params = parseRecipeArgs({ recipe: loaded.value.recipe, args: rest, names, project });
+  if (!params.value) return fail(params.errors);
+  const planned = planRecipe({
+    loaded: loaded.value, names, params: params.value, project,
+    exists: path => pathExists({ root, path }),
+    readText: path => readRegularFile({ root, path }),
+  });
+  if (!planned.value) return fail(planned.errors);
+  const plan = planned.value;
+  const report = newReportFromPlan({ recipe: loaded.value.recipe, name, params: params.value, plan });
+  if (!options.yes || plan.conflicts.length) return emit(report);
+
+  const applied = applyPlan({ root, plan });
+  if (!applied.ok) return emit({ ...report, errors: [{ path: '(寫入)', message: applied.message }] });
+  const touched = [...plan.create.map(file => file.path), ...plan.edits.map(edit => edit.path)];
+  const after = listFiles({ root });
+  const result = checkProject({
+    conventionsText,
+    lockText: readOptional(join(root, lockPath)),
+    files: after.files,
+    skipped: after.skipped,
+    read: createReader({ root }),
+    changed: touched,
+    loadTypeScript: typeScriptLoader({ root }),
+  });
+  return emit({ ...report, applied: true, check: buildReport({ result, commands: [], mode: 'changed', toolVersion }) });
 }
 
 /** 執行 studio lock：規範須合法、固定檔須存在，才寫入 .studio/lock.json。 @param input 專案根目錄與輸入輸出。 @returns 結束碼。 */
@@ -201,7 +343,9 @@ export async function main({ argv, io }: { argv: readonly string[]; io: CliIo })
       io.stderr('找不到 .studio/conventions.json，請在專案根目錄執行或使用 --root\n');
       return 2;
     }
-    return options.command === 'lock' ? runLock({ root, io }) : await runCheck({ root, options, io });
+    if (options.command === 'lock') return runLock({ root, io });
+    if (options.command === 'new') return runNew({ root, options, io });
+    return await runCheck({ root, options, io });
   } catch (error) {
     io.stderr('studio 發生未預期的錯誤，請加上 --debug 重新執行以查看細節\n');
     if (options.debug) io.stderr(`${error instanceof Error ? error.stack : String(error)}\n`);
