@@ -115,6 +115,7 @@ docker compose -f compose.yaml -f compose.standalone.yaml stop
 
 ```bash
 npm ci
+npm run build -w packages/studio-kit
 npm run db:migrate
 npm run dev:runner
 # 另一個終端
@@ -123,7 +124,9 @@ npm run dev:api
 npm run dev:web
 ```
 
-開發腳本會從專案根目錄 `.env` 載入設定；預設資料保存在 `.runtime/`。Docker 與本機開發的 Codex 狀態是分開的，不會自動複製你主機現有 Codex 登入。
+開發腳本會從專案根目錄 `.env` 載入設定；預設資料保存在 `.runtime/`。
+
+runner 建立專案、驗收與產生功能骨架都需要 `studio.mjs`（由 `packages/studio-kit` 打包）。開發時先執行上面的 `npm run build -w packages/studio-kit`，並在 `.env` 取消註解 `STUDIO_BIN=../../packages/studio-kit/dist/studio.mjs`（路徑相對 `apps/runner`）。`scripts/configure.mjs` 只在 `.env` 不存在時才由 `.env.example` 產生，已有 `.env` 的開發者要自行補上這行。尚未建置或未設定時，runner 會回報「找不到 studio.mjs，請先建置 studio-kit 並設定 STUDIO_BIN」。Docker 映像已內建，無須設定。Docker 與本機開發的 Codex 狀態是分開的，不會自動複製你主機現有 Codex 登入。
 
 前端開發伺服器使用 `.env` 的 `WEB_PORT`，例如 `4325` 對應 `http://localhost:4325`；`WEB_ORIGIN` 必須填相同的網址，修改後重新啟動前端與 API。連接埠已被使用時，前端會提示錯誤，請釋放該埠或更換設定。
 
@@ -222,27 +225,54 @@ docker compose up -d --build
 
 ### 架構藍圖與驗收
 
-團隊可從同一份範本發布固定版本。專案使用所選版本的骨架、能力規範與可選模組，並把來源寫入 `architecture.lock.json`，匯出後仍可追溯。
+團隊可從同一份範本發布固定版本。專案使用所選版本的骨架、能力規範與可選模組，建立時由 runner 內建的 studio 鎖定來源版本（`.studio/lock.json`），匯出後仍可追溯。
 
-1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁和 NestJS 功能產生器。
-2. 儲存範本及能力設定，在「架構藍圖」點「預覽待發布藍圖」。確認檔案、模組與例外清單後發布。新增內容時提高宣告中的版本編號，再發布新版本。
-3. 從新聊天選該範本及架構版本，輸入專案代號並勾選能力。確認檔案清單後，系統在 Docker 工作區建立 `project/`。同一版本的來源內容、能力規則和預設選項以發布當下的資料為準。
-4. 從聊天右上角開啟「架構藍圖」，檢查架構、預覽並新增功能骨架，或比較其他已發布版本。版本比較會標記與原版不同且已在專案內修改的檔案，供手動合併。
+1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。
+2. 儲存範本及能力設定，在「架構藍圖」點「預覽待發布藍圖」。系統會先**試建**一次（見下），通過後確認檔案與模組清單再發布。新增內容時提高宣告中的版本編號，再發布新版本。
+3. 從新聊天選該範本及架構版本，輸入專案代號並勾選能力。確認檔案清單後，由 runner 在 Docker 工作區建立 `project/`。同一版本的來源內容與預設選項以發布當下的資料為準。
+4. 從聊天右上角開啟「架構藍圖」，執行驗收、預覽並新增功能骨架，或比較其他已發布版本。
 5. 完成業務程式與驗證後用「匯出專案」複製到本機。匯出仍由使用者確認新資料夾。
+
+不支援舊格式（含 `generators`、`rules`、`exceptions`，且沒有 `.studio/conventions.json` 的藍圖），也不提供轉換工具：含舊欄位的草稿會被拒絕；已發布的舊版本不會列出，也不能用於建案或比較，須依下列新格式重新整理並發布為新版本。
 
 #### 藍圖格式
 
-`architecture.blueprint.json` 置於範本根目錄。範本只匯入明列且未排除的 UTF-8 文字檔，整批最多 199 個來源檔、640 KiB。常見秘密檔、相依目錄及符號連結不可匯入，發布前請審查來源內容。
+`architecture.blueprint.json` 置於範本根目錄，只有三個欄位；範本只匯入明列且未排除的 UTF-8 文字檔，整批最多 199 個來源檔、640 KiB。常見秘密檔、相依目錄及符號連結不可匯入，發布前請審查來源內容。
 
 | 欄位 | 用途 |
 | --- | --- |
 | `version` | `X.Y.Z`，發布後同一版本不可覆蓋 |
-| `files` | 基礎骨架的相對路徑，必須含 `AGENTS.md`。內容中的 `{{projectName}}` 會換成專案代號 |
+| `files` | 基礎骨架的相對路徑，必須含 `.studio/conventions.json`（其 `version` 須等於藍圖版本）。內容中的 `{{projectName}}` 會換成專案代號 |
 | `modules` | 以能力代號為鍵，每項填 `version` 與 `files`。選中能力才加入檔案。模組應帶齊自身契約、測試與設定，且檔案路徑不得彼此重複 |
-| `generators` | 每項含 `id`、`label` 及 `files`，各檔包含 `source` 和 `target`。支援 `{{featureName}}` 與 `{{FeatureName}}`，並拒絕覆寫現有檔案 |
-| `rules` | `directories` 為必須存在的資料夾，`fixedFiles` 要求指定設定檔內容與鎖定版相同，`naming` 指定相對路徑樣式與命名，`comments`、`style` 以路徑樣式選擇檢查範圍，`boundaries` 以 `from` 與 `forbid` 指定禁止的匯入 |
-| `exceptions` | 每筆填 `rule`、`path`、`reason` 和 `approvedBy`。應在團隊審查後納入新版本，結果會顯示於驗收報告 |
 
-靜態驗收檢查必要目錄及檔案、命名、部分 TypeScript 文件註解、明確型別、行尾格式、`strict` 與可辨識的匯入關係。檢查結果會顯示未執行的建置、測試與部署驗收。功能產生器新增對應的檔案，開發者可依範例把新模組註冊到應用程式。
+規範與功能範本放在範本自己的 `.studio/` 資料夾，隨 `files` 一起發布：
+
+- `.studio/conventions.json`：分層（`layers`）、禁止的匯入關係（`boundaries`）、必要資料夾與檔案（`required`）、命名、檔頭與行內容規則（`naming`、`headers`、`content`）、需與鎖定版一致的檔案（`fixed`），以及 `tsx-duplicate-ui` 重複 UI 檢查。
+- `.studio/recipes/<id>/`：功能範本。`recipe.json` 宣告參數、要新增的檔案（`*.tpl`）與要插入既有檔案標記處的程式碼，支援 `{{name.kebab}}`、`{{name.pascal}}` 等名稱變體，拒絕覆寫既有檔案。
+
+#### 試建、建案與驗收流程
+
+- **發布前試建**：預覽與發布時 runner 都會在系統暫存資料夾以完整建案流程建一次，預覽另會列出功能範本；任何一步失敗（含範本錯誤）都會擋下發布，並回報失敗步驟與 studio 輸出，暫存資料夾一律刪除。
+- **建案**：所選能力的開發準則會先寫進 `conventions.json` 的 `guidelines`，再由 `studio sync` 同步到 `AGENTS.md`。runner 在 session 資料夾內的暫存資料夾依序執行：寫入檔案（不覆蓋）、複製 studio.mjs 到 `.studio/studio.mjs`、`git init`、`studio lock`、`studio sync`、`studio check`（不跑建置與測試指令，結束碼須為 0），全部成功才改名為 `project/`；失敗不留下半成品。`.studio/lock.json`、`.studio/studio.mjs`、`.studio/hooks` 與 `.git` 由 runner 產生，藍圖不可提供。
+- **驗收**：執行專案內的 `studio check`，報告顯示未通過的規則與未執行的建置、測試與部署驗收。專案內的 `.studio/studio.mjs` 供 Codex 與開發者在專案中直接使用（例如 `node .studio/studio.mjs check`），工作室的驗收則一律使用映像內的版本，不採用專案內被修改過的副本。
+- **功能骨架**：`studio new --list` 列出範本；先預覽將新增的檔案、插入與衝突，確認後以預覽指紋寫入，內容與預覽不一致或有衝突就不寫入，寫入後再做規範檢查。
+- **版本比較**：比較專案原版與其他已發布版本的檔案差異，標記專案內已修改的檔案，並提示規範（`conventions.json` 或功能範本）是否變動，供手動合併。
+
+#### STUDIO_BIN 與 STUDIO_TRUSTED_TYPESCRIPT_DIR
+
+runner 在容器內（沙盒外）執行 studio，而專案資料夾是 Codex 可隨意修改的**不可信內容**。因此 runner 只執行映像內的 studio.mjs，不執行專案內的 `.studio/studio.mjs` 或 `node_modules`，並以最小環境變數執行（不含 `RUNNER_SECRET`、Codex 憑證與 `NODE_PATH`，`HOME` 與 git 設定也由 runner 覆寫）。
+
+- `STUDIO_BIN`：映像內 studio.mjs 的位置。Docker 映像固定為 `/app/studio/studio.mjs`；本機開發須自行指向建置產物（見上方「套件與開發」）。
+- `STUDIO_TRUSTED_TYPESCRIPT_DIR`：重複 UI 檢查需要 `typescript`，只從這個受信任資料夾載入，完全不查專案內的 `node_modules`。此資料夾必須在任何專案資料夾之外；Docker 映像為 `/app`（使用根 `devDependencies` 的 `typescript`）。未設定時 runner 以啟動目錄代替。
+- Docker 的 runner 為唯讀根檔案系統：暫存資料夾位於 `/tmp`（tmpfs），專案位於 `workspaces` volume，與既有 `compose.yaml` 相容，無須額外設定。
+
+#### 自動檢查範圍
+
+新的檢查改由 studio 以規則與文字比對執行，比舊版靜態驗收窄，下列項目請以人工審查與 `AGENTS.md` 補足：
+
+- 匯出宣告、interface 欄位、`useState` 的 JSDoc，以及多參數函式改用具名物件參數，**不再由機器檢查**；它們仍寫在開發規範中，需靠審查確認。
+- `any` 只比對每行是否出現 `: any` 文字：`as any`、`Array<any>`、`Promise<any[]>`、泛型預設值等寫法不會被抓到；註解或字串裡的 `: any` 反而會被誤判。（`x: any[]` 會被抓到。）
+- `required.files` 只檢查 `conventions.json` 列出的檔案存在，比舊版「manifest 所有檔案都必須存在」窄。
+- 重複 UI 由 `tsx-duplicate-ui` 檢查，只看 `.tsx` 的結構重複，門檻由 `minRepeats` 設定。
 
 已發布藍圖保存在 API 的 `DATA_DIR/blueprints`，Docker 部署由 `api_data` volume 持久保存。備份時請一起保存 API volume 與資料庫。更新版本前需重建服務並重新啟動主機檔案服務，藍圖來源由主機檔案服務提供。
