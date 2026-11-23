@@ -15,6 +15,15 @@ before(async () => {
   })) process.env[key] ??= value;
   runner = await import('../apps/api/src/runner');
   ({ config } = await import('../apps/api/src/config'));
+  // 根層級的 before 會同時執行（Node 20 與 24 皆然），本機伺服器必須在同一個 hook 內於 config 載入後才建立
+  server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', chunk => chunks.push(chunk));
+    request.on('end', () => handle(request, response, Buffer.concat(chunks).toString('utf8')));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  originalUrl = config.RUNNER_URL;
+  config.RUNNER_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
 /** 記錄 AbortSignal.timeout 收到的毫秒數，其餘行為不變。 @param context 測試內容。 @returns 逾時毫秒紀錄。 */
@@ -134,16 +143,6 @@ let server: Server;
 /** 測試前的 RUNNER_URL，供還原。 */
 let originalUrl: string;
 
-before(async () => {
-  server = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on('data', chunk => chunks.push(chunk));
-    request.on('end', () => handle(request, response, Buffer.concat(chunks).toString('utf8')));
-  });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  originalUrl = config.RUNNER_URL;
-  config.RUNNER_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
 after(async () => {
   config.RUNNER_URL = originalUrl;
   server.closeAllConnections();
