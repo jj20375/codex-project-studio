@@ -1,16 +1,12 @@
-/** @file 以兩個範例專案驗證規範格式能表達現有藍圖與 ASP.NET Core 專案：乾淨範例全部通過，刻意違規會被回報。測試只操作暫存資料夾，執行 git 與 CLI 時隔離開發者的 git 設定。 */
+/** @file 以範例專案驗證規範格式、範本與 sync 能用於 NestJS 與 ASP.NET Core 專案：乾淨範例全部通過，刻意違規會被回報。測試只操作暫存資料夾，執行 git 與 CLI 時隔離開發者的 git 設定。 */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import ts from 'typescript';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
-import { checkProject } from '../packages/studio-kit/src/engine';
-import { createReader, listFiles } from '../packages/studio-kit/src/files';
-import { createLock } from '../packages/studio-kit/src/lock';
 import { isolatedEnv } from './studio-kit-test-env';
 
 /** 測試結束時刪除的暫存資料夾。 */
@@ -23,39 +19,6 @@ async function temp(prefix: string) {
   temps.push(path);
   return path;
 }
-
-/** 以檔案系統上的專案執行引擎；lock 依目前規範與固定檔產生，模擬負責人已確認規範。暫存資料夾無法解析 typescript，因此直接注入 repo 的版本。 @param root 專案根目錄。 @returns 引擎結果。 */
-function audit(root: string) {
-  const conventionsText = readFileSync(join(root, '.studio/conventions.json'), 'utf8');
-  const { fixed = [] } = JSON.parse(conventionsText) as { fixed?: string[] };
-  const fixedTexts = Object.fromEntries(fixed.map(path => [path, readFileSync(join(root, path), 'utf8')]));
-  const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts, tool: 'test', now: new Date(0) }));
-  const listing = listFiles({ root });
-  return checkProject({ conventionsText, lockText, files: listing.files, skipped: listing.skipped, read: createReader({ root }), changed: null, loadTypeScript: () => ts });
-}
-
-test('Astro + NestJS 藍圖轉寫的規範：範例全部通過，刻意違規逐項回報', async () => {
-  const root = await temp('studio-astro-');
-  await cp('blueprints/astro-nestjs', root, { recursive: true });
-  await mkdir(join(root, '.studio'));
-  await cp('tests/fixtures/studio-kit/astro-nestjs/conventions.json', join(root, '.studio/conventions.json'));
-  const clean = audit(root);
-  assert.deepEqual(clean.configErrors, []);
-  assert.deepEqual(clean.findings, []);
-  assert.deepEqual(clean.notes, []);
-
-  const controller = 'apps/api/src/modules/status/Wrong.controller.ts';
-  await writeFile(join(root, controller), "import './status.repository';\nconst value: any = 1;\n");
-  const panel = '<section><h2>{title}</h2><p>{body}</p></section>';
-  const repeated = 'apps/web/src/components/Summary.tsx';
-  await writeFile(join(root, repeated), `/** @file 測試用重複區塊。 */\n/** 摘要。 */\nexport default function Summary() {\n  return <div>${panel}${panel}${panel}</div>;\n}\n`);
-  const next = audit(root);
-  assert.deepEqual(next.findings.filter(finding => finding.path === controller).map(finding => finding.rule).sort(), ['boundaries', 'content', 'headers', 'naming']);
-  const duplicates = next.findings.filter(finding => finding.rule === 'tsx-duplicate-ui');
-  assert.equal(duplicates.length, 1);
-  assert.deepEqual([duplicates[0].path, duplicates[0].line], [repeated, 4]);
-  assert.match(duplicates[0].message, /出現 3 次/);
-});
 
 test('ASP.NET Core 範例：跨語言規則可用，例外標為已核准，違規以結束碼 1 回報', async () => {
   const { outfile } = await buildStudio({ outfile: join(await temp('studio-build-'), 'studio.mjs') });
