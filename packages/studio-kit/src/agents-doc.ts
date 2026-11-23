@@ -25,6 +25,11 @@ export function renderAgentsBody({ conventions, recipes }: { conventions: Conven
     '- 不可修改 `.studio/` 內的檔案；規範需要調整時請告知負責人',
   ] });
   section({ title: '說明', items: conventions.description ? [oneLine(conventions.description)] : [] });
+  section({ title: '開發準則', items: conventions.guidelines.flatMap(guideline => [
+    `- ${oneLine(guideline.name)}`,
+    ...guideline.rules.map(rule => `  - ${oneLine(rule)}`),
+    ...guideline.verification.map(check => `  - 驗證：${oneLine(check)}`),
+  ]) });
   section({ title: '分層', items: Object.entries(conventions.layers).flatMap(([name, layer]) => [
     `- ${name}（${layer.include.map(code).join('、')}）：${oneLine(layer.description)}`,
     ...conventions.boundaries.filter(boundary => boundary.from === name).map(boundary => `  - 不可引用 ${boundary.forbid.join('、')}：${oneLine(boundary.message)}`),

@@ -95,3 +95,33 @@ test('從專案檔案載入全部範本，依代號排序，壞掉的範本列�
   assert.deepEqual(recipes.map(item => item.recipe.id), ['b-good']);
   assert.deepEqual(errors.map(error => error.path), ['a-bad/recipe.json:(根)']);
 });
+
+test('有開發準則時輸出在「說明」之後、「分層」之前，縮排格式固定且換行收成空白', () => {
+  const withGuidelines = parseConventions(JSON.stringify({
+    schemaVersion: 1, name: 'demo', version: '1.0.0', description: '說明',
+    layers: { web: { include: 'web/**', description: '前端' } },
+    guidelines: [
+      { id: 'naming-zh', name: '繁體中文\n與檔案命名', rules: ['介面文字使用\n繁體中文', '程式識別字使用英文'], verification: ['抽查新增檔案的\n命名'] },
+      { id: 'empty', name: '只有名稱' },
+    ],
+  })).value as Conventions;
+  const body = renderAgentsBody({ conventions: withGuidelines, recipes: [] });
+  assert.ok(body.includes([
+    '### 說明',
+    '說明',
+    '',
+    '### 開發準則',
+    '- 繁體中文 與檔案命名',
+    '  - 介面文字使用 繁體中文',
+    '  - 程式識別字使用英文',
+    '  - 驗證：抽查新增檔案的 命名',
+    '- 只有名稱',
+    '',
+    '### 分層',
+  ].join('\n')));
+  assert.equal(renderAgentsBody({ conventions: withGuidelines, recipes: [] }), body);
+});
+
+test('沒有開發準則時不出現該標題', () => {
+  assert.ok(!renderAgentsBody({ conventions, recipes: [recipe] }).includes('### 開發準則'));
+});

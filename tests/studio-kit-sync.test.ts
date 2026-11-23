@@ -116,6 +116,19 @@ test('過期偵測列出每個過期的目標', () => {
   ]);
 });
 
+test('過期偵測：修改 guidelines 後未重新 sync，check 回報 sync 規則問題', () => {
+  const settings = { claude: false, claudeHooks: false, gitHook: false };
+  const before = { schemaVersion: 1, name: 'demo', version: '1.0.0', sync: settings, guidelines: [{ id: 'naming-zh', name: '命名', rules: ['舊規則'] }] };
+  const after = { ...before, guidelines: [{ id: 'naming-zh', name: '命名', rules: ['新規則'] }] };
+  const synced = planSync({ conventions: conventionsOf(before), recipes: [], readText: () => null, hooksPath: unset })?.create[0].text ?? '';
+  assert.match(synced, /### 開發準則/);
+  const conventionsText = JSON.stringify(after);
+  const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts: {}, tool: 'test', now: new Date(0) }));
+  const read = (path: string) => (path === 'AGENTS.md' ? { text: synced } : { skip: '無法讀取' });
+  const stale = checkProject({ conventionsText, lockText, files: ['AGENTS.md'], read, changed: null });
+  assert.deepEqual(stale.findings.map(finding => [finding.rule, finding.path]), [['sync', 'AGENTS.md']]);
+});
+
 test('引擎在規範宣告 sync 時加入 sync 規則，排在 lock 之後', () => {
   const conventionsText = JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', sync: { claude: false, claudeHooks: false, gitHook: false } });
   const lockText = JSON.stringify(createLock({ conventionsText, fixedTexts: {}, tool: 'test', now: new Date(0) }));

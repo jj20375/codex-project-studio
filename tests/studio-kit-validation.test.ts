@@ -86,3 +86,20 @@ test('lock.json 合法時解析成功，格式錯誤時路徑以 lock.json 開�
   assert.equal(broken.value, null);
   assert.ok(broken.errors.every(error => error.path.startsWith('lock.json:')));
 });
+
+test('guidelines 預設為空陣列，合法項目通過並補上 rules、verification 預設值', () => {
+  assert.deepEqual(parse(base).value?.guidelines, []);
+  const { value, errors } = parse({ ...base, guidelines: [{ id: 'naming-zh', name: '繁體中文與檔案命名' }, { id: 'api', name: 'API', rules: ['一條規則'], verification: ['一項驗證'] }] });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(value?.guidelines[0], { id: 'naming-zh', name: '繁體中文與檔案命名', rules: [], verification: [] });
+  assert.deepEqual(value?.guidelines[1].rules, ['一條規則']);
+});
+
+test('guidelines 拒絕非 slug 的 id、超過 20 項的 rules 與未知欄位', () => {
+  const guideline = { id: 'ok', name: '準則' };
+  const paths = (value: unknown) => parse(value).errors.map(error => error.path);
+  assert.ok(paths({ ...base, guidelines: [{ ...guideline, id: 'Bad_Id' }] }).includes('guidelines[0].id'));
+  assert.ok(paths({ ...base, guidelines: [{ ...guideline, rules: Array.from({ length: 21 }, (_, index) => `規則 ${index}`) }] }).includes('guidelines[0].rules'));
+  assert.ok(parse({ ...base, guidelines: [{ ...guideline, extra: 1 }] }).errors.length > 0);
+  assert.equal(parse({ ...base, guidelines: [{ ...guideline, extra: 1 }] }).value, null);
+});

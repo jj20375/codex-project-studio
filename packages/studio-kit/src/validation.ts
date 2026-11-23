@@ -99,12 +99,21 @@ const exceptionSchema = z.strictObject({
   approvedBy: z.string().min(1).max(80),
 });
 
+/** 一項開發準則：由藍圖依所選能力寫入，sync 會輸出到 AGENTS.md「開發準則」段落。 */
+const guidelineSchema = z.strictObject({
+  id: slug,
+  name: z.string().min(1).max(80),
+  rules: z.array(z.string().min(1).max(600)).max(20).default([]),
+  verification: z.array(z.string().min(1).max(240)).max(10).default([]),
+});
+
 /** conventions.json 的完整格式；欄位語意見設計文件第 2 節。 */
 export const conventionsSchema = z.strictObject({
   schemaVersion: z.literal(1),
   name: slug,
   version: z.string().regex(/^\d+\.\d+\.\d+$/, { error: '版本須為 X.Y.Z' }),
   description: z.string().max(240).optional(),
+  guidelines: z.array(guidelineSchema).max(32).default([]),
   ignore: z.array(projectPath).max(64).default([]),
   layers: z.record(slug, layerSchema).default({}),
   boundaries: z.array(boundarySchema).max(64).default([]),
