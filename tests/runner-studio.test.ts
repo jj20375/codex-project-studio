@@ -9,7 +9,7 @@ import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createInputSchema, createProject, verifyBlueprint } from '../apps/runner/src/project-builder';
 import { checkProject, runNew } from '../apps/runner/src/project-studio';
-import { parseJson, runSafe, runStudio, SafeError, studioEnv } from '../apps/runner/src/studio-runner';
+import { parseJson, runSafe, runStudio, SafeError, studioBinary, studioEnv } from '../apps/runner/src/studio-runner';
 import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
 
 /** 範本來源資料夾。 */
@@ -148,7 +148,8 @@ test('安全：專案 .git/config 的 fsmonitor 不會被執行（防回歸；�
   await writeFile(script, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
   await chmod(script, 0o755);
   await writeFile(join(project, '.git/config'), `[core]\n\tfsmonitor = ${script}\n`, { flag: 'a' });
-  await runStudio({ root: project, args: ['check', '--changed', '--no-commands'] });
+  // runStudio 禁止 --changed，這裡刻意繞過它直接以限縮環境執行，驗證環境設定本身擋得住 fsmonitor
+  await runSafe({ command: process.execPath, args: [await studioBinary(), 'check', '--changed', '--no-commands', '--root', project], cwd: project, timeoutMs: 60_000 });
   await runSafe({ command: 'git', args: ['status', '--porcelain'], cwd: project, timeoutMs: 20_000 });
   assert.equal(existsSync(marker), false);
 });
@@ -160,6 +161,17 @@ test('安全：只執行映像內的 studio.mjs，專案內被改寫的版本不
   const result = await runStudio({ root: project, args: ['check', '--no-commands'] });
   assert.equal(existsSync(marker), false);
   assert.equal(result.code, 0, result.stdout + result.stderr);
+});
+
+test('安全：runStudio 拒絕 --changed 與 --staged（它們會執行專案 .git/config 的 filter 驅動），且不啟動子程序', async () => {
+  const { project } = await create({ files: await template() });
+  for (const flag of ['--changed', '--staged']) {
+    await assert.rejects(runStudio({ root: project, args: ['check', flag, '--no-commands'] }), (error: unknown) => {
+      assert.ok(error instanceof SafeError);
+      assert.ok(!error.message.includes(project), error.message);
+      return true;
+    });
+  }
 });
 
 test('逾時的子程序回傳 code -1', async () => {

@@ -115,7 +115,7 @@ export function changedFiles({ root }: { root: string }): string[] | 'no-git' | 
  * 原因是 runner 會在可寫入的專案資料夾外執行 studio.mjs，專案若放入假的 typescript 不應被載入。
  * 受信任位置找不到時回傳 null，不退回專案；只要變數有設定（即使是空字串）就不退回專案。
  * 受信任位置必須是專案外的絕對路徑，且其祖先路徑不可有專案可寫入的 node_modules，因為 createRequire 會往上層解析；
- * 本函式不讀取 NODE_PATH 與全域模組資料夾，呼叫端（runner）應保持受限的環境變數。
+ * createRequire 仍會參考 NODE_PATH 與 $HOME/.node_modules，所以必須由呼叫端（runner）限縮環境：runner 的 studioEnv 不設定 NODE_PATH，HOME 也是暫存資料夾而非真實家目錄。
  * 環境變數只在建立函式時讀取一次，不是每次呼叫時讀取。
  * @param input 專案根目錄。
  * @returns 載入函式。
