@@ -66,7 +66,7 @@ function FeatureReport({ report }: { /** 預覽或套用報告。 */ report: New
     </li>)}</ul></>}
     {report.conflicts.length > 0 && <div role="alert" className="form-error"><p>以下檔案已存在，不會覆蓋，無法套用</p>
       <ul>{report.conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul></div>}
-    {report.errors.length > 0 && <div role="alert" className="form-error"><p>無法套用</p>
+    {report.errors.length > 0 && <div role="alert" className="form-error form-error-multiline"><p>無法套用</p>
       <ul>{report.errors.map((error: ConfigIssue) => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul></div>}
     {report.next.length > 0 && <><p>後續</p><ul aria-label="後續提示">{report.next.map(note => <li key={note}>{note}</li>)}</ul></>}
   </div>;
@@ -139,7 +139,7 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
     <header><h2 id="blueprint-title">架構藍圖 {version}</h2>
       <button type="button" className="icon-button" aria-label="關閉架構藍圖" disabled={busy} onClick={close}><X size={18} /></button>
     </header>
-    {(error || versionsError || recipesError) && <p role="alert" className="form-error">{error || versionsError?.message || recipesError?.message}</p>}
+    {(error || versionsError || recipesError) && <p role="alert" className="form-error form-error-multiline">{error || versionsError?.message || recipesError?.message}</p>}
     {message && <p role="status">{message}</p>}
     <fieldset className="capability-group"><legend>架構驗收</legend>
       <button type="button" className="text-button" disabled={busy} onClick={() => void run('audit')}>檢查目前專案</button>

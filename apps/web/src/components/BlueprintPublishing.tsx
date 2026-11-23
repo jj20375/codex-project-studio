@@ -49,6 +49,6 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
       </details>}
       <button type="button" className="primary-button" disabled={busy || versions?.some(version => version.version === draft.version)} onClick={() => void submit(true)}>確認發布 {draft.version}</button>
     </div>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {error && <p className="form-error form-error-multiline" role="alert">{error}</p>}
   </fieldset>;
 }
