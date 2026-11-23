@@ -1,4 +1,4 @@
-/** @file Claude Code hook 子指令：編輯後只檢查該檔、結束回合前檢查變動檔案；以結束碼 2 把問題回饋給 AI，工具本身錯誤以結束碼 1 回報且不擋 AI。只讀取，不寫入。 */
+/** @file Claude Code hook 子指令：編輯後只檢查該檔、結束回合前檢查變動檔案；以結束碼 2 把 AI 可修正的問題回饋給 AI；結束前只剩規範鎖定或 AI 規則同步問題（需由負責人處理）時，以結束碼 1 顯示給使用者、不阻擋；工具本身錯誤也以結束碼 1 回報且不擋 AI。只讀取，不寫入。 */
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { CliIo } from './cli-types';
@@ -8,7 +8,7 @@ import { changedFiles, createReader, findRoot, listFiles, syncTargetInspector, t
 import { conventionsPath, lockPath } from './lock';
 import { readOptional } from './project-io';
 import { buildReport, exitCodeOf, formatText, ruleLabels } from './report';
-import { parseClaudeHookInput, type ClaudeHookInput } from './validation';
+import { parseClaudeHookInput, type ClaudeHookInput, type RuleId } from './validation';
 import { toolVersion } from './version';
 
 /** 支援的 hook 名稱。 */
@@ -17,6 +17,8 @@ export const hookNames = ['claude-post-edit', 'claude-stop'] as const;
 export type HookName = (typeof hookNames)[number];
 /** 編輯後回饋的問題上限，避免訊息過長。 */
 const maxFeedback = 20;
+/** AI 無法自行修正的規則：lock 只能由負責人重新鎖定；sync 需執行 studio sync，會寫入 AI 被要求不可修改的 .studio/hooks。 */
+const ownerOnlyRules: ReadonlySet<RuleId> = new Set<RuleId>(['lock', 'sync']);
 
 /** 以指定的變動範圍執行引擎。 @param input 專案根目錄與變動清單（null 為完整檢查）。 @returns 引擎結果。 */
 function runEngine({ root, changed }: { root: string; changed: string[] | null }): EngineResult {
@@ -51,7 +53,7 @@ function postEdit({ root, input, io }: { root: string; input: ClaudeHookInput; i
   return 2;
 }
 
-/** 結束回合前：檢查變動檔案並執行標記 changed 的外部指令；這次結束若是被擋下後的重試則放行。 @param input 專案根目錄、hook 輸入與輸入輸出。 @returns 結束碼。 */
+/** 結束回合前：檢查變動檔案並執行標記 changed 的外部指令；這次結束若是被擋下後的重試則放行。只剩規範鎖定或 AI 規則同步問題時回 1（告知使用者、不阻擋），其餘未通過回 2 讓 AI 修正。 @param input 專案根目錄、hook 輸入與輸入輸出。 @returns 結束碼。 */
 async function stop({ root, input, io }: { root: string; input: ClaudeHookInput; io: CliIo }): Promise<number> {
   if (input.stop_hook_active) return 0;
   const listing = listFiles({ root });
@@ -66,7 +68,16 @@ async function stop({ root, input, io }: { root: string; input: ClaudeHookInput;
   const commands = result.conventions && changed?.length ? await runCommands({ commands: result.conventions.commands, root, changedMode: true }) : [];
   const report = buildReport({ result, commands, mode: changed ? 'changed' : 'full', toolVersion });
   if (exitCodeOf(report) === 0) return 0;
-  io.stderr(`studio 檢查未通過，請修正後再結束：\n${formatText({ report, color: false })}`);
+  const unresolved = report.findings.filter(finding => !finding.exception);
+  const ownerOnly = unresolved.filter(finding => ownerOnlyRules.has(finding.rule));
+  const failedCommands = report.commands.filter(command => command.status !== 'passed').length;
+  if (!report.configErrors.length && unresolved.length === ownerOnly.length && failedCommands === 0) {
+    const lines = ownerOnly.slice(0, maxFeedback).map(finding => `  ${ruleLabels[finding.rule]}  ${finding.path}  ${finding.message}`);
+    io.stderr(`studio：有 ${ownerOnly.length} 項規範鎖定或 AI 規則同步問題需由負責人處理（AI 無法修正，未阻擋本次結束）：\n${lines.join('\n')}\n`);
+    return 1;
+  }
+  const note = ownerOnly.length ? '其中「規範鎖定」與「AI 規則同步」的問題需由負責人處理，AI 不必修正，請告知使用者。\n' : '';
+  io.stderr(`studio 檢查未通過，請修正後再結束：\n${formatText({ report, color: false })}${note}`);
   return 2;
 }
 

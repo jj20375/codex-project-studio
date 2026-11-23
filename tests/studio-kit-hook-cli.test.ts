@@ -126,3 +126,47 @@ test('Node 版本不足：hook 以結束碼 1 放行（避免擋下每次編輯�
   assert.equal(versionGateExitCode({ major: 24, argv: ['hook', 'claude-stop'] }), null);
   assert.equal(versionGateExitCode({ major: 25, argv: ['check'] }), null);
 });
+
+/** 在 lock 之後竄改規範描述，製造只有「規範鎖定」的問題。 @param root 專案根目錄。 */
+async function tamperConventions({ root }: { root: string }) {
+  await writeFile(join(root, '.studio/conventions.json'), JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', description: '被竄改', naming: [{ include: 'src/**/*.ts', style: 'kebab-case' }] }));
+}
+/** 以 claude-stop 執行指定專案。 @param root 專案根目錄。 @returns CLI 結果。 */
+function stopHook({ root }: { root: string }) {
+  return cli({ cwd: root, args: ['hook', 'claude-stop'], input: JSON.stringify({ cwd: root }) });
+}
+
+test('claude-stop：只有規範鎖定問題時回 1 並說明需由負責人處理，不阻擋', async () => {
+  const root = await project({ 'src/good.ts': '' });
+  await tamperConventions({ root });
+  const result = stopHook({ root });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /規範鎖定/);
+  assert.match(result.stderr, /需由負責人處理/);
+  assert.match(result.stderr, /未阻擋本次結束/);
+});
+
+test('claude-stop：只有 AI 規則同步問題時回 1', async () => {
+  const root = await project({ 'src/good.ts': '' }, { sync: {} });
+  const result = stopHook({ root });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /AI 規則同步/);
+  assert.match(result.stderr, /未阻擋本次結束/);
+});
+
+test('claude-stop：規範鎖定問題加上命名違規時仍回 2，並提醒鎖定與同步問題需由負責人處理', async () => {
+  const root = await project({ 'src/Bad.ts': '' });
+  await tamperConventions({ root });
+  const result = stopHook({ root });
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /src\/Bad\.ts/);
+  const lastLine = result.stderr.trimEnd().split('\n').at(-1) ?? '';
+  assert.match(lastLine, /其中「規範鎖定」與「AI 規則同步」的問題需由負責人處理/);
+});
+
+test('claude-stop：規範設定錯誤（不是 JSON）仍回 2', async () => {
+  const root = await project({ 'src/good.ts': '' });
+  await writeFile(join(root, '.studio/conventions.json'), 'not json');
+  const result = stopHook({ root });
+  assert.equal(result.status, 2, result.stderr);
+});
