@@ -86,7 +86,8 @@
 - 舊 `rules` 逐項轉成 conventions：
   - `naming` → `naming`；`directories` → `required.directories`；`fixedFiles` → `fixed`；
   - `boundaries` → `layers` + `boundaries`；`duplication` → `adapters.tsx-duplicate-ui`；
-  - `comments`、`style` → `headers`／`content`。**計畫階段須逐項比對 `blueprint-audit.ts` 的實際檢查行為再轉換，語意不可縮水。**
+  - `comments`、`style` → `headers`／`content`。可轉換的：`@file` 檔頭（headers）、`any`（content）、行尾空白（content）、檔案結尾換行與 tsconfig `strict: true`（headers 的 pattern 以不含 `m` 旗標比對整份檔案）。
+  - **無法轉換、不再自動檢查的**：匯出宣告／介面欄位／`useState` 缺少 JSDoc、多參數函式未使用具名物件。studio-kit 沒有語法樹規則，這兩項改由 `semantic-comments`、`layering-contracts` 等 guidelines 要求 AI 遵守並在審查時人工確認；這是本子專案接受的檢查範圍縮減，須在完成報告中明講。
 - 舊 `generators/api-module` → `.studio/recipes/api-module`；`app.module.ts` 加上插入標記。新增 `ui-component` recipe。
 - 新增 `.gitattributes`：`.studio/hooks/* text eol=lf`（pre-commit 在 Windows 簽出時不能變成 CRLF）。
 - `conventions.json` 宣告 `"sync": {}`（四個開關全開）。
