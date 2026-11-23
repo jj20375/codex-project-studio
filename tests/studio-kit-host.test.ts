@@ -1,13 +1,16 @@
-/** @file 驗證檔案系統與外部指令外殼：根目錄搜尋、git 與走訪兩種列檔、略過連結與大型檔、變動清單、指令成功、失敗、找不到與逾時。測試只操作暫存資料夾。 */
+/** @file 驗證檔案系統與外部指令外殼：根目錄搜尋、git 與走訪兩種列檔、略過連結（含上層資料夾是連結）與大型檔、變動清單、指令成功、失敗、找不到與逾時。測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { buildStudio } from '../packages/studio-kit/build.mjs';
 import { runCommand, runCommands, tail } from '../packages/studio-kit/src/commands';
-import { changedFiles, createReader, findRoot, listFiles, typeScriptLoader } from '../packages/studio-kit/src/files';
+import { changedFiles, createReader, findRoot, linkedParentReason, listFiles, typeScriptLoader } from '../packages/studio-kit/src/files';
+import { readRegularFile } from '../packages/studio-kit/src/project-io';
 import type { Command } from '../packages/studio-kit/src/validation';
+import { isolatedEnv } from './studio-kit-test-env';
 
 /** 測試結束時刪除的暫存資料夾。 */
 const temps: string[] = [];
@@ -179,4 +182,53 @@ test('TypeScript 載入：設為空字串時也不退回專案內的模組', asy
     if (previous === undefined) delete process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
     else process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = previous;
   }
+});
+
+/** 建立 git 專案：索引含 p/secret.txt 與 q/a.txt，之後 p 被換成指向專案外的連結、q 被整個刪除。 @returns 專案根目錄與專案外的資料夾。 */
+async function tamperedProject() {
+  const root = await folder({ 'ok/nested/a.txt': 'fine', 'p/secret.txt': 'inside', 'q/a.txt': 'gone' });
+  const outside = await folder({ 'secret.txt': 'TOP-SECRET' });
+  execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'ignore', env: isolatedEnv() });
+  execFileSync('git', ['add', '-A'], { cwd: root, stdio: 'ignore', env: isolatedEnv() });
+  await rm(join(root, 'p'), { recursive: true });
+  await symlink(outside, join(root, 'p'));
+  await rm(join(root, 'q'), { recursive: true });
+  return { root, outside };
+}
+
+test('上層資料夾是符號連結：listFiles 略過並說明原因，已刪除實體的索引項目維持忽略', async () => {
+  const { root } = await tamperedProject();
+  const listing = listFiles({ root });
+  assert.equal(listing.git, true);
+  assert.ok(!listing.files.includes('p/secret.txt'));
+  assert.deepEqual(listing.skipped.filter(entry => entry.path === 'p/secret.txt'), [{ path: 'p/secret.txt', reason: '上層資料夾是符號連結' }]);
+  assert.equal(linkedParentReason, '上層資料夾是符號連結');
+  assert.ok(!listing.files.includes('q/a.txt'));
+  assert.ok(!listing.skipped.some(entry => entry.path === 'q/a.txt'));
+  assert.ok(listing.files.includes('ok/nested/a.txt'));
+});
+
+test('上層資料夾是符號連結：createReader 與 readRegularFile 不讀取；一般巢狀資料夾照常讀取', async () => {
+  const { root } = await tamperedProject();
+  const read = createReader({ root });
+  assert.deepEqual(read('p/secret.txt'), { skip: '上層資料夾是符號連結' });
+  assert.deepEqual(read('a/../x'), { skip: '無法讀取' });
+  assert.deepEqual(read('ok/nested/a.txt'), { text: 'fine' });
+  assert.equal(readRegularFile({ root, path: 'p/secret.txt' }), null);
+  assert.equal(readRegularFile({ root, path: 'ok/nested/a.txt' }), 'fine');
+});
+
+test('打包後的 check 不會讀到上層是符號連結的檔案內容，並把它列入 skipped', async () => {
+  const { root } = await tamperedProject();
+  const conventions = { schemaVersion: 1, name: 'demo', version: '1.0.0', content: [{ include: '**/*.txt', forbid: 'TOP-SECRET', message: '不可含祕密' }] };
+  await mkdir(join(root, '.studio'), { recursive: true });
+  await writeFile(join(root, '.studio/conventions.json'), JSON.stringify(conventions));
+  const directory = await mkdtemp(join(tmpdir(), 'studio-build-'));
+  temps.push(directory);
+  const { outfile } = await buildStudio({ outfile: join(directory, 'studio.mjs') });
+  const result = spawnSync(process.execPath, [outfile, 'check', '--json', '--no-commands'], { cwd: root, encoding: 'utf8', env: isolatedEnv() });
+  const report = JSON.parse(result.stdout) as { findings: Array<{ path: string }>; skipped: Array<{ path: string; reason: string }> };
+  assert.ok(!report.findings.some(finding => finding.path === 'p/secret.txt'), result.stdout);
+  assert.deepEqual(report.skipped.filter(entry => entry.path === 'p/secret.txt'), [{ path: 'p/secret.txt', reason: '上層資料夾是符號連結' }]);
+  assert.ok(!result.stdout.includes('TOP-SECRET'));
 });

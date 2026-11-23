@@ -64,13 +64,59 @@ function walk(root: string): string[] {
   return result;
 }
 
-/** 列出專案檔案：有 git 時遵守 .gitignore 並包含未追蹤檔案，否則走訪資料夾。 @param input 專案根目錄。 @returns 檔案清單。 */
+/** 上層資料夾經過符號連結時的略過原因。 */
+export const linkedParentReason = '上層資料夾是符號連結';
+
+/** 專案相對路徑的上層資料夾狀態：ok 為每一層都是專案內真實資料夾；missing 為某層不存在或不是資料夾；linked 為某層是符號連結。 */
+export type ParentState = 'ok' | 'missing' | 'linked';
+
+/**
+ * 建立判斷上層資料夾狀態的函式，依資料夾快取。
+ * 原因：git 索引可被竄改成列出 p/secret.txt，而 p 是指向專案外的連結；lstat 只看最後一段，readFileSync 會跟隨中間的連結讀到專案外。
+ * 逐層 lstat 比「realpath 在專案內」更嚴格（專案內互相連結的資料夾也算 linked），git 本來就不追蹤連結資料夾底下的檔案，正常專案不受影響。
+ * @param input 專案根目錄。
+ * @returns 判斷函式；路徑含空段、. 或 .. 時回傳 missing。
+ */
+export function parentState({ root }: { root: string }): (path: string) => ParentState {
+  const cache = new Map<string, ParentState>();
+  const check = (directory: string): ParentState => {
+    if (directory === '') return 'ok';
+    const cached = cache.get(directory);
+    if (cached !== undefined) return cached;
+    const slash = directory.lastIndexOf('/');
+    let state = check(slash < 0 ? '' : directory.slice(0, slash));
+    if (state === 'ok') {
+      try {
+        const info = lstatSync(join(root, directory));
+        state = info.isSymbolicLink() ? 'linked' : info.isDirectory() ? 'ok' : 'missing';
+      } catch {
+        state = 'missing';
+      }
+    }
+    cache.set(directory, state);
+    return state;
+  };
+  return path => {
+    const parts = path.split('/');
+    if (parts.some(part => part === '' || part === '.' || part === '..')) return 'missing';
+    return check(parts.slice(0, -1).join('/'));
+  };
+}
+
+/** 列出專案檔案：有 git 時遵守 .gitignore 並包含未追蹤檔案，否則走訪資料夾；上層資料夾是符號連結的路徑（例如被竄改的 git 索引列出 p/secret.txt 而 p 連到專案外）一律略過並列入 skipped，上層不存在的索引殘留項目則直接忽略。 @param input 專案根目錄。 @returns 檔案清單。 */
 export function listFiles({ root }: { root: string }): FileListing {
   const listed = git({ root, args: ['ls-files', '--cached', '--others', '--exclude-standard', '-z'] });
   const candidates = listed ? [...new Set(splitNul(listed))] : walk(root);
   const files: string[] = [];
   const skipped: Skipped[] = [];
+  const parents = parentState({ root });
   for (const path of candidates.sort()) {
+    const parent = parents(path);
+    if (parent === 'linked') {
+      skipped.push({ path, reason: linkedParentReason });
+      continue;
+    }
+    if (parent === 'missing') continue;
     let info;
     try {
       info = lstatSync(join(root, path));
@@ -85,9 +131,12 @@ export function listFiles({ root }: { root: string }): FileListing {
   return { files, skipped, git: listed !== null };
 }
 
-/** 建立讀檔函式；含 NUL 位元組的檔案視為二進位檔略過。 @param input 專案根目錄。 @returns 讀檔函式。 */
+/** 建立讀檔函式；含 NUL 位元組的檔案視為二進位檔略過，上層資料夾是符號連結的路徑不讀取（回傳 linkedParentReason），路徑含 . 或 .. 或上層不存在時回傳「無法讀取」。 @param input 專案根目錄。 @returns 讀檔函式。 */
 export function createReader({ root }: { root: string }): (path: string) => ReadResult {
+  const parents = parentState({ root });
   return path => {
+    const parent = parents(path);
+    if (parent !== 'ok') return { skip: parent === 'linked' ? linkedParentReason : '無法讀取' };
     let buffer: Buffer;
     try {
       buffer = readFileSync(join(root, path));

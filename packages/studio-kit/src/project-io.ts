@@ -1,7 +1,7 @@
 /** @file 指令列共用的專案讀取：可能不存在的檔案、一般檔案、範本資料夾與規範核准檢查；只讀取，不寫入。 */
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createReader, type FileListing } from './files';
+import { createReader, parentState, type FileListing } from './files';
 import { checkLock, lockPath, recipesDirectory } from './lock';
 import { parseLock, type ConfigError } from './validation';
 
@@ -47,8 +47,9 @@ export function approvalErrors({ root, conventionsText, listing }: { root: strin
   return checkLock({ conventionsText, lock: parsedLock.value, recipes }).map(finding => ({ path: finding.path, message: finding.message }));
 }
 
-/** 讀取專案內的一般檔案；不存在、符號連結或非一般檔案回傳 null。 @param input 專案根目錄與相對路徑。 @returns 檔案文字或 null。 */
+/** 讀取專案內的一般檔案；不存在、符號連結、上層資料夾是符號連結或非一般檔案回傳 null。 @param input 專案根目錄與相對路徑。 @returns 檔案文字或 null。 */
 export function readRegularFile({ root, path }: { root: string; path: string }): string | null {
+  if (parentState({ root })(path) !== 'ok') return null;
   try {
     if (!lstatSync(join(root, path)).isFile()) return null;
     return readFileSync(join(root, path), 'utf8');
