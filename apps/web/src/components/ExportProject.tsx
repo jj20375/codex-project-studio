@@ -33,8 +33,11 @@ export default function ExportProject({ sessionId, close, report }: Props) {
   }
   return <div className="local-folders-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="export-title" className="local-folders-dialog">
     <header><h2 id="export-title">匯出專案到主機</h2><button className="icon-button" aria-label="關閉匯出" onClick={close}><X size={18} /></button></header>
-    {result ? <p>已匯出 {result.files} 個檔案到 <code>{result.root}</code>。</p> : <form className="local-folder-connect" onSubmit={submit}>
-      <p className="form-hint">會把工作區的 project/ 複製到「匯出位置／資料夾名稱」。資料夾必須不存在，不會覆寫任何檔案；node_modules、dist 與 .env 不會匯出。</p>
+    {result ? <div role="status">
+      <p>已匯出 {result.files} 個檔案到 <code>{result.root}</code>。</p>
+      <p className="form-hint">匯出不含 .git，Git 提交檢查與 Claude Code 掛鉤尚未生效。請在新位置執行 <code>git init</code> 與 <code>node .studio/studio.mjs sync --yes</code>（需要 Node 24 或更新版本）來還原。</p>
+    </div> : <form className="local-folder-connect" onSubmit={submit}>
+      <p className="form-hint">會把工作區的 project/ 複製到「匯出位置／資料夾名稱」。資料夾必須不存在，不會覆寫任何檔案；node_modules、dist、.git 與 .env 不會匯出，匯出後需在新位置執行 git init 與 node .studio/studio.mjs sync --yes（需要 Node 24 或更新版本）還原 Git 提交檢查。</p>
       <label>匯出位置<input required value={parent} onChange={event => setParent(event.target.value)} placeholder="/Users/me/projects" /></label>
       <button type="button" className="text-button" disabled={busy} onClick={() => void pick()}><FolderOpen size={15} />選擇位置</button>
       <label>新資料夾名稱<input required pattern="[a-z0-9][a-z0-9._\-]{0,63}" value={name} onChange={event => setName(event.target.value)} placeholder="my-new-app" /></label>
