@@ -165,6 +165,49 @@ test('git repo：.git/hooks 已有 hook 時不設定 core.hooksPath，改為手�
   assert.match(cli({ cwd: root, args: ['sync'] }).stdout, /結果：有 1 項需要手動處理\n$/);
 });
 
+test('git repo：.git/hooks 是指向含 pre-commit 資料夾的符號連結時改為手動處理，不設定 core.hooksPath', async () => {
+  const root = await project({ conventions: { sync: {} }, repo: true });
+  const shared = await mkdtemp(join(tmpdir(), 'studio-shared-hooks-'));
+  temps.push(shared);
+  writeFileSync(join(shared, 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await rm(join(root, '.git/hooks'), { recursive: true, force: true });
+  await symlink(shared, join(root, '.git/hooks'));
+  const { status, report } = syncJson({ cwd: root, args: ['--yes'] });
+  assert.equal(status, 0);
+  const hooksPath = report.targets.find((item: { target: string }) => item.target === 'hooksPath');
+  assert.equal(hooksPath.status, 'manual');
+  assert.match(hooksPath.reason, /符號連結/);
+  assert.equal(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: root, env: isolatedEnv() }).status, 1);
+});
+
+test('git repo：.git/hooks 是指向空資料夾的符號連結時仍為手動處理', async () => {
+  const root = await project({ conventions: { sync: {} }, repo: true });
+  const shared = await mkdtemp(join(tmpdir(), 'studio-shared-empty-'));
+  temps.push(shared);
+  await rm(join(root, '.git/hooks'), { recursive: true, force: true });
+  await symlink(shared, join(root, '.git/hooks'));
+  const { status, report } = syncJson({ cwd: root, args: ['--yes'] });
+  assert.equal(status, 0);
+  const hooksPath = report.targets.find((item: { target: string }) => item.target === 'hooksPath');
+  assert.equal(hooksPath.status, 'manual');
+  assert.match(hooksPath.reason, /^\.git\/hooks 是符號連結；設定 core\.hooksPath 會停用它們/);
+  assert.equal(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: root, env: isolatedEnv() }).status, 1);
+});
+
+test('git repo：.git/hooks/pre-commit 本身是符號連結（指向 repo 外的腳本）時改為手動處理', async () => {
+  const root = await project({ conventions: { sync: {} }, repo: true });
+  const outside = await mkdtemp(join(tmpdir(), 'studio-outside-hook-'));
+  temps.push(outside);
+  writeFileSync(join(outside, 'hook.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await symlink(join(outside, 'hook.sh'), join(root, '.git/hooks/pre-commit'));
+  const { status, report } = syncJson({ cwd: root, args: ['--yes'] });
+  assert.equal(status, 0);
+  const hooksPath = report.targets.find((item: { target: string }) => item.target === 'hooksPath');
+  assert.equal(hooksPath.status, 'manual');
+  assert.match(hooksPath.reason, /pre-commit/);
+  assert.equal(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: root, env: isolatedEnv() }).status, 1);
+});
+
 test('pre-commit 失去執行權限：預覽列為更新，--yes 補回權限', async () => {
   const root = await project({ conventions: { sync: {} } });
   assert.equal(cli({ cwd: root, args: ['sync', '--yes'] }).status, 0);

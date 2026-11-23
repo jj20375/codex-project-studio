@@ -53,6 +53,20 @@ test('個別關閉、保留手寫內容、hooksPath 的其他情況', () => {
   assert.equal(planSync({ conventions, recipes: [], readText: () => null, hooksPath: { kind: 'not-top-level' } })?.targets.at(-1)?.status, 'manual');
 });
 
+test('既有 hook 的說明：.git/hooks 是符號連結時改述，不帶 linked 時維持原文', () => {
+  const conventions = conventionsOf({ sync: {} });
+  /** 取出 hooksPath 目標的說明。 @param hooksPath hooksPath 狀態。 @returns 目標。 */
+  const hooksTarget = (hooksPath: HooksPathState) => planSync({ conventions, recipes: [], readText: () => null, hooksPath })?.targets.find(item => item.target === 'hooksPath');
+  const empty = hooksTarget({ kind: 'existing-hooks', hooks: [], linked: true });
+  assert.equal(empty?.status, 'manual');
+  assert.ok(empty?.reason?.startsWith('.git/hooks 是符號連結；設定 core.hooksPath 會停用它們。'), empty?.reason);
+  const named = hooksTarget({ kind: 'existing-hooks', hooks: ['pre-commit'], linked: true });
+  assert.equal(named?.status, 'manual');
+  assert.match(named?.reason ?? '', /\.git\/hooks 是符號連結（含 pre-commit）/);
+  const plain = hooksTarget({ kind: 'existing-hooks', hooks: ['pre-push', 'post-checkout'] });
+  assert.ok(plain?.reason?.startsWith('.git/hooks 已有 pre-push、post-checkout；設定 core.hooksPath 會停用它們。'), plain?.reason);
+});
+
 /** 讓指定路徑回報「不是一般檔案」的 targetInfo。 @param paths 不可用的路徑。 @returns targetInfo。 */
 const blockedAt = (...paths: string[]) => (path: string): SyncTargetInfo => ({ unusable: paths.includes(path) ? '是符號連結或非一般檔案' : null, linksToAgents: false });
 

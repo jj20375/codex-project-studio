@@ -6,8 +6,8 @@ import { applyManagedBlock, blockIsCurrent } from './managed-block';
 import type { Finding } from './types';
 import type { Conventions, Recipe } from './validation';
 
-/** git core.hooksPath 的狀態，由呼叫端查詢 git 後提供；existing-hooks 代表未設定但 .git/hooks 已有 hook，設定 hooksPath 會讓它們失效。 */
-export type HooksPathState = { kind: 'no-git' } | { kind: 'not-top-level' } | { kind: 'unset' } | { kind: 'existing-hooks'; hooks: string[] } | { kind: 'value'; value: string };
+/** git core.hooksPath 的狀態，由呼叫端查詢 git 後提供；existing-hooks 代表未設定但 .git/hooks 已有 hook（或 .git/hooks 是符號連結），設定 hooksPath 會讓它們失效。 */
+export type HooksPathState = { kind: 'no-git' } | { kind: 'not-top-level' } | { kind: 'unset' } | { kind: 'existing-hooks'; hooks: string[]; /** .git/hooks 本身是符號連結（例如共用 hook 資料夾）；設定 hooksPath 同樣會讓它失效。 */ linked?: boolean } | { kind: 'value'; value: string };
 /** sync 處理的目標。 */
 export type SyncTarget = 'agents' | 'claude' | 'claudeHooks' | 'gitHook' | 'hooksPath';
 /** 單一目標的狀態。 */
@@ -94,8 +94,12 @@ export function planSync({ conventions, recipes, readText, hooksPath, targetInfo
     if (hooksPath.kind === 'no-git') plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'skipped', reason: '不是 git repo' });
     else if (hooksPath.kind === 'not-top-level') plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'manual', reason: '專案根目錄不是 git repo 的頂層，請手動設定 pre-commit hook 執行 node .studio/studio.mjs check --staged' });
     else if (hooksPath.kind === 'unset') plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'create' });
-    else if (hooksPath.kind === 'existing-hooks') plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'manual', reason: `.git/hooks 已有 ${hooksPath.hooks.join('、')}；設定 core.hooksPath 會停用它們。請把這些 hook 複製到 .studio/hooks 後手動執行 git config core.hooksPath .studio/hooks，或在既有 pre-commit 加入 node .studio/studio.mjs check --staged` });
-    else if (hooksPath.value === studioHooksPath) plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'unchanged' });
+    else if (hooksPath.kind === 'existing-hooks') {
+      const where = hooksPath.linked
+        ? `.git/hooks 是符號連結${hooksPath.hooks.length ? `（含 ${hooksPath.hooks.join('、')}）` : ''}`
+        : `.git/hooks 已有 ${hooksPath.hooks.join('、')}`;
+      plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'manual', reason: `${where}；設定 core.hooksPath 會停用它們。請把這些 hook 複製到 .studio/hooks 後手動執行 git config core.hooksPath .studio/hooks，或在既有 pre-commit 加入 node .studio/studio.mjs check --staged` });
+    } else if (hooksPath.value === studioHooksPath) plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'unchanged' });
     else plan.targets.push({ target: 'hooksPath', path: hooksPathLabel, status: 'manual', reason: `core.hooksPath 已設為 ${hooksPath.value}；請在既有的 pre-commit hook 中加入 node .studio/studio.mjs check --staged` });
   }
   return plan;

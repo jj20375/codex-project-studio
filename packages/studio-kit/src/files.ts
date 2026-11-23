@@ -191,17 +191,25 @@ export function typeScriptLoader({ root }: { root: string }): (directories: stri
   };
 }
 
-/** 列出 git 預設 hook 資料夾中實際使用的 hook（排除 git init 附帶的 .sample）；設定 core.hooksPath 後它們不會再執行。 @param input 專案根目錄。 @returns 排序後的 hook 名稱；資料夾不存在時為空。 */
-function existingGitHooks({ root }: { root: string }): string[] {
+/** 列出 git 預設 hook 資料夾中實際使用的 hook（一般檔案與符號連結，排除 .sample），並回報資料夾本身是否為符號連結；設定 core.hooksPath 後它們不會再執行。 @param input 專案根目錄。 @returns hook 名稱與資料夾是否為連結；資料夾不存在時為空且非連結。 */
+function existingGitHooks({ root }: { root: string }): { hooks: string[]; linked: boolean } {
   const output = git({ root, args: ['rev-parse', '--git-path', 'hooks'] });
-  if (!output) return [];
+  if (!output) return { hooks: [], linked: false };
+  const directory = resolve(root, output.toString('utf8').trim());
+  let linked: boolean;
   try {
-    return readdirSync(resolve(root, output.toString('utf8').trim()), { withFileTypes: true })
-      .filter(entry => entry.isFile() && !entry.name.endsWith('.sample'))
+    linked = lstatSync(directory).isSymbolicLink();
+  } catch {
+    return { hooks: [], linked: false };
+  }
+  try {
+    const hooks = readdirSync(directory, { withFileTypes: true })
+      .filter(entry => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.sample'))
       .map(entry => entry.name)
       .sort();
+    return { hooks, linked };
   } catch {
-    return [];
+    return { hooks: [], linked };
   }
 }
 
@@ -212,8 +220,8 @@ export function readHooksPath({ root }: { root: string }): HooksPathState {
   if (realpathSync(top.toString('utf8').trim()) !== realpathSync(root)) return { kind: 'not-top-level' };
   const value = git({ root, args: ['config', '--get', 'core.hooksPath'] });
   if (value) return { kind: 'value', value: value.toString('utf8').trim() };
-  const hooks = existingGitHooks({ root });
-  return hooks.length ? { kind: 'existing-hooks', hooks } : { kind: 'unset' };
+  const { hooks, linked } = existingGitHooks({ root });
+  return hooks.length || linked ? { kind: 'existing-hooks', hooks, ...(linked ? { linked } : {}) } : { kind: 'unset' };
 }
 
 /** 建立查詢 sync 目標檔案系統事實的函式：存在但不是一般檔案的回報原因，CLAUDE.md 符號連結的實際位置與 AGENTS.md 相同時標記為連到 AGENTS.md。只讀取。 @param input 專案根目錄。 @returns 查詢函式。 */
