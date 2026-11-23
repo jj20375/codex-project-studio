@@ -251,14 +251,53 @@ test('版本比較：新版內容變更、工作區已改、模組移除、規�
   assert.ok(await readFile(join(project, 'apps/web/src/pages/about.astro'), 'utf8'), '工作區的模組檔案仍在');
 });
 
-test('規範是否變動：conventions 內容不同或任何 recipes 檔案新增、修改、移除都算', () => {
-  const base = new Map([['.studio/conventions.json', 'A'], ['.studio/recipes/x/recipe.json', 'R'], ['README.md', 'one']]);
+test('規範是否變動：忽略 conventions 的 version，其他內容不同或任何 recipes 檔案新增、修改、移除都算', () => {
+  const conventions = (extra: Record<string, unknown>, version = '1.0.0') => JSON.stringify({ version, name: 'demo', ...extra }, null, 2);
+  const base = new Map([['.studio/conventions.json', conventions({})], ['.studio/recipes/x/recipe.json', 'R'], ['README.md', 'one']]);
+  const withFile = (path: string, text: string) => new Map([...base, [path, text]]);
   assert.equal(api.rulesChanged({ base, target: new Map(base) }), false);
-  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['README.md', 'two']]) }), false, '一般檔案不算');
-  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['.studio/conventions.json', 'B']]) }), true);
-  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['.studio/recipes/x/recipe.json', 'R2']]) }), true);
-  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['.studio/recipes/y/recipe.json', 'N']]) }), true);
+  assert.equal(api.rulesChanged({ base, target: withFile('README.md', 'two') }), false, '一般檔案不算');
+  assert.equal(api.rulesChanged({ base, target: withFile('.studio/conventions.json', conventions({}, '1.0.1')) }), false, '只有 version 不同不算');
+  assert.equal(api.rulesChanged({ base: new Map([['.studio/conventions.json', '{"version":"1.0.0"}']]), target: new Map([['.studio/conventions.json', '{"version":"1.0.1"}']]) }), false);
+  assert.equal(api.rulesChanged({ base, target: withFile('.studio/conventions.json', conventions({ description: '新' }, '1.0.1')) }), true, 'version 之外的內容不同');
+  assert.equal(api.rulesChanged({ base, target: withFile('.studio/conventions.json', '{ 不是 JSON') }), true, '無法解析視為已變動');
+  assert.equal(api.rulesChanged({ base, target: new Map([...base].filter(([path]) => path !== '.studio/conventions.json')) }), true, 'conventions 被移除');
+  assert.equal(api.rulesChanged({ base, target: withFile('.studio/recipes/x/recipe.json', 'R2') }), true);
+  assert.equal(api.rulesChanged({ base, target: withFile('.studio/recipes/y/recipe.json', 'N') }), true);
   assert.equal(api.rulesChanged({ base, target: new Map([...base].filter(([path]) => !path.startsWith('.studio/recipes/'))) }), true);
+  assert.equal(api.conventionsWithoutVersion('{"b":1,"version":"1.0.0","a":2}'), '{"b":1,"a":2}');
+  assert.equal(api.conventionsWithoutVersion('[]'), null);
+});
+
+test('版本比較：只升版本號時 rulesChanged 為 false，規範或範本有變才為 true', async context => {
+  const { templateId, root } = await fixture(context);
+  const draft = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: draft.digest });
+  const bump = (version: string) => version.replace(/\d+$/, patch => String(Number(patch) + 1));
+  const patch1 = bump(draft.manifest.version);
+  const patch2 = bump(patch1);
+  const options = { templateId, version: draft.manifest.version, name: 'demo-portal', selected: ['public-site'] };
+  const first = await api.planProject(options);
+  const id = randomUUID();
+  await api.rpc({ method: 'runner/createProject', params: { sessionId: id, files: first.rendered.files } });
+
+  // 新版 1：只有藍圖版本與 conventions 的 version 改變
+  await writeFile(join(root, 'architecture.blueprint.json'), JSON.stringify({ ...draft.manifest, version: patch1 }));
+  await editConventions({ root, change: value => { value.version = patch1; } });
+  const versionOnly = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: versionOnly.digest });
+  // 新版 2：另外改了範本檔案
+  await writeFile(join(root, 'architecture.blueprint.json'), JSON.stringify({ ...draft.manifest, version: patch2 }));
+  await editConventions({ root, change: value => { value.version = patch2; } });
+  await writeFile(join(root, '.studio/recipes/ui-component/Component.tsx.tpl'), (await readFile(join(root, '.studio/recipes/ui-component/Component.tsx.tpl'), 'utf8')) + '\n');
+  const recipeChanged = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: recipeChanged.digest });
+
+  const session = api.Session.build({ id, templateId, selection: { ...first.selection, blueprint: { name: options.name, version: options.version, digest: draft.digest } } });
+  const onlyVersion = await api.compareProjectBlueprint({ session, version: patch1 });
+  assert.deepEqual(onlyVersion.changes.map(change => change.path), ['.studio/conventions.json'], 'version 欄位本身仍是一項檔案差異');
+  assert.equal(onlyVersion.rulesChanged, false);
+  assert.equal((await api.compareProjectBlueprint({ session, version: patch2 })).rulesChanged, true);
 });
 
 test('舊格式的已發布版本不會讓列表失敗，也不被列出', async context => {

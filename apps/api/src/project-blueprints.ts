@@ -35,10 +35,23 @@ export async function sessionBlueprint(session: Session) {
   return { release, selection, templateId: session.templateId, name: selection.blueprint.name };
 }
 
-/** 規範是否變動：`.studio/conventions.json` 內容不同，或 `.studio/recipes/` 底下有檔案新增、修改或移除；功能範本改變也會影響之後產生的程式。 @param input 原版與目標版本展開後的檔案（路徑對內容）。 @returns 是否需要提醒工程師審查規範差異。 */
+/** 取出 conventions.json 去掉頂層 version 後的正規化文字：version 必須等於藍圖版本，每個新版本都會不同，不代表規範有變。 @param text 展開後的 conventions.json 文字，檔案不存在時為 undefined。 @returns 正規化文字；檔案不存在為 undefined，無法解析或不是 JSON 物件為 null。 */
+export function conventionsWithoutVersion(text: string | undefined) {
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    const { version: _version, ...rest } = value as Record<string, unknown>;
+    return JSON.stringify(rest);
+  } catch { return null; }
+}
+
+/** 規範是否變動：`.studio/conventions.json` 除 version 以外的內容不同（無法解析視為不同），或 `.studio/recipes/` 底下有檔案新增、修改或移除；功能範本改變也會影響之後產生的程式。 @param input 原版與目標版本展開後的檔案（路徑對內容）。 @returns 是否需要提醒工程師審查規範差異。 */
 export function rulesChanged({ base, target }: { base: ReadonlyMap<string, string>; target: ReadonlyMap<string, string> }) {
-  const relevant = (path: string) => path === conventionsPath || path.startsWith('.studio/recipes/');
-  return [...new Set([...base.keys(), ...target.keys()])].some(path => relevant(path) && base.get(path) !== target.get(path));
+  const before = conventionsWithoutVersion(base.get(conventionsPath));
+  const after = conventionsWithoutVersion(target.get(conventionsPath));
+  if (before === null || after === null || before !== after) return true;
+  return [...new Set([...base.keys(), ...target.keys()])].some(path => path.startsWith('.studio/recipes/') && base.get(path) !== target.get(path));
 }
 
 /** 依原版、目標版本與工作區現況列出差異，供工程師合併與審查。 */
