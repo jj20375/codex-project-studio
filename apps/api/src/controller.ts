@@ -15,7 +15,7 @@ import { localFiles } from './local-files';
 import { capabilityCatalog, listTemplates, previewSelection, saveTemplate, templateCapabilities } from './templates';
 import { capabilitySelection, identifier, parse } from './validation';
 import { blueprintProjectInput, blueprintVersionInput, publishBlueprintInput } from './blueprint-validation';
-import { describeBlueprint, listBlueprints, loadBlueprint, publishBlueprint, readBlueprintDraft } from './blueprints';
+import { listBlueprints, loadBlueprint, previewBlueprint, publishBlueprint } from './blueprints';
 import { planProject, projectPlanView } from './project-blueprints';
 import { resolveSelection } from './capability-catalog';
 import { Attachment } from './db';
@@ -109,7 +109,7 @@ export class WorkspaceController {
   @Get('capabilities') capabilities() { return capabilityCatalog(); }
   /** 預覽即將匯入的藍圖版本及檔案。 */
   @Get('templates/:id/blueprints/draft') async blueprintDraft(@Param('id') id: string) {
-    return describeBlueprint(await readBlueprintDraft(id));
+    return previewBlueprint(id);
   }
   /** 查看已發布且可選用的藍圖版本。 */
   @Get('templates/:id/blueprints') blueprints(@Param('id') id: string) { return listBlueprints(id); }
@@ -130,8 +130,8 @@ export class WorkspaceController {
     const input = parse({ schema: blueprintProjectInput.extend({ selected: capabilitySelection }).strict(), value: body });
     return projectPlanView(await planProject({ templateId: id, ...input }));
   }
-  /** 讀取鎖定版本可用的功能產生器。 */
-  @Get('sessions/:id/blueprint/generators') projectGenerators(@Param('id') id: string) { return this.workspace.projectGenerators(id); }
+  /** 讀取專案內可用的功能範本與範本錯誤。 */
+  @Get('sessions/:id/blueprint/recipes') projectRecipes(@Param('id') id: string) { return this.workspace.projectRecipes(id); }
   /** 預覽功能或確認產生。 */
   @Post('sessions/:id/blueprint/features') projectFeature(@Param('id') id: string, @Body() body: unknown) {
     return this.workspace.projectFeature({ id, value: body });

@@ -12,14 +12,16 @@ import { usageDelta } from './usage';
 import { rpc, subscribe } from './runner';
 import { localFiles, localFilesTool } from './local-files';
 import { isQuotaError, quotaRetryAt, type Limits } from './quota';
-import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier, cleanupInput } from './validation';
+import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier, cleanupInput, blueprintFeatureInput } from './validation';
 import { findTemplate, selectionSnapshot } from './templates';
 import { capabilitiesById } from './capability-catalog';
 import { templateInstructions } from './template-instructions';
 import { exportProject } from './project-export';
-import { blueprintFeatureInput, blueprintVersionInput } from './blueprint-validation';
-import { renderBlueprintFeature } from './blueprints';
-import { compareProjectBlueprint, managedProjectInstructions, planProject, projectAudit, sessionBlueprint } from './project-blueprints';
+import { blueprintVersionInput } from './blueprint-validation';
+import { compareProjectBlueprint, managedProjectInstructions, planProject } from './project-blueprints';
+
+/** runner 在預覽已過期時回傳的固定訊息；API 以此判斷要回 409 而不是 400。 */
+const staleFeatureMessage = '功能清單已變更，請重新預覽';
 
 /** 僅使用與此應用相關的官方協定欄位，未知的新增欄位可向前相容。 */
 interface Turn {
@@ -131,20 +133,26 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
     try { return await rpc({ method: 'runner/inspectProject', params: { sessionId: id } }); }
     catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '無法讀取清理清單'); }
   }
-  /** 列出鎖定版可產生的功能。 */
-  async projectGenerators(id: string) {
+  /** 專案操作只適用於建案時鎖定藍圖的聊天，避免對無 .studio 的工作區執行 studio。 @param id 聊天識別碼。 @returns 聊天紀錄。 */
+  private async blueprintSession(id: string) {
     const { session } = await this.session(id);
-    const { release } = await sessionBlueprint(session);
-    return release.manifest.generators.map(({ id, label }) => ({ id, label }));
+    if (!session.templateId || !session.selection?.blueprint) throw new BadRequestException('這個聊天沒有鎖定架構藍圖');
+    return session;
   }
-  /** 預覽或寫入功能檔案，實際寫入需提供相符的預覽指紋。 */
+  /** 列出專案內可用的功能範本，由專案自己的 .studio 宣告；範本有錯誤時一併回報。 @param id 聊天識別碼。 @returns recipes 與 errors。 */
+  async projectRecipes(id: string) {
+    await this.blueprintSession(id);
+    try { return await rpc({ method: 'runner/projectRecipes', params: { sessionId: id } }); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '無法列出功能範本'); }
+  }
+  /** 預覽或套用功能骨架；預覽不改檔案所以不加鎖，套用須提供預覽指紋且在沒有進行中任務時才執行。 @param input 聊天識別碼與未驗證的請求內容。 @returns runner 的預覽或套用報告。 */
   async projectFeature({ id, value }: { id: string; value: unknown }) {
-    const input = parse({ schema: blueprintFeatureInput, value });
-    const { session } = await this.session(id);
-    const { release, name } = await sessionBlueprint(session);
-    const { files, digest } = renderBlueprintFeature({ release, generator: input.generator, name: input.name, projectName: name });
-    if (!input.digest) return { files: files.map(file => file.path), digest };
-    if (digest !== input.digest) throw new ConflictException('功能清單已變更，請重新預覽');
+    const { digest, ...input } = parse({ schema: blueprintFeatureInput, value });
+    await this.blueprintSession(id);
+    if (!digest) {
+      try { return await rpc({ method: 'runner/projectNew', params: { sessionId: id, ...input } }); }
+      catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '無法預覽功能檔案'); }
+    }
     if (this.ticking || this.projectOperations.has(id)) throw new ConflictException('任務或專案操作正在進行，請稍後再試');
     this.ticking = true;
     this.projectOperations.add(id);
@@ -152,22 +160,22 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
       const latest = await Job.findOne({ where: { sessionId: id }, order: [['createdAt', 'DESC']] });
       const pending = await Job.count({ where: { sessionId: id, state: { [Op.in]: ['queued', 'dispatching', 'running', 'waiting_quota'] } } });
       if (pending || latest?.state === 'cancelled') throw new ConflictException('請在任務停止後再產生功能檔案');
-      await rpc({ method: 'runner/writeBlueprint', params: { sessionId: id, files, mode: 'feature' } });
+      const result = await rpc({ method: 'runner/projectNew', params: { sessionId: id, ...input, digest } });
       this.emit({ type: 'refresh', sessionId: id });
-      return { files: files.map(file => file.path), digest };
+      return result;
     } catch (error) {
       if (error instanceof ConflictException) throw error;
-      throw new BadRequestException(error instanceof Error ? error.message : '無法產生功能檔案');
+      const message = error instanceof Error ? error.message : '無法產生功能檔案';
+      /** 預覽過期代表清單與使用者確認的不同，需重新預覽，與一般失敗區分。 */
+      if (message === staleFeatureMessage) throw new ConflictException(message);
+      throw new BadRequestException(message);
     } finally { this.ticking = false; this.projectOperations.delete(id); }
   }
-  /** 檢查專案並回傳可核對的檔案問題。 */
+  /** 由 runner 在專案內執行 studio check，回傳可核對的驗收報告。 @param id 聊天識別碼。 @returns 驗收報告。 */
   async auditProject(id: string) {
-    const { session } = await this.session(id);
-    try { return await projectAudit(session); }
-    catch (error) {
-      if (error instanceof BadRequestException || error instanceof NotFoundException) throw error;
-      throw new BadRequestException('無法完成架構驗收，請確認工作區存在且檔案在檢查上限內');
-    }
+    await this.blueprintSession(id);
+    try { return await rpc({ method: 'runner/projectCheck', params: { sessionId: id } }); }
+    catch { throw new BadRequestException('無法完成架構驗收，請確認工作區存在且檔案在檢查上限內'); }
   }
   /** 查看兩版的差異與可能需要人工合併的檔案。 */
   async compareBlueprint({ id, version }: { id: string; version: unknown }) {
@@ -211,14 +219,10 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
     if (blueprint && templateId) {
       const plan = await planProject({ templateId, ...blueprint, selected: capabilities });
       if (plan.rendered.digest !== blueprint.digest) throw new ConflictException('建案清單已變更，請重新預覽');
-      const rules = plan.rendered.lock.rules;
-      const selection = {
-        ...plan.selection,
-        blueprint: { name: blueprint.name, version: blueprint.version, digest: plan.release.digest, rules },
-      };
+      const selection = { ...plan.selection, blueprint: { name: blueprint.name, version: blueprint.version, digest: plan.release.digest } };
       const session = await Session.create({ id: randomUUID(), ...input, templateId, selection, usage: null });
       try {
-        await rpc({ method: 'runner/writeBlueprint', params: { sessionId: session.id, files: plan.rendered.files, mode: 'project' } });
+        await rpc({ method: 'runner/createProject', params: { sessionId: session.id, files: plan.rendered.files } });
       } catch (error) {
         await session.destroy();
         throw new BadRequestException(error instanceof Error ? error.message : '無法建立藍圖專案');
