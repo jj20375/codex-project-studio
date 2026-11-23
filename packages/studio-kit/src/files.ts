@@ -113,15 +113,18 @@ export function changedFiles({ root }: { root: string }): string[] | 'no-git' | 
  * 建立從使用者專案載入 TypeScript 的函式，依序嘗試傳入的專案相對資料夾。
  * 若設定環境變數 STUDIO_TRUSTED_TYPESCRIPT_DIR，改只從該受信任位置載入，完全不查專案內的 node_modules；
  * 原因是 runner 會在可寫入的專案資料夾外執行 studio.mjs，專案若放入假的 typescript 不應被載入。
- * 受信任位置找不到時回傳 null，不退回專案。
+ * 受信任位置找不到時回傳 null，不退回專案；只要變數有設定（即使是空字串）就不退回專案。
+ * 受信任位置必須是專案外的絕對路徑，且其祖先路徑不可有專案可寫入的 node_modules，因為 createRequire 會往上層解析；
+ * 本函式不讀取 NODE_PATH 與全域模組資料夾，呼叫端（runner）應保持受限的環境變數。
+ * 環境變數只在建立函式時讀取一次，不是每次呼叫時讀取。
  * @param input 專案根目錄。
  * @returns 載入函式。
  */
 export function typeScriptLoader({ root }: { root: string }): (directories: string[]) => TypeScriptApi | null {
-  /** 由執行環境指定的受信任位置；設定後完全不查專案內的 node_modules，防止專案放入假的 typescript。 */
+  /** 由執行環境指定的受信任位置；設定後（含空字串）完全不查專案內的 node_modules，防止專案放入假的 typescript。 */
   const trusted = process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
   return directories => {
-    if (trusted) {
+    if (trusted !== undefined) {
       try {
         return createRequire(join(trusted, 'noop.js'))('typescript') as TypeScriptApi;
       } catch {

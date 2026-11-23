@@ -168,3 +168,15 @@ test('TypeScript 載入：受信任位置不存在時回傳 null，不退回專�
     else process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = previous;
   }
 });
+
+test('TypeScript 載入：設為空字串時也不退回專案內的模組', async () => {
+  const root = await folder({ 'node_modules/typescript/index.js': 'module.exports = { marker: 1 };' });
+  const previous = process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+  process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = '';
+  try {
+    assert.equal(typeScriptLoader({ root })(['node_modules']), null);
+  } finally {
+    if (previous === undefined) delete process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+    else process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = previous;
+  }
+});
