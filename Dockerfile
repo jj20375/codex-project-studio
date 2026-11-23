@@ -5,10 +5,12 @@ COPY package.json package-lock.json .npmrc ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/runner/package.json apps/runner/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY packages/studio-kit/package.json packages/studio-kit/package.json
 RUN npm ci --no-fund --no-audit
 
 FROM dependencies AS build
 COPY apps apps
+COPY packages packages
 COPY scripts/generate-csp.mjs scripts/generate-csp.mjs
 COPY nginx.conf nginx.conf
 RUN mkdir -p .runtime && npm run build && node scripts/generate-csp.mjs
@@ -29,7 +31,9 @@ RUN python3 -m venv /opt/documents && /opt/documents/bin/pip install --no-cache-
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=build /app/apps/runner ./apps/runner
-ENV NODE_ENV=production RUNNER_HOST=0.0.0.0 RUNNER_PORT=3041 CODEX_BIN=/app/node_modules/.bin/codex PATH=/opt/documents/bin:/app/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+# studio.mjs 由映像內建，建案時複製進各專案；信任的 typescript 在 /app/node_modules，位於任何專案資料夾之外
+COPY --from=build /app/packages/studio-kit/dist/studio.mjs /app/studio/studio.mjs
+ENV NODE_ENV=production RUNNER_HOST=0.0.0.0 RUNNER_PORT=3041 CODEX_BIN=/app/node_modules/.bin/codex STUDIO_BIN=/app/studio/studio.mjs STUDIO_TRUSTED_TYPESCRIPT_DIR=/app PATH=/opt/documents/bin:/app/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
 RUN mkdir -p /data/codex /workspace /uploads && chown -R node:node /data /workspace /uploads
 USER node
 CMD ["node", "apps/runner/dist/main.js"]
