@@ -166,3 +166,35 @@ test('專案不存在或 project 是符號連結：找不到有效的專案工�
   await rejectsSafe({ run: projectRoot({ workspace: workspace.dir, sessionId }), message: '找不到有效的專案工作區' });
   await rejectsSafe({ run: checkProject({ workspace: workspace.dir, sessionId }), message: '找不到有效的專案工作區' });
 });
+
+test('runNew 預覽：參數違反範本 pattern 時回傳 errors，不寫入；以該指紋套用同樣拒絕且不寫入', async () => {
+  const { sessionId, project } = await create();
+  const preview = await runNew({ workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'orders', params: { route: 'Foo/Bar' } });
+  assert.ok(preview.report.errors.length > 0, JSON.stringify(preview.report));
+  assert.equal(preview.report.applied, false);
+  assert.match(preview.digest, /^[0-9a-f]{64}$/);
+  assert.equal(existsSync(join(project, 'apps/api/src/modules/orders')), false);
+  const applied = await runNew({ workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'orders', params: { route: 'Foo/Bar' }, digest: preview.digest });
+  assert.equal(applied.report.applied, false);
+  assert.ok(applied.report.errors.length > 0);
+  assert.equal(existsSync(join(project, 'apps/api/src/modules/orders')), false);
+  assert.doesNotMatch(await readFile(join(project, 'apps/api/src/app.module.ts'), 'utf8'), /OrdersModule/);
+});
+
+test('runNew 預覽：缺少必填參數時回傳 errors，套用同樣拒絕且不寫入', async () => {
+  const { sessionId, project } = await create();
+  const recipePath = join(project, '.studio/recipes/ui-component/recipe.json');
+  const recipe = JSON.parse(await readFile(recipePath, 'utf8'));
+  await writeFile(recipePath, JSON.stringify({ ...recipe, params: { ...recipe.params, owner: { type: 'string', description: '負責人（必填）' } } }));
+  // 範本被改動後 lock 不符，studio 會拒絕載入，重新 lock 才能列出範本
+  const locked = await runSafe({ command: process.execPath, args: [await studioBinary(), 'lock', '--root', project], cwd: project, timeoutMs: 30_000 });
+  assert.equal(locked.code, 0, locked.stdout + locked.stderr);
+  const preview = await runNew({ workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'card', params: {} });
+  assert.ok(preview.report.errors.length > 0, JSON.stringify(preview.report));
+  assert.equal(preview.report.applied, false);
+  const before = await readTree({ dir: project, exclude: [] });
+  const applied = await runNew({ workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'card', params: {}, digest: preview.digest });
+  assert.equal(applied.report.applied, false);
+  assert.ok(applied.report.errors.length > 0);
+  assert.deepEqual(await readTree({ dir: project, exclude: [] }), before);
+});

@@ -135,11 +135,14 @@ export async function runNew({ workspace, sessionId, recipe, name, params, diges
   if (!entry) throw new SafeError('找不到此功能範本');
   const args = ['new', recipe, name, ...buildFlags({ recipe: entry, params }), '--json'];
   const root = await projectRoot({ workspace, sessionId });
-  const preview = parseNewReport({ result: await runStudio({ root, args }), allowed: [0, 1] });
+  // studio new 在報告含 errors（參數不符 pattern、缺必填值、範本或插入錯誤）時結束碼為 2，仍須把報告交給使用者看；
+  // 報告文字由映像內的 studio.mjs 依範本與參數產生，不轉發原始 stderr，解析不到 JSON 才用固定訊息
+  const preview = parseNewReport({ result: await runStudio({ root, args }), allowed: [0, 1, 2] });
   if (!preview) throw new SafeError('無法產生功能預覽');
   const current = digestOf(preview);
   if (digest === undefined) return { report: preview, digest: current };
   if (digest !== current) throw new SafeError('功能清單已變更，請重新預覽');
+  // 真正的寫入防線：重新預覽仍有錯誤或衝突時一律不寫入，只回報預覽（applied 為 false）
   if (preview.errors.length || preview.conflicts.length) return { report: preview, digest: current };
   const result = await runStudio({ root, args: [...args, '--yes'], timeoutMs: applyTimeoutMs });
   const applied = parseNewReport({ result, allowed: [0, 1, 2] });
