@@ -1,15 +1,38 @@
 /** @file 建立與試建藍圖專案：只接受已驗證的檔案清單，在暫存資料夾內寫檔並以映像內的 studio 完成 lock、sync、check，成功後才改名為正式專案；錯誤訊息不含路徑。 */
-import { copyFile, constants, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { copyFile, constants, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
-import { blueprintFileSchema, existing, writeFiles } from './blueprint-writer.js';
 import { parseJson, runSafe, runStudio, SafeError, studioBinary, type RunResult } from './studio-runner.js';
 
 /** 藍圖檔案總大小上限（位元組）。 */
 const maxTotalBytes = 640 * 1024;
 /** 錯誤訊息中保留的 studio 輸出長度。 */
 const maxOutputChars = 1200;
+
+/** 單一藍圖檔案：每段路徑只允許安全字元、不含 . 與 ..，避免路徑逃逸。 */
+const blueprintFileSchema = z.object({
+  path: z.string().max(240).refine(path => path.split('/').every(part =>
+    /^[a-zA-Z0-9._-]+$/.test(part) && part !== '.' && part !== '..')),
+  text: z.string().max(640 * 1024),
+}).strict();
+
+/** 逐檔建立父資料夾並以獨占方式（wx）寫入，不覆蓋既有檔案；路徑須已通過 blueprintFileSchema。 @param input 目的資料夾與檔案清單。 */
+async function writeFiles({ dir, files }: { dir: string; files: Array<{ path: string; text: string }> }): Promise<void> {
+  for (const file of files) {
+    const target = resolve(dir, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, file.text, { flag: 'wx' });
+  }
+}
+
+/** 路徑不存在時回傳 null，其他檔案系統錯誤仍須停止。 @param path 要檢查的路徑。 @returns 檔案狀態或 null。 */
+function existing(path: string) {
+  return lstat(path).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  });
+}
 
 /** 由 runner 產生、不可由藍圖提供的路徑（以小寫比對，避免大小寫變體繞過）。 */
 function reserved(path: string): boolean {
