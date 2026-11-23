@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { runCommand, runCommands, tail } from '../packages/studio-kit/src/commands';
-import { changedFiles, createReader, findRoot, listFiles } from '../packages/studio-kit/src/files';
+import { changedFiles, createReader, findRoot, listFiles, typeScriptLoader } from '../packages/studio-kit/src/files';
 import type { Command } from '../packages/studio-kit/src/validation';
 
 /** 測試結束時刪除的暫存資料夾。 */
@@ -127,4 +127,44 @@ test('逾時會終止整個子程序樹，包含孫程序', async () => {
     try { process.kill(pid, 0); await new Promise(resolve => setTimeout(resolve, 100)); } catch { alive = false; }
   }
   assert.equal(alive, false);
+});
+
+test('TypeScript 載入：沒設環境變數時從專案的 node_modules 載入', async () => {
+  const root = await folder({ 'node_modules/typescript/index.js': 'module.exports = { marker: 1 };' });
+  const previous = process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+  delete process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+  try {
+    const loaded = typeScriptLoader({ root })(['node_modules']) as unknown as { marker?: number } | null;
+    assert.equal(loaded?.marker, 1);
+  } finally {
+    if (previous === undefined) delete process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+    else process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = previous;
+  }
+});
+
+test('TypeScript 載入：設了 STUDIO_TRUSTED_TYPESCRIPT_DIR 時改用受信任位置，不載入專案內的假模組', async () => {
+  const root = await folder({ 'node_modules/typescript/index.js': 'module.exports = { marker: 1 };' });
+  const previous = process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+  process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = join(import.meta.dirname, '..');
+  try {
+    const loaded = typeScriptLoader({ root })(['node_modules']) as unknown as { createSourceFile?: unknown; marker?: number } | null;
+    assert.equal(typeof loaded?.createSourceFile, 'function');
+    assert.equal(loaded?.marker, undefined);
+  } finally {
+    if (previous === undefined) delete process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+    else process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = previous;
+  }
+});
+
+test('TypeScript 載入：受信任位置不存在時回傳 null，不退回專案內的模組', async () => {
+  const root = await folder({ 'node_modules/typescript/index.js': 'module.exports = { marker: 1 };' });
+  const previous = process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+  // 放在專案外的不存在位置；若放在專案內，Node 會往上找到專案的 node_modules，測試就失去意義。
+  process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = `${root}-missing-trusted`;
+  try {
+    assert.equal(typeScriptLoader({ root })(['node_modules']), null);
+  } finally {
+    if (previous === undefined) delete process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR;
+    else process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = previous;
+  }
 });
