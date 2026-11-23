@@ -7,6 +7,10 @@ import { parseJson, runSafe, runStudio, SafeError, studioBinary, type RunResult 
 
 /** 藍圖檔案總大小上限（位元組）。 */
 const maxTotalBytes = 640 * 1024;
+/** git init 的逾時（毫秒）。 */
+const gitInitTimeoutMs = 30_000;
+/** 建置時 studio lock、sync、check 各自的逾時（毫秒）；API 的 runner/createProject、runner/verifyBlueprint 逾時（apps/api/src/runner.ts）須大於 git init 加三個步驟的總和。 */
+const buildStepTimeoutMs = 120_000;
 /** 錯誤訊息中保留的 studio 輸出長度。 */
 const maxOutputChars = 1200;
 
@@ -87,7 +91,7 @@ export async function buildProject({ dir, files }: { dir: string; files: Array<{
     if (error instanceof SafeError) throw error;
     throw fail('複製 studio', '無法複製 studio.mjs');
   }
-  const init = await runSafe({ command: 'git', args: ['init', '--initial-branch=main'], cwd: dir, timeoutMs: 30_000 });
+  const init = await runSafe({ command: 'git', args: ['init', '--initial-branch=main'], cwd: dir, timeoutMs: gitInitTimeoutMs });
   if (init.code !== 0) throw fail('git init', await summarize({ result: init, dir }));
   const steps: Array<{ name: string; args: string[] }> = [
     { name: 'lock', args: ['lock'] },
@@ -95,7 +99,7 @@ export async function buildProject({ dir, files }: { dir: string; files: Array<{
     { name: 'check', args: ['check', '--no-commands'] },
   ];
   for (const step of steps) {
-    const result = await runStudio({ root: dir, args: step.args });
+    const result = await runStudio({ root: dir, args: step.args, timeoutMs: buildStepTimeoutMs });
     if (result.code !== 0) throw fail(step.name, await summarize({ result, dir }));
   }
 }
