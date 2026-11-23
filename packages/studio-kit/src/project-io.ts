@@ -25,10 +25,17 @@ export function recipeIds(files: readonly string[]): string[] {
     .sort();
 }
 
-/** 讀取一個範本資料夾的所有檔案，鍵為相對於範本資料夾的路徑。 @param input 專案根目錄、範本代號與檔案清單。 @returns 範本資料夾內容。 */
+/** 讀取一個範本資料夾的所有檔案，鍵為相對於範本資料夾的路徑。經 createReader 讀取：上層資料夾是符號連結、不存在或含二進位內容的檔案不讀取、不列入（列檔之後才被換成連結也不會讀到專案外）。 @param input 專案根目錄、範本代號與檔案清單。 @returns 範本資料夾內容。 */
 export function readRecipeFiles({ root, id, files }: { root: string; id: string; files: readonly string[] }): Map<string, string> {
   const prefix = `${recipesDirectory}${id}/`;
-  return new Map(files.filter(path => path.startsWith(prefix)).map(path => [path.slice(prefix.length), readFileSync(join(root, path), 'utf8')]));
+  const read = createReader({ root });
+  const result = new Map<string, string>();
+  for (const path of files) {
+    if (!path.startsWith(prefix)) continue;
+    const item = read(path);
+    if ('text' in item) result.set(path.slice(prefix.length), item.text);
+  }
+  return result;
 }
 
 /** 確認規範與範本已由負責人 lock；回傳未核准的原因。 @param input 專案根目錄、規範原文與檔案清單。 @returns 錯誤；空陣列代表已核准。 */

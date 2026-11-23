@@ -1,6 +1,7 @@
 /** @file 驗證檔案系統與外部指令外殼：根目錄搜尋、git 與走訪兩種列檔、略過連結（含上層資料夾是連結）與大型檔、變動清單、指令成功、失敗、找不到與逾時。測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,7 +9,7 @@ import { after, test } from 'node:test';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
 import { runCommand, runCommands, tail } from '../packages/studio-kit/src/commands';
 import { changedFiles, createReader, findRoot, linkedParentReason, listFiles, typeScriptLoader } from '../packages/studio-kit/src/files';
-import { readRegularFile } from '../packages/studio-kit/src/project-io';
+import { readRecipeFiles, readRegularFile } from '../packages/studio-kit/src/project-io';
 import type { Command } from '../packages/studio-kit/src/validation';
 import { isolatedEnv } from './studio-kit-test-env';
 
@@ -231,4 +232,28 @@ test('打包後的 check 不會讀到上層是符號連結的檔案內容，並�
   assert.ok(!report.findings.some(finding => finding.path === 'p/secret.txt'), result.stdout);
   assert.deepEqual(report.skipped.filter(entry => entry.path === 'p/secret.txt'), [{ path: 'p/secret.txt', reason: '上層資料夾是符號連結' }]);
   assert.ok(!result.stdout.includes('TOP-SECRET'));
+});
+
+test('studio lock：fixed 路徑的上層是符號連結時不讀取也不鎖定，回報原因且不產生 lock', async () => {
+  const { root } = await tamperedProject();
+  const conventions = { schemaVersion: 1, name: 'demo', version: '1.0.0', fixed: ['p/secret.txt'] };
+  await mkdir(join(root, '.studio'), { recursive: true });
+  await writeFile(join(root, '.studio/conventions.json'), JSON.stringify(conventions));
+  const directory = await mkdtemp(join(tmpdir(), 'studio-build-'));
+  temps.push(directory);
+  const { outfile } = await buildStudio({ outfile: join(directory, 'studio.mjs') });
+  const result = spawnSync(process.execPath, [outfile, 'lock'], { cwd: root, encoding: 'utf8', env: isolatedEnv() });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /p\/secret\.txt（上層資料夾是符號連結）/);
+  assert.equal(existsSync(join(root, '.studio/lock.json')), false);
+  assert.ok(!(result.stdout + result.stderr).includes('TOP-SECRET'));
+});
+
+test('readRecipeFiles：範本資料夾是符號連結時不讀取其內容（即使檔案清單列出）', async () => {
+  const root = await folder({ '.studio/recipes/ok/recipe.json': '{}' });
+  const outside = await folder({ 'secret.txt': 'TOP-SECRET' });
+  await symlink(outside, join(root, '.studio/recipes/evil'));
+  const files = readRecipeFiles({ root, id: 'evil', files: ['.studio/recipes/evil/secret.txt'] });
+  assert.equal(files.size, 0);
+  assert.deepEqual([...readRecipeFiles({ root, id: 'ok', files: ['.studio/recipes/ok/recipe.json'] })], [['recipe.json', '{}']]);
 });

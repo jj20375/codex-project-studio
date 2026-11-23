@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { CliIo, CliOptions } from './cli-types';
 import { runCommands } from './commands';
 import { checkProject } from './engine';
-import { changedFiles, createReader, findRoot, listFiles, maxFileBytes, stagedFiles, syncTargetInspector, typeScriptLoader } from './files';
+import { changedFiles, createReader, findRoot, linkedParentReason, listFiles, maxFileBytes, parentState, stagedFiles, syncTargetInspector, typeScriptLoader } from './files';
 import { hookNames, runHook, type HookName } from './hook-command';
 import { conventionsPath, createLock, lockPath, recipesDirectory } from './lock';
 import { runNew } from './new-command';
@@ -149,7 +149,18 @@ function runLock({ root, io }: { root: string; io: CliIo }): number {
   const missing: string[] = [];
   /** 存在但 check 不會核對內容的固定檔，鎖定它們會讓 lock 與 check 的判斷不一致。 */
   const unusable: string[] = [];
+  const parents = parentState({ root });
   for (const path of parsed.value.fixed) {
+    /** 上層資料夾是符號連結時不讀取（lstat 只看最後一段，readFileSync 會跟隨中間的連結讀到專案外）；上層不存在視為缺少。 */
+    const parent = parents(path);
+    if (parent === 'linked') {
+      unusable.push(`${path}（${linkedParentReason}）`);
+      continue;
+    }
+    if (parent === 'missing') {
+      missing.push(path);
+      continue;
+    }
     let info;
     try {
       info = lstatSync(join(root, path));
