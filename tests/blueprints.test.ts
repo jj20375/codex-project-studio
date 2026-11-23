@@ -24,10 +24,10 @@ async function load() {
   const projects = await import('../apps/api/src/project-blueprints');
   const validation = await import('../apps/api/src/blueprint-validation');
   const { catalog } = await import('../apps/api/src/capability-catalog');
-  const { rpc } = await import('../apps/api/src/runner');
+  const { rpc, transport } = await import('../apps/api/src/runner');
   const runner = await import('../apps/runner/src/project-builder');
   const { SafeError } = await import('../apps/runner/src/studio-runner');
-  return { config, Template, Session, ...blueprints, ...projects, ...validation, catalog, rpc, runner, SafeError };
+  return { config, Template, Session, ...blueprints, ...projects, ...validation, catalog, rpc, transport, runner, SafeError };
 }
 
 before(async () => {
@@ -59,7 +59,8 @@ async function fixture(context: TestContext): Promise<Fixture> {
   const template = api.Template.build({ id: templateId, name: '範例藍圖', root, excludes: [], capabilities: {}, version: 1 });
   context.mock.method(api.Template, 'findByPk', async () => template);
   const host = new LocalFiles(join(temp, 'state'));
-  context.mock.method(globalThis, 'fetch', async (url: string | URL, options: RequestInit) => {
+  /** 長時間專案方法走傳輸層、其餘走全域 fetch，兩者共用同一個模擬。 */
+  const respond = async (url: string | URL, options: RequestInit) => {
     const address = String(url);
     const request = JSON.parse(String(options.body));
     try {
@@ -73,7 +74,9 @@ async function fixture(context: TestContext): Promise<Fixture> {
       return Response.json({ message }, { status: error instanceof api.SafeError || error instanceof z.ZodError ? 400 : 500 });
     }
     throw new Error('未預期的請求：' + address);
-  });
+  };
+  context.mock.method(globalThis, 'fetch', respond);
+  context.mock.method(api.transport, 'postLong', ({ url, init }: { url: string; init: { body: string } }) => respond(url, init));
   return { templateId, root, template };
 }
 

@@ -28,9 +28,10 @@ async function load() {
   const { WorkspaceService } = await import('../apps/api/src/workspace.service');
   const blueprints = await import('../apps/api/src/blueprints');
   const projects = await import('../apps/api/src/project-blueprints');
+  const { transport } = await import('../apps/api/src/runner');
   const runner = await import('../apps/runner/src/project-builder');
   const { SafeError } = await import('../apps/runner/src/studio-runner');
-  return { config, Template, Session, Job, Message, WorkspaceService, ...blueprints, ...projects, runner, SafeError };
+  return { config, Template, Session, Job, Message, WorkspaceService, transport, ...blueprints, ...projects, runner, SafeError };
 }
 
 before(async () => {
@@ -59,7 +60,8 @@ type Handler = (call: Call) => unknown | Promise<unknown>;
 function mockRunner({ context, handler }: { context: TestContext; handler?: Handler }) {
   const calls: Call[] = [];
   const host = new LocalFiles(join(temp, 'state'));
-  context.mock.method(globalThis, 'fetch', async (url: string | URL, options: RequestInit) => {
+  /** 長時間專案方法走傳輸層、其餘走全域 fetch，兩者共用同一個模擬。 */
+  const respond = async (url: string | URL, options: RequestInit) => {
     const address = String(url);
     const request = JSON.parse(String(options.body));
     if (address.startsWith(api.config.LOCAL_FILES_URL)) return Response.json(await host.handle(request.method, request.input));
@@ -79,7 +81,9 @@ function mockRunner({ context, handler }: { context: TestContext; handler?: Hand
       return Response.json({ message }, { status: 400 });
     }
     throw new Error('未預期的 runner 方法：' + call.method);
-  });
+  };
+  context.mock.method(globalThis, 'fetch', respond);
+  context.mock.method(api.transport, 'postLong', ({ url, init }: { url: string; init: { body: string } }) => respond(url, init));
   return calls;
 }
 

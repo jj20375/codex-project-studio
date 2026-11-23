@@ -1,15 +1,20 @@
-/** @file 驗證 API 呼叫 runner 的 rpc：每個方法的逾時對應 runner 最壞耗時，專案方法的網路、逾時與解析失敗一律轉成固定繁中訊息，runner 提供的安全訊息原樣通過；以 fetch 與 AbortSignal.timeout 的 mock 驗證，不連線。 */
+/** @file 驗證 API 呼叫 runner 的 rpc：每個方法的逾時對應 runner 最壞耗時，長時間專案方法不使用 fetch（其 300 秒標頭逾時會先於 API 逾時），專案方法的網路、逾時與解析失敗一律轉成固定繁中訊息，runner 提供的安全訊息原樣通過；多數以 fetch 與 AbortSignal.timeout 的 mock 驗證，傳輸層本身只連線到測試啟動的本機伺服器（127.0.0.1）。 */
 import assert from 'node:assert/strict';
-import { before, test, type TestContext } from 'node:test';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, before, test, type TestContext } from 'node:test';
 
 /** 已載入的 runner 模組；環境變數必須先於 config 載入設定。 */
 let runner: typeof import('../apps/api/src/runner');
+/** 已載入的設定物件，測試中暫時改寫 RUNNER_URL 以連到本機測試伺服器。 */
+let config: typeof import('../apps/api/src/config').config;
 
 before(async () => {
   for (const [key, value] of Object.entries({
     DB_PASSWORD: 'test', ADMIN_PASSWORD: 'test-password', SESSION_SECRET: 's'.repeat(32), RUNNER_SECRET: 'r'.repeat(32),
   })) process.env[key] ??= value;
   runner = await import('../apps/api/src/runner');
+  ({ config } = await import('../apps/api/src/config'));
 });
 
 /** 記錄 AbortSignal.timeout 收到的毫秒數，其餘行為不變。 @param context 測試內容。 @returns 逾時毫秒紀錄。 */
@@ -20,9 +25,16 @@ function recordTimeouts({ context }: { context: TestContext }): number[] {
   return seen;
 }
 
-/** 讓 fetch 依指定方式回應。 @param input 測試內容與回應行為。 */
+/** 讓全域 fetch 與長時間方法的傳輸層都依指定方式回應；同一個測試重複呼叫時只改寫實作，避免巢狀 mock 還原後殘留。 @param input 測試內容與回應行為。 */
 function mockFetch({ context, respond }: { context: TestContext; respond: () => Response | Promise<Response> }) {
-  context.mock.method(globalThis, 'fetch', async () => respond());
+  /** 已被 mock 的函式可直接換實作。 */
+  type Mocked = { mock?: { mockImplementation(implementation: () => Promise<Response>): void } };
+  const implementation = async () => respond();
+  for (const [owner, name] of [[globalThis, 'fetch'], [runner.transport, 'postLong']] as const) {
+    const current = (owner as unknown as Record<string, Mocked>)[name];
+    if (current.mock) current.mock.mockImplementation(implementation);
+    else context.mock.method(owner as never, name as never, implementation as never);
+  }
 }
 
 /** 專案方法與其逾時下限（秒）：必須涵蓋 runner 內部各步驟逾時總和。 */
@@ -102,4 +114,89 @@ test('非專案方法：行為不變，網路錯誤與逾時維持原本的錯�
   await assert.rejects(runner.rpc({ method: 'account/read' }), error => error instanceof SyntaxError);
   mockFetch({ context, respond: () => Response.json({}, { status: 500 }) });
   await assert.rejects(runner.rpc({ method: 'account/read' }), /Codex 執行器無法連線/);
+});
+
+test('傳輸層分流：長時間方法不用 fetch（預設 300 秒標頭逾時），其餘方法不用 node:http 傳輸', async context => {
+  const used: string[] = [];
+  context.mock.method(globalThis, 'fetch', async () => { used.push('fetch'); return Response.json({ ok: true }); });
+  context.mock.method(runner.transport, 'postLong', async () => { used.push('long'); return Response.json({ ok: true }); });
+  for (const { method } of longMethods) await runner.rpc({ method });
+  assert.deepEqual(used, ['long', 'long', 'long']);
+  used.length = 0;
+  for (const method of ['runner/projectCheck', 'runner/projectRecipes', 'account/read', 'turn/start', 'runner/preview', 'runner/localFile']) await runner.rpc({ method });
+  assert.deepEqual(used, Array(6).fill('fetch'));
+});
+
+/** 本機測試伺服器收到請求時的處理方式；每個測試自行設定。 */
+let handle: (request: IncomingMessage, response: ServerResponse, body: string) => void = () => undefined;
+/** 本機測試伺服器，只監聽 127.0.0.1。 */
+let server: Server;
+/** 測試前的 RUNNER_URL，供還原。 */
+let originalUrl: string;
+
+before(async () => {
+  server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', chunk => chunks.push(chunk));
+    request.on('end', () => handle(request, response, Buffer.concat(chunks).toString('utf8')));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  originalUrl = config.RUNNER_URL;
+  config.RUNNER_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(async () => {
+  config.RUNNER_URL = originalUrl;
+  server.closeAllConnections();
+  await new Promise<void>(resolve => server.close(() => resolve()));
+});
+
+/** 讓 API 逾時縮短為指定毫秒，避免測試等待真實的分鐘級逾時。 @param input 測試內容與毫秒。 */
+function shortenTimeout({ context, ms }: { context: TestContext; ms: number }) {
+  const original = AbortSignal.timeout.bind(AbortSignal);
+  context.mock.method(AbortSignal, 'timeout', () => original(ms));
+}
+
+test('長時間方法的真實傳輸：送出含中文的 JSON 與共享金鑰，標頭延遲仍可收到結果', async () => {
+  let seen = { path: '', secret: '', type: '', length: '', body: '' };
+  handle = (request, response, body) => {
+    seen = { path: request.url ?? '', secret: String(request.headers['x-runner-secret']), type: String(request.headers['content-type']), length: String(request.headers['content-length']), body };
+    setTimeout(() => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, 名稱: '範例' })), 300);
+  };
+  const result = await runner.rpc({ method: 'runner/createProject', params: { name: '專案' } });
+  assert.deepEqual(result, { ok: true, 名稱: '範例' });
+  assert.equal(seen.path, '/rpc');
+  assert.equal(seen.secret, config.RUNNER_SECRET);
+  assert.equal(seen.type, 'application/json');
+  assert.equal(seen.length, String(Buffer.byteLength(seen.body)));
+  assert.deepEqual(JSON.parse(seen.body), { method: 'runner/createProject', params: { name: '專案' } });
+});
+
+test('長時間方法的真實傳輸：標頭遲遲未回，由 API 逾時中止並顯示固定訊息', async context => {
+  shortenTimeout({ context, ms: 200 });
+  handle = (_request, response) => { setTimeout(() => response.writeHead(200).end('{}'), 3000).unref(); };
+  const started = Date.now();
+  await rejectsWith({ run: runner.rpc({ method: 'runner/createProject' }), message: '執行器處理逾時，操作可能仍在背景完成，請稍後執行架構驗收確認專案狀態' });
+  await rejectsWith({ run: runner.rpc({ method: 'runner/verifyBlueprint' }), message: '執行器處理逾時，請稍後再試' });
+  assert.ok(Date.now() - started < 2500, '應在 API 逾時當下中止，不等伺服器');
+});
+
+test('長時間方法的真實傳輸：標頭已回但內文中途停住，同樣以逾時處理', async context => {
+  shortenTimeout({ context, ms: 300 });
+  handle = (_request, response) => { response.writeHead(200, { 'Content-Type': 'application/json' }); response.write('{"ok":'); };
+  await rejectsWith({ run: runner.rpc({ method: 'runner/projectNew' }), message: '執行器處理逾時，操作可能仍在背景完成，請稍後執行架構驗收確認專案狀態' });
+});
+
+test('長時間方法的真實傳輸：runner 的安全訊息、非 JSON 回應與連線失敗各自對應固定訊息', async () => {
+  handle = (_request, response) => { response.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: '功能清單已變更，請重新預覽' })); };
+  await rejectsWith({ run: runner.rpc({ method: 'runner/projectNew' }), message: '功能清單已變更，請重新預覽' });
+  handle = (_request, response) => { response.writeHead(502, { 'Content-Type': 'text/html' }).end('<html>Bad Gateway</html>'); };
+  await rejectsWith({ run: runner.rpc({ method: 'runner/verifyBlueprint' }), message: '執行器回應異常' });
+  const closed = createServer();
+  await new Promise<void>(resolve => closed.listen(0, '127.0.0.1', resolve));
+  const port = (closed.address() as AddressInfo).port;
+  await new Promise<void>(resolve => closed.close(() => resolve()));
+  const original = config.RUNNER_URL;
+  config.RUNNER_URL = `http://127.0.0.1:${port}`;
+  try { await rejectsWith({ run: runner.rpc({ method: 'runner/createProject' }), message: 'Codex 執行器無法連線' }); }
+  finally { config.RUNNER_URL = original; }
 });

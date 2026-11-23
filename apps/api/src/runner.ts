@@ -1,4 +1,6 @@
 /** @file 控制 API 與獨立 runner 的內部橋接，管理 RPC 時限與可重新連線的事件串流。 */
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { config } from './config';
 /** 一般 runner 方法的逾時（毫秒）。 */
 const defaultTimeoutMs = 65_000;
@@ -11,6 +13,51 @@ const methodTimeoutMs: Readonly<Record<string, number>> = {
   'runner/verifyBlueprint': 480_000,
   'runner/projectNew': 300_000,
 };
+/** 長時間方法送出的請求內容，與 fetch 的 init 同形。 */
+export interface LongRequestInit {
+  /** 請求標頭。 */ headers: Record<string, string>;
+  /** JSON 請求內文。 */ body: string;
+  /** 唯一的時限：到時中止請求與回應內文，reason 為 TimeoutError。 */ signal: AbortSignal;
+}
+/** 長時間方法回應的最小形狀，與 fetch 的 Response 相容的部分。 */
+export interface LongResponse {
+  /** HTTP 狀態碼是否為 2xx。 */ ok: boolean;
+  /** 讀完內文並解析 JSON；內文不是 JSON 時丟出 SyntaxError。 */ json(): Promise<unknown>;
+}
+
+/** 讀完回應內文；請求被 signal 中止時以其 reason（TimeoutError）失敗。 @param input 回應串流與中止訊號。 @returns UTF-8 文字。 */
+function readBody({ response, signal }: { response: NodeJS.ReadableStream; signal: AbortSignal }): Promise<string> {
+  return new Promise((resolve, reject) => {
+    /** 以 Buffer 收集，最後一次解碼，避免多位元字元被切斷。 */
+    const chunks: Buffer[] = [];
+    response.on('data', (chunk: Buffer) => chunks.push(chunk));
+    response.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    response.on('error', error => reject(signal.aborted ? signal.reason : error));
+    response.on('close', () => { if (signal.aborted) reject(signal.reason); });
+  });
+}
+
+/** 以 node:http(s) 送出 POST：Node 內建 fetch（undici）預設 300 秒的標頭與內文逾時無法由呼叫端調整，runner 要等操作完成才回應，所以長時間方法改用不設 HTTP 逾時的 node:http，時限只由 signal 決定。不引入 undici 套件，Node 20 與 24 都能執行。 @param input 位址與請求內容。 @returns 收到標頭即回傳，內文在 json() 時才讀取。 */
+function postWithoutHttpTimeout({ url, init }: { url: string; init: LongRequestInit }): Promise<LongResponse> {
+  return new Promise((resolve, reject) => {
+    /** 依協定選擇用戶端。 */
+    const send = url.startsWith('https:') ? httpsRequest : httpRequest;
+    /** 內文用 Buffer 計算長度，避免中文被少算。 */
+    const payload = Buffer.from(init.body, 'utf8');
+    const outgoing = send(url, { method: 'POST', headers: { ...init.headers, 'Content-Length': String(payload.length) }, signal: init.signal }, response => {
+      resolve({
+        ok: (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 300,
+        json: async () => JSON.parse(await readBody({ response, signal: init.signal })),
+      });
+    });
+    outgoing.on('error', error => reject(init.signal.aborted ? init.signal.reason : error));
+    outgoing.end(payload);
+  });
+}
+
+/** 傳輸層：長時間方法使用的 POST；測試可替換，避免連線。 */
+export const transport: { postLong(input: { url: string; init: LongRequestInit }): Promise<LongResponse> } = { postLong: postWithoutHttpTimeout };
+
 /** 需要把網路、逾時與解析失敗轉成固定繁中訊息的專案方法。 */
 const projectMethods: ReadonlySet<string> = new Set(['runner/createProject', 'runner/verifyBlueprint', 'runner/projectNew', 'runner/projectCheck', 'runner/projectRecipes']);
 /** 逾時後操作可能仍在 runner 內完成（會寫入專案）的方法，訊息要提醒使用者驗收確認。 */
@@ -36,10 +83,17 @@ function projectFailure({ method, kind }: { method: string; kind: 'timeout' | 'u
 export async function rpc<T = Record<string, unknown>>(request: { method: string; params?: unknown }): Promise<T> {
   /** 只有專案方法改寫失敗訊息；其他方法維持原行為。 */
   const project = projectMethods.has(request.method);
+  /** 長時間方法的 HTTP 逾時不能沿用 fetch 預設的 300 秒；其餘方法與過去完全相同。 */
+  const long = Object.hasOwn(methodTimeoutMs, request.method);
   /** 不將共享金鑰傳到瀏覽器。 */
-  const send = () => fetch(config.RUNNER_URL + (request.method === 'runner/localFile' ? '/local-file' : '/rpc'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-runner-secret': config.RUNNER_SECRET }, body: JSON.stringify(request), signal: AbortSignal.timeout(rpcTimeoutMs(request.method)) });
+  const send = (): Promise<LongResponse> => {
+    /** 兩種傳輸共用的位址與請求內容。 */
+    const url = config.RUNNER_URL + (request.method === 'runner/localFile' ? '/local-file' : '/rpc');
+    const init = { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-runner-secret': config.RUNNER_SECRET }, body: JSON.stringify(request), signal: AbortSignal.timeout(rpcTimeoutMs(request.method)) };
+    return long ? transport.postLong({ url, init }) : fetch(url, init);
+  };
   /** runner 只會回傳協定結果或安全的錯誤訊息。 */
-  let response: Response;
+  let response: LongResponse;
   let data: T & { message?: string };
   if (!project) {
     response = await send();
