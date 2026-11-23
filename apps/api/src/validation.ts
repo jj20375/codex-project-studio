@@ -1,7 +1,7 @@
 /** @file 對 HTTP、模型工具輸入與附件清單使用相同驗證規則，避免前端限制被繞過。 */
 import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
-import { blueprintProjectInput } from './blueprint-validation';
+import { blueprintProjectInput, slug } from './blueprint-validation';
 /** 所有 session 與附件 ID 採 UUID，拒絕路徑字元。 */
 export const identifier = z.uuid();
 /** 顯示模型必須由官方 model/list 再次驗證。 */
@@ -16,6 +16,13 @@ export const capabilityLevels = z.record(capabilityId, z.enum(['required', 'defa
 export const resolveInput = z.object({ selected: capabilitySelection }).strict();
 /** 建立聊天時可選擇範本與能力；更新聊天仍使用 sessionInput，不能改變範本或能力。 */
 export const createSessionInput = z.object({ ...sessionInput.shape, templateId: identifier.optional(), capabilities: capabilitySelection.optional(), blueprint: blueprintProjectInput.extend({ digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional() }).strict();
+/** 以功能範本新增功能：範本代號與功能名稱為 slug，參數鍵為 camelCase、值為短字串或是非值（細節由 runner 依範本宣告再驗證），digest 綁定使用者預覽過的檔案清單。 */
+export const blueprintFeatureInput = z.object({
+  recipe: slug,
+  name: slug,
+  params: z.record(z.string().regex(/^[a-z][A-Za-z0-9]*$/), z.union([z.string().max(200), z.boolean()])).default({}),
+  digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict();
 /** 範本排除樣式只允許範本內的相對路徑。 */
 export const excludePattern = z.string().trim().min(1).max(200).refine(value => !value.startsWith('/') && !value.includes('\\') && !value.split('/').includes('..'), '排除樣式必須是範本內的相對路徑');
 export const templateInput = z.object({ name: z.string().trim().min(1).max(100), description: z.string().trim().max(2000).default(''), path: z.string().min(1).max(1000), excludes: z.array(excludePattern).max(100).default([]), capabilities: capabilityLevels.default({}) }).strict();

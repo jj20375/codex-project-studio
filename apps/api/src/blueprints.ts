@@ -1,4 +1,4 @@
-/** @file 保存不可覆蓋的藍圖快照，並從明列檔案產生專案及功能清單。 */
+/** @file 保存不可覆蓋的藍圖快照：發布前交由 runner 試建驗證，建案時從明列檔案展開專案並把所選能力的開發準則寫入 conventions.json。 */
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
@@ -6,16 +6,19 @@ import { resolve } from 'node:path';
 import { catalog, catalogVersion, effectiveCatalog, type Capability } from './capability-catalog';
 import { config } from './config';
 import { localFiles } from './local-files';
-import { blueprintByteLimit, blueprintLock, blueprintManifest, blueprintSchema, blueprintVersionInput, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
+import { blueprintByteLimit, blueprintManifest, blueprintSchema, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
+import { rpc } from './runner';
 import { findTemplate } from './templates';
 import { identifier, parse } from './validation';
 
+/** 寫入 conventions.json 的一項開發準則，來自所選能力的條文與驗證項目。 */
+export type Guideline = Pick<Capability, 'id' | 'name' | 'rules' | 'verification'>;
 export interface BlueprintFile {
   /** 相對於專案或範本根目錄。 */ path: string;
   /** 原始文字，只有內部服務使用。 */ text: string;
 }
 export interface BlueprintRelease {
-  /** 驗收、模組及產生器規格。 */ manifest: BlueprintManifest;
+  /** 基礎骨架與模組的檔案宣告。 */ manifest: BlueprintManifest;
   /** 包含所有明列來源檔，不依賴發布後的主機資料。 */ files: BlueprintFile[];
   /** 發布當下的能力條文與必要、預設和選配設定。 */
   published: { items: Capability[]; catalogVersion: string; templateVersion: number };
@@ -49,17 +52,20 @@ export function checkBlueprintPaths(paths: string[]) {
   }
 }
 
-/** 供發布預覽使用，檔案內容不傳給瀏覽器。 */
+/** 供發布預覽與已發布版本列表使用，檔案內容不傳給瀏覽器；功能範本只在預覽時由試建結果補上。 @param release 藍圖內容。 @returns 版本摘要。 */
 export function describeBlueprint(release: BlueprintRelease) {
   const { manifest, digest, publishedAt, published } = release;
   return {
     version: manifest.version, digest, publishedAt, files: manifest.files,
     modules: manifest.modules,
-    generators: manifest.generators.map(({ id, label, files }) => ({ id, label, sources: [...new Set(files.map(file => file.source))] })),
-    exceptions: manifest.exceptions,
     ...published,
     defaults: published.items.filter(item => item.level !== 'optional').map(item => item.id),
   };
+}
+
+/** 是否為目前格式：舊格式（1.x，由 generators 與 rules 驗收）的發布檔沒有 conventions.json。 @param release 已發布或草稿的藍圖內容。 @returns 是否可用於建案與比較。 */
+function isCurrentFormat(release: BlueprintRelease) {
+  return Array.isArray(release.manifest?.files) && release.manifest.files.includes(conventionsPath);
 }
 
 /** 唯讀取得範本宣告與來源，排除樣式由主機檔案服務再次檢查。 */
@@ -71,28 +77,51 @@ export async function readBlueprintDraft(id: string): Promise<BlueprintRelease> 
   try { value = JSON.parse(entry.text); }
   catch { throw new BadRequestException('architecture.blueprint.json 不是有效的 JSON'); }
   const manifest = parse({ schema: blueprintSchema, value });
-  if (manifest.rules.fixedFiles.some(path => !manifest.files.includes(path))) {
-    throw new BadRequestException('固定設定檔必須列在基礎骨架中');
-  }
-  if (manifest.rules.directories.some(directory => !manifest.files.some(path => path.startsWith(directory + '/')))) {
-    throw new BadRequestException('必要資料夾至少要有一個基礎骨架檔案');
-  }
   const modules = Object.entries(manifest.modules);
   if (modules.some(([key]) => !catalog.some(item => item.id === key && ['modules', 'topology', 'delivery'].includes(item.group)))) {
     throw new BadRequestException('藍圖模組須使用能力目錄中的模組、部署或交付代號');
   }
-  if (new Set(manifest.generators.map(generator => generator.id)).size !== manifest.generators.length) {
-    throw new BadRequestException('功能產生器代號不可重複');
-  }
-  const blueprintPaths = [...manifest.files, ...modules.flatMap(([, module]) => module.files)];
-  checkBlueprintPaths(blueprintPaths);
-  const paths = [...new Set([...blueprintPaths, ...manifest.generators.flatMap(generator => generator.files.map(file => file.source))])];
+  const paths = [...manifest.files, ...modules.flatMap(([, module]) => module.files)];
+  checkBlueprintPaths(paths);
   if (paths.length > 199) throw new BadRequestException('藍圖最多可含 199 個來源檔');
   const files = await localFiles<BlueprintFile[]>({ method: 'blueprintRead', input: { ...input, paths: [...paths, blueprintManifest] } });
   const last = files.pop();
   if (last?.text !== entry.text) throw new ConflictException('藍圖宣告已變更，請重新預覽');
+  checkConventions({ text: files.find(file => file.path === conventionsPath)?.text, version: manifest.version });
   const published = { items: effectiveCatalog(template.capabilities), catalogVersion, templateVersion: template.version };
   return { manifest, files, published, digest: contentDigest({ manifest, files, published }), publishedAt: new Date().toISOString() };
+}
+
+/** conventions.json 必須是 JSON 物件，且 version 與藍圖版本一致，才不會讓專案內的規範版本與藍圖版本各說各話。 @param input 檔案文字與藍圖版本。 */
+function checkConventions({ text, version }: { text: string | undefined; version: string }) {
+  let value: unknown;
+  try { value = JSON.parse(text ?? ''); }
+  catch { throw new BadRequestException('conventions.json 不是有效的 JSON 物件'); }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new BadRequestException('conventions.json 不是有效的 JSON 物件');
+  if ((value as { version?: unknown }).version !== version) throw new BadRequestException('conventions.json 的 version 必須等於藍圖版本');
+}
+
+/** 發布前試建：把基礎骨架與所有模組的來源檔交給 runner 在暫存資料夾完整建置（含 studio 驗證與範本檢查），任何失敗都不可發布。 @param release 藍圖草稿或已發布內容。 @returns 試建得到的功能範本。 */
+export async function verifyRelease(release: BlueprintRelease) {
+  const source = new Map(release.files.map(file => [file.path, file.text]));
+  const paths = [...new Set([...release.manifest.files, ...Object.values(release.manifest.modules).flatMap(module => module.files)])];
+  const files = paths.map(path => {
+    const text = source.get(path);
+    if (text === undefined) throw new BadRequestException('藍圖缺少宣告的來源檔，請重新預覽');
+    return { path, text };
+  });
+  try {
+    return await rpc<{ recipes: Array<{ id: string; name: string; description: string }> }>({ method: 'runner/verifyBlueprint', params: { files } });
+  } catch (error) {
+    throw new BadRequestException(error instanceof Error ? error.message : '藍圖建置失敗，請確認藍圖內容');
+  }
+}
+
+/** 預覽草稿：讀取範本資料夾、試建並回傳版本摘要與可用的功能範本；不寫入任何資料。 @param id 範本識別碼。 @returns 版本摘要與功能範本清單。 */
+export async function previewBlueprint(id: string) {
+  const release = await readBlueprintDraft(id);
+  const { recipes } = await verifyRelease(release);
+  return { ...describeBlueprint(release), recipes: recipes.map(({ id, name, description }) => ({ id, name, description })) };
 }
 
 function releasesDirectory(id: string) { return resolve(config.DATA_DIR, 'blueprints', id); }
@@ -101,6 +130,7 @@ function releasesDirectory(id: string) { return resolve(config.DATA_DIR, 'bluepr
 export async function publishBlueprint({ id, digest }: { id: string; digest: string }) {
   const release = await readBlueprintDraft(id);
   if (release.digest !== digest) throw new ConflictException('藍圖內容已變更，請重新預覽後發布');
+  await verifyRelease(release);
   const directory = releasesDirectory(id);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = resolve(directory, randomUUID() + '.tmp');
@@ -125,7 +155,7 @@ export async function loadBlueprint({ id, version }: { id: string; version: stri
   }
 }
 
-/** 列出已發布的版本，供建案及比較使用。 */
+/** 列出已發布的版本，供建案及比較使用；舊格式的發布檔不相容，略過不列出。 */
 export async function listBlueprints(id: string) {
   await findTemplate(id);
   const names = await readdir(releasesDirectory(id)).catch(error => {
@@ -134,32 +164,40 @@ export async function listBlueprints(id: string) {
   });
   const releases = [];
   for (const name of names.filter(name => /^\d+\.\d+\.\d+\.json$/.test(name))) {
-    releases.push(describeBlueprint(await loadBlueprint({ id, version: name.slice(0, -5) })));
+    const release = await loadBlueprint({ id, version: name.slice(0, -5) });
+    if (isCurrentFormat(release)) releases.push(describeBlueprint(release));
   }
   return releases.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
 }
 
-/** 基於使用者選擇展開確定的檔案清單，並保留規範與能力來源供匯出後查閱。 */
-export function renderBlueprint({ release, name, capabilities, templateId, catalogVersion, templateVersion }: {
+/** 把所選能力的開發準則寫入 conventions.json 的 guidelines，其餘欄位保持不變。 @param input conventions.json 文字與要寫入的準則。 @returns 以換行結尾、縮排兩格的 JSON 文字。 */
+export function injectGuidelines({ text, guidelines }: { text: string; guidelines: Guideline[] }) {
+  let value: unknown;
+  try { value = JSON.parse(text); }
+  catch { throw new BadRequestException('conventions.json 不是有效的 JSON 物件'); }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new BadRequestException('conventions.json 不是有效的 JSON 物件');
+  return JSON.stringify({ ...value, guidelines }, null, 2) + '\n';
+}
+
+/** 基於使用者選擇展開確定的檔案清單；規範以 conventions.json 隨專案保存，建案後由 studio 同步到 AGENTS.md。 @param input 藍圖、專案代號與使用者選擇的能力。 @returns 檔案清單、採用的模組與清單指紋。 */
+export function renderBlueprint({ release, name, capabilities }: {
   release: BlueprintRelease; name: string; capabilities: string[]; templateId: string; catalogVersion: string; templateVersion: number;
 }) {
+  if (!isCurrentFormat(release)) throw new BadRequestException('此藍圖版本使用舊格式，無法建立或比較專案，請改用較新的版本');
   const modules = capabilities.flatMap(id => {
     const module = release.manifest.modules[id];
     return module ? [{ id, ...module }] : [];
   });
   const paths = [...release.manifest.files, ...modules.flatMap(module => module.files)];
   const source = new Map(release.files.map(file => [file.path, file.text]));
-  const files = paths.map(path => ({ path, text: source.get(path)!.replaceAll('{{projectName}}', name) }));
-  const lock = {
-    templateId, name, version: release.manifest.version, digest: release.digest, catalogVersion, templateVersion, capabilities,
-    modules: modules.map(({ id, version }) => ({ id, version })),
-    exceptions: release.manifest.exceptions,
-    rules: release.published.items.filter(item => capabilities.includes(item.id))
-      .map(({ id, name, rules, verification }) => ({ id, name, rules, verification })),
-  };
-  files.push({ path: blueprintLock, text: JSON.stringify(lock, null, 2) + '\n' });
+  const guidelines = release.published.items.filter(item => capabilities.includes(item.id))
+    .map(({ id, name, rules, verification }) => ({ id, name, rules, verification }));
+  const files = paths.map(path => {
+    const text = source.get(path)!.replaceAll('{{projectName}}', name);
+    return { path, text: path === conventionsPath ? injectGuidelines({ text, guidelines }) : text };
+  });
   enforceSize(files);
-  return { files, lock, digest: contentDigest(files) };
+  return { files, modules: modules.map(({ id, version }) => ({ id, version })), digest: contentDigest(files) };
 }
 
 /** 確保展開參數後的檔案仍符合寫入上限。 */
@@ -168,23 +206,4 @@ function enforceSize(files: BlueprintFile[]) {
   if (bytes > blueprintByteLimit || Buffer.byteLength(JSON.stringify(files)) > 1_900_000) {
     throw new BadRequestException('展開後的檔案超過藍圖容量上限');
   }
-}
-
-/** 產生功能的檔案清單，目的路徑與內容由同一個名稱展開。 */
-export function renderBlueprintFeature({ release, generator, name, projectName }: {
-  release: BlueprintRelease; generator: string; name: string; projectName: string;
-}) {
-  const selected = release.manifest.generators.find(row => row.id === generator);
-  if (!selected) throw new NotFoundException('找不到此功能產生器');
-  const pascalName = name.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join('');
-  const render = (text: string) => text.replaceAll('{{featureName}}', name).replaceAll('{{FeatureName}}', pascalName);
-  const source = new Map(release.files.map(file => [file.path, file.text]));
-  const files = selected.files.map(file => ({
-    path: render(file.target),
-    text: render(source.get(file.source)!).replaceAll('{{projectName}}', projectName),
-  }));
-  checkBlueprintPaths(files.map(file => file.path));
-  if (files.some(file => [blueprintLock, blueprintManifest].includes(file.path.split('/')[0].toLowerCase()))) throw new BadRequestException('功能不能產生藍圖保留檔案');
-  enforceSize(files);
-  return { files, digest: contentDigest(files) };
 }

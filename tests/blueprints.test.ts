@@ -1,133 +1,305 @@
-/** @file 驗證藍圖從主機匯入到產生及檢查的關鍵路徑，測試只操作暫存資料。 */
+/** @file 驗證藍圖（studio-kit 格式）從宣告驗證、發布試建、建案展開到版本比較的關鍵路徑；runner 以真實函式經 fetch mock 呼叫，測試只操作暫存資料。 */
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { test } from 'node:test';
-import { auditBlueprint } from '../apps/api/src/blueprint-audit';
-import { blueprintManifest, blueprintSchema } from '../apps/api/src/blueprint-validation';
-import { writeBlueprint } from '../apps/runner/src/blueprint-writer';
+import { after, before, test, type TestContext } from 'node:test';
+import { z } from 'zod';
 import { LocalFiles } from '../scripts/local-files/store.mjs';
+import { buildTestStudio } from './blueprint-test-utils';
 
-test('範例來源可匯入，驗收會列出具體的分層、命名與註解問題', async () => {
-  const temp = await realpath(await mkdtemp(resolve(tmpdir(), 'blueprint-test-')));
-  try {
-    const host = new LocalFiles(resolve(temp, 'state'));
-    const source = await realpath('blueprints/astro-nestjs');
-    const [entry] = await host.blueprintRead({ root: source, paths: [blueprintManifest], excludes: [] });
-    const manifest = blueprintSchema.parse(JSON.parse(entry.text));
-    const files = await host.blueprintRead({ root: source, paths: manifest.files, excludes: [] });
-    const id = randomUUID();
-    await writeBlueprint({ workspace: temp, value: { sessionId: id, mode: 'project', files } });
-    const root = resolve(temp, id, 'project');
-    const result = await auditBlueprint({ root, manifest, required: manifest.files });
-    assert.deepEqual(result.findings, []);
-    assert.equal(result.skippedCount, 0);
+/** 範例藍圖資料夾。 */
+const sample = 'blueprints/astro-nestjs';
+/** 所有測試共用的暫存根目錄（API 資料、工作區、本機檔案服務狀態都在這裡）。 */
+let temp: string;
+/** 已載入的 API 模組；環境變數必須先於 config 載入設定。 */
+let api: Awaited<ReturnType<typeof load>>;
 
-    const controller = 'apps/api/src/modules/status/Wrong.controller.ts';
-    await writeFile(resolve(root, controller), "import './status.repository';\nconst value: any = 1;\n");
-    const panel = '<section><h2>{title}</h2><p>{body}</p></section>';
-    const repeated = 'apps/web/src/components/Summary.tsx';
-    await writeFile(resolve(root, repeated), `/** @file 測試用重複區塊。 */\n/** 摘要。 */\nexport default function Summary() {\n  return <div>${panel}${panel}${panel}</div>;\n}\n`);
-    const next = await auditBlueprint({
-      root,
-      manifest: { ...manifest, exceptions: [{ rule: 'naming', path: controller, reason: '相容既有使用方式', approvedBy: '工程主管' }] },
-      required: [...manifest.files, 'required.ts'],
-    });
-    assert.ok(next.findings.some(row => row.path === controller && row.rule === 'boundaries'));
-    assert.ok(next.findings.some(row => row.path === controller && row.rule === 'style'));
-    assert.ok(next.findings.some(row => row.path === controller && row.rule === 'comments'));
-    assert.ok(next.findings.some(row => row.path === controller && row.rule === 'naming' && row.exception?.approvedBy === '工程主管'));
-    assert.ok(next.findings.some(row => row.path === 'required.ts' && row.rule === 'structure'));
-    assert.ok(next.findings.some(row => row.path === repeated && row.rule === 'duplication' && row.line === 4 && /出現 3 次/.test(row.message)));
-    assert.equal(next.findings.filter(row => row.rule === 'duplication').length, 1);
-  } finally { await rm(temp, { recursive: true, force: true }); }
+/** 設定環境變數後才載入 API 模組（config 在載入時一次解析）。 @returns 測試用到的 API 模組。 */
+async function load() {
+  const { config } = await import('../apps/api/src/config');
+  const { Template, Session } = await import('../apps/api/src/db');
+  const blueprints = await import('../apps/api/src/blueprints');
+  const projects = await import('../apps/api/src/project-blueprints');
+  const validation = await import('../apps/api/src/blueprint-validation');
+  const { catalog } = await import('../apps/api/src/capability-catalog');
+  const { rpc } = await import('../apps/api/src/runner');
+  const runner = await import('../apps/runner/src/project-builder');
+  const { SafeError } = await import('../apps/runner/src/studio-runner');
+  return { config, Template, Session, ...blueprints, ...projects, ...validation, catalog, rpc, runner, SafeError };
+}
+
+before(async () => {
+  await buildTestStudio();
+  temp = await realpath(await mkdtemp(join(tmpdir(), 'blueprint-release-')));
+  // runner 的試建暫存資料夾建在 os.tmpdir()；改到私有資料夾，避免與同時執行的 runner 測試（會比對系統暫存資料夾）互相干擾
+  await mkdir(join(temp, 'tmp'));
+  process.env.TMPDIR = join(temp, 'tmp');
+  for (const [key, value] of Object.entries({
+    DB_PASSWORD: 'test', ADMIN_PASSWORD: 'test-password', SESSION_SECRET: 's'.repeat(32),
+    RUNNER_SECRET: 'r'.repeat(32), LOCAL_FILES_SECRET: 'l'.repeat(32), DATA_DIR: join(temp, 'api'), WORKSPACE_DIR: temp,
+  })) process.env[key] = value;
+  api = await load();
+});
+after(async () => { await rm(temp, { recursive: true, force: true }); });
+
+/** 一個測試用的範本：複製來的藍圖資料夾、範本模型，以及已掛上 mock 的 fetch。 */
+interface Fixture {
+  /** 範本識別碼。 */ templateId: string;
+  /** 藍圖來源資料夾（可在測試中改檔）。 */ root: string;
+  /** 範本模型，可 set 後模擬能力設定變更。 */ template: InstanceType<typeof api.Template>;
+}
+
+/** 複製範例藍圖並模擬外部服務：本機檔案服務走真實的 LocalFiles，runner 的 /rpc 走真實的 createProject／verifyBlueprint（行為與 HTTP 處理相同：SafeError 為 400）。 @param context 測試內容，用於還原 mock。 @returns 範本與來源資料夾。 */
+async function fixture(context: TestContext): Promise<Fixture> {
+  const templateId = randomUUID();
+  const root = join(temp, 'source-' + templateId);
+  await cp(sample, root, { recursive: true });
+  const template = api.Template.build({ id: templateId, name: '範例藍圖', root, excludes: [], capabilities: {}, version: 1 });
+  context.mock.method(api.Template, 'findByPk', async () => template);
+  const host = new LocalFiles(join(temp, 'state'));
+  context.mock.method(globalThis, 'fetch', async (url: string | URL, options: RequestInit) => {
+    const address = String(url);
+    const request = JSON.parse(String(options.body));
+    try {
+      if (address.startsWith(api.config.LOCAL_FILES_URL)) return Response.json(await host.handle(request.method, request.input));
+      if (address === api.config.RUNNER_URL + '/rpc') {
+        if (request.method === 'runner/verifyBlueprint') return Response.json(await api.runner.verifyBlueprint({ value: request.params }));
+        if (request.method === 'runner/createProject') return Response.json(await api.runner.createProject({ workspace: temp, value: request.params }));
+      }
+    } catch (error) {
+      const message = error instanceof api.SafeError ? error.message : error instanceof z.ZodError ? '專案操作的參數不正確' : error instanceof Error ? error.message : '失敗';
+      return Response.json({ message }, { status: error instanceof api.SafeError || error instanceof z.ZodError ? 400 : 500 });
+    }
+    throw new Error('未預期的請求：' + address);
+  });
+  return { templateId, root, template };
+}
+
+/** 讀取並改寫藍圖來源的 conventions.json。 @param input 來源資料夾與改寫函式。 @returns 改寫前的原文，供還原。 */
+async function editConventions({ root, change }: { root: string; change: (value: Record<string, unknown>) => void }) {
+  const file = join(root, '.studio/conventions.json');
+  const original = await readFile(file, 'utf8');
+  const value = JSON.parse(original) as Record<string, unknown>;
+  change(value);
+  await writeFile(file, JSON.stringify(value, null, 2) + '\n');
+  return original;
+}
+
+/** 發布目錄中已存在的版本檔名。 @param templateId 範本識別碼。 @returns 檔名清單；目錄不存在時為空。 */
+async function releaseFiles(templateId: string) {
+  return readdir(join(api.config.DATA_DIR, 'blueprints', templateId)).catch(() => [] as string[]);
+}
+
+test('藍圖宣告驗證：必須有 conventions.json，拒絕系統產生的路徑與舊格式', async () => {
+  const manifest = JSON.parse(await readFile(join(sample, 'architecture.blueprint.json'), 'utf8')) as { version: string; files: string[]; modules: Record<string, { version: string; files: string[] }> };
+  assert.ok(api.blueprintSchema.safeParse(manifest).success, '範例藍圖本身必須通過驗證');
+  const reject = (value: unknown, pattern: RegExp, label: string) => {
+    const result = api.blueprintSchema.safeParse(value);
+    assert.equal(result.success, false, label);
+    assert.match(result.error!.issues.map(issue => issue.message).join('；'), pattern, label);
+  };
+  reject({ ...manifest, files: manifest.files.filter(path => path !== '.studio/conventions.json') }, /conventions\.json/, '缺少 conventions');
+  for (const path of ['.studio/lock.json', '.studio/hooks/pre-commit', '.studio/studio.mjs', '.Studio/Hooks/x', '.STUDIO/LOCK.JSON']) {
+    reject({ ...manifest, files: [...manifest.files, path] }, /由系統產生/, path);
+    reject({ ...manifest, modules: { 'public-site': { version: '1.0.0', files: [path] } } }, /由系統產生/, '模組內 ' + path);
+  }
+  reject({ ...manifest, files: [...manifest.files, 'architecture.blueprint.json'] }, /系統保留/, '宣告本身');
+  reject({ version: manifest.version, files: manifest.files, modules: {}, generators: [], rules: { directories: [] }, exceptions: [] }, /generators|rules|exceptions|Unrecognized/, '舊格式欄位');
+  assert.ok(api.blueprintSchema.safeParse({ ...manifest, files: [...manifest.files, '.studio/hooks.md'] }).success, '名稱相近但不在保留路徑下的檔案可列入');
 });
 
-test('拒絕匯入秘密與連結，功能衝突會保留原檔並回收本次新增檔案', async () => {
-  const temp = await realpath(await mkdtemp(resolve(tmpdir(), 'blueprint-test-')));
-  try {
-    const host = new LocalFiles(resolve(temp, 'state'));
-    await writeFile(resolve(temp, '.env'), 'PRIVATE');
-    await writeFile(resolve(temp, 'outside.txt'), 'KEEP');
-    await symlink(resolve(temp, 'outside.txt'), resolve(temp, 'alias.txt'));
-    await assert.rejects(host.blueprintRead({ root: temp, paths: ['.env'], excludes: [] }));
-    await assert.rejects(host.blueprintRead({ root: temp, paths: ['alias.txt'], excludes: [] }));
-    const sessionId = randomUUID();
-    const project = resolve(temp, sessionId, 'project');
-    await writeBlueprint({ workspace: temp, value: { sessionId, mode: 'project', files: [{ path: 'README.md', text: '原始內容' }] } });
-    await assert.rejects(writeBlueprint({ workspace: temp, value: { sessionId, mode: 'feature', files: [
-      { path: 'feature.ts', text: '新檔' }, { path: 'README.md', text: '覆蓋' },
-    ] } }), /已有同名檔案/);
-    await assert.rejects(readFile(resolve(project, 'feature.ts')));
-    assert.equal(await readFile(resolve(project, 'README.md'), 'utf8'), '原始內容');
-    await mkdir(resolve(project, 'assets'));
-    await symlink(temp, resolve(project, 'assets', 'outside'), 'dir');
-    await assert.rejects(writeBlueprint({ workspace: temp, value: { sessionId, mode: 'feature', files: [
-      { path: 'assets/outside/outside.txt', text: '覆蓋' },
-    ] } }), /不安全/);
-    assert.equal(await readFile(resolve(temp, 'outside.txt'), 'utf8'), 'KEEP');
-  } finally { await rm(temp, { recursive: true, force: true }); }
+test('injectGuidelines：寫入 guidelines、保留其他欄位並以換行結尾，非 JSON 物件時丟錯', () => {
+  const guidelines = [{ id: 'naming-zh', name: '繁體中文', rules: ['用繁體中文'], verification: ['抽查'] }];
+  const text = api.injectGuidelines({ text: JSON.stringify({ schemaVersion: 1, name: 'demo', guidelines: [{ id: 'old', name: 'x', rules: [], verification: [] }] }), guidelines });
+  assert.ok(text.endsWith('\n') && !text.endsWith('\n\n'));
+  assert.deepEqual(JSON.parse(text), { schemaVersion: 1, name: 'demo', guidelines });
+  assert.equal(text, JSON.stringify({ schemaVersion: 1, name: 'demo', guidelines }, null, 2) + '\n');
+  assert.deepEqual(JSON.parse(api.injectGuidelines({ text: '{}', guidelines: [] })), { guidelines: [] });
+  for (const bad of ['[]', 'null', '"x"', '3', '{ 不是 JSON']) {
+    assert.throws(() => api.injectGuidelines({ text: bad, guidelines }), /conventions\.json/, bad);
+  }
 });
 
-test('發布固定來源及能力，建案與版本比較沿用快照', async context => {
-  const temp = await realpath(await mkdtemp(resolve(tmpdir(), 'blueprint-release-')));
+test('預覽與發布：預覽經 runner 試建並回傳範本，建置失敗與版本不符都不寫入發布檔', async context => {
+  const { templateId, root } = await fixture(context);
+  const preview = await api.previewBlueprint(templateId);
+  assert.deepEqual(preview.recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
+  for (const recipe of preview.recipes) assert.deepEqual(Object.keys(recipe).sort(), ['description', 'id', 'name']);
+  assert.ok(!('generators' in preview) && !('exceptions' in preview));
+  assert.ok(preview.files.includes('.studio/conventions.json'));
+  const draft = await api.readBlueprintDraft(templateId);
+  assert.equal(preview.digest, draft.digest);
+
+  // conventions 的 version 必須等於藍圖版本
+  const original = await editConventions({ root, change: value => { value.version = '9.9.9'; } });
+  await assert.rejects(api.readBlueprintDraft(templateId), /version 必須等於藍圖版本/);
+  await writeFile(join(root, '.studio/conventions.json'), original);
+  // 不是 JSON 物件
+  await writeFile(join(root, '.studio/conventions.json'), '[]');
+  await assert.rejects(api.readBlueprintDraft(templateId), /conventions\.json/);
+  await writeFile(join(root, '.studio/conventions.json'), original);
+
+  // 規範內有非法正規式：預覽與發布都被試建擋下
+  await editConventions({ root, change: value => { (value.headers as Array<{ pattern: string }>)[0].pattern = '('; } });
+  await assert.rejects(api.previewBlueprint(templateId), (error: unknown) => {
+    assert.match((error as Error).message, /藍圖建置失敗/);
+    assert.ok(!(error as Error).message.includes(temp), '訊息不可含路徑');
+    return true;
+  });
+  const broken = await api.readBlueprintDraft(templateId);
+  await assert.rejects(api.publishBlueprint({ id: templateId, digest: broken.digest }), /藍圖建置失敗/);
+  assert.deepEqual(await releaseFiles(templateId), []);
+  await writeFile(join(root, '.studio/conventions.json'), original);
+
+  // 版本不符與重複發布沿用原本的錯誤
+  await assert.rejects(api.publishBlueprint({ id: templateId, digest: '0'.repeat(64) }), /已變更/);
+  assert.deepEqual(await releaseFiles(templateId), []);
+  const published = await api.publishBlueprint({ id: templateId, digest: draft.digest });
+  assert.equal(published.version, draft.manifest.version);
+  assert.deepEqual(await releaseFiles(templateId), [draft.manifest.version + '.json']);
+  await assert.rejects(api.publishBlueprint({ id: templateId, digest: draft.digest }), /已發布/);
+});
+
+test('建案展開：指紋穩定、注入所選能力的 guidelines、模組依勾選加入、不再產生 lock', async context => {
+  const { templateId } = await fixture(context);
+  const draft = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: draft.digest });
+  const options = { templateId, version: draft.manifest.version, name: 'demo-portal', selected: ['public-site'] };
+  const first = await api.planProject(options);
+  assert.deepEqual((await api.planProject(options)).rendered, first.rendered);
+  const paths = first.rendered.files.map(file => file.path);
+  assert.ok(!paths.includes('architecture.lock.json'));
+  assert.ok(paths.includes('apps/web/src/pages/about.astro'));
+  assert.deepEqual(first.rendered.modules, [{ id: 'public-site', version: '1.0.0' }]);
+  assert.deepEqual(api.projectPlanView(first).modules, first.rendered.modules);
+  const without = await api.planProject({ ...options, selected: [] });
+  assert.ok(!without.rendered.files.some(file => file.path.endsWith('about.astro')));
+  assert.deepEqual(without.rendered.modules, []);
+
+  const text = (path: string) => first.rendered.files.find(file => file.path === path)!.text;
+  const conventions = JSON.parse(text('.studio/conventions.json')) as { guidelines: Array<{ id: string }> };
+  const selected = first.selection.capabilities;
+  assert.deepEqual(conventions.guidelines.map(item => item.id), draft.published.items.filter(item => selected.includes(item.id)).map(item => item.id));
+  assert.ok(conventions.guidelines.length > 0 && conventions.guidelines.every(item => selected.includes(item.id)));
+  assert.match(text('README.md'), /demo-portal/);
+  assert.ok(!first.rendered.files.some(file => file.text.includes('{{projectName}}')));
+  // 功能範本自己的 {{name.*}} 語法不可被建案展開動到
+  assert.match(text('.studio/recipes/api-module/controller.ts.tpl'), /\{\{name\.kebab\}\}/);
+
+  // 舊格式的發布版本不能展開
+  const legacy = { ...draft, manifest: { ...draft.manifest, files: draft.manifest.files.filter(path => path !== '.studio/conventions.json') } };
+  assert.throws(() => api.renderBlueprint({ release: legacy, name: 'demo-portal', capabilities: [], templateId, catalogVersion: '1', templateVersion: 1 }), /舊格式/);
+});
+
+test('目錄內每個能力的 guidelines 都能通過 studio 的 schema 並成功建案', async context => {
+  const { templateId } = await fixture(context);
+  const draft = await api.readBlueprintDraft(templateId);
+  const everything = draft.published.items.map(item => item.id);
+  assert.equal(everything.length, api.catalog.length, '預設的發布內容含完整目錄');
+  const rendered = api.renderBlueprint({ release: draft, name: 'demo-all', capabilities: everything, templateId, catalogVersion: draft.published.catalogVersion, templateVersion: 1 });
+  const conventions = JSON.parse(rendered.files.find(file => file.path === '.studio/conventions.json')!.text) as { guidelines: Array<{ id: string }> };
+  assert.deepEqual(conventions.guidelines.map(item => item.id), everything);
+  const sessionId = randomUUID();
+  // 經過與正式流程相同的 rpc；studio 的 lock／sync／check 會驗證 conventions schema
+  await api.rpc({ method: 'runner/createProject', params: { sessionId, files: rendered.files } });
+  const agents = await readFile(join(temp, sessionId, 'project', 'AGENTS.md'), 'utf8');
+  for (const item of draft.published.items) assert.ok(agents.includes(item.name), item.name);
+});
+
+test('版本比較：新版內容變更、工作區已改、模組移除、規範變動都能列出，且不改動工作區', async context => {
+  const { templateId, root, template } = await fixture(context);
+  const draft = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: draft.digest });
+  /** 下一個藍圖版本，由範例目前版本推得，範例升版時不必改測試。 */
+  const upgrade = draft.manifest.version.replace(/\d+$/, patch => String(Number(patch) + 1));
+  const options = { templateId, version: draft.manifest.version, name: 'demo-portal', selected: ['public-site'] };
+  const first = await api.planProject(options);
+  const id = randomUUID();
+  await api.rpc({ method: 'runner/createProject', params: { sessionId: id, files: first.rendered.files } });
+
+  // 新版：README 變更、移除 public-site、conventions 調整（版本須同步）
+  await writeFile(join(root, 'architecture.blueprint.json'), JSON.stringify({ ...draft.manifest, version: upgrade }));
+  await editConventions({ root, change: value => { value.version = upgrade; value.description = '新版說明'; } });
+  await writeFile(join(root, 'README.md'), '# 新版 {{projectName}}\n');
+  template.set({ capabilities: { 'public-site': 'off' }, version: 2 });
+  const next = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: next.digest });
+  assert.deepEqual((await api.planProject(options)).rendered, first.rendered, '舊版的展開結果不受新版發布影響');
+  await assert.rejects(api.planProject({ ...options, version: upgrade }), /未提供/);
+
+  const session = api.Session.build({ id, templateId, selection: {
+    ...first.selection,
+    blueprint: { name: options.name, version: options.version, digest: draft.digest },
+  } });
+  const project = join(temp, id, 'project');
+  const same = await api.compareProjectBlueprint({ session, version: options.version });
+  assert.deepEqual(same.changes, []);
+  assert.equal(same.rulesChanged, false);
+
+  await writeFile(join(project, 'README.md'), '# 業務文件\n');
+  const comparison = await api.compareProjectBlueprint({ session, version: upgrade });
+  const change = (path: string) => comparison.changes.find(entry => entry.path === path);
+  assert.deepEqual(change('README.md'), { path: 'README.md', kind: 'changed', locallyChanged: true });
+  assert.deepEqual(change('.studio/conventions.json'), { path: '.studio/conventions.json', kind: 'changed', locallyChanged: false });
+  assert.deepEqual(change('apps/web/src/pages/about.astro'), { path: 'apps/web/src/pages/about.astro', kind: 'removed', locallyChanged: false });
+  assert.deepEqual(comparison.removedCapabilities, ['public-site']);
+  assert.deepEqual(comparison.modules, []);
+  assert.equal(comparison.rulesChanged, true);
+  assert.equal(await readFile(join(project, 'README.md'), 'utf8'), '# 業務文件\n');
+  assert.ok(await readFile(join(project, 'apps/web/src/pages/about.astro'), 'utf8'), '工作區的模組檔案仍在');
+});
+
+test('規範是否變動：conventions 內容不同或任何 recipes 檔案新增、修改、移除都算', () => {
+  const base = new Map([['.studio/conventions.json', 'A'], ['.studio/recipes/x/recipe.json', 'R'], ['README.md', 'one']]);
+  assert.equal(api.rulesChanged({ base, target: new Map(base) }), false);
+  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['README.md', 'two']]) }), false, '一般檔案不算');
+  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['.studio/conventions.json', 'B']]) }), true);
+  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['.studio/recipes/x/recipe.json', 'R2']]) }), true);
+  assert.equal(api.rulesChanged({ base, target: new Map([...base, ['.studio/recipes/y/recipe.json', 'N']]) }), true);
+  assert.equal(api.rulesChanged({ base, target: new Map([...base].filter(([path]) => !path.startsWith('.studio/recipes/'))) }), true);
+});
+
+test('舊格式的已發布版本不會讓列表失敗，也不被列出', async context => {
+  const { templateId } = await fixture(context);
+  const directory = join(api.config.DATA_DIR, 'blueprints', templateId);
+  await mkdir(directory, { recursive: true });
+  const old = {
+    manifest: { version: '1.1.0', files: ['AGENTS.md'], modules: {}, generators: [], rules: { directories: [] }, exceptions: [] },
+    files: [{ path: 'AGENTS.md', text: '# 舊' }], published: { items: [], catalogVersion: '1.0.0', templateVersion: 1 }, digest: 'a'.repeat(64), publishedAt: '2026-01-01T00:00:00.000Z',
+  };
+  await writeFile(join(directory, '1.1.0.json'), JSON.stringify(old));
+  assert.deepEqual(await api.listBlueprints(templateId), []);
+  const draft = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: draft.digest });
+  const listed = await api.listBlueprints(templateId);
+  assert.deepEqual(listed.map(item => item.version), [draft.manifest.version]);
+  assert.ok(!('recipes' in listed[0]), '已發布版本的描述不含範本，不需重新試建');
+});
+
+test('聊天指示：要求執行 studio check 與 new --list，不再逐條列出規則', () => {
+  const text = api.managedProjectInstructions({
+    catalogVersion: '1', templateVersion: 1, capabilities: ['naming-zh'],
+    blueprint: { name: 'demo-portal', version: '2.0.0', digest: 'a'.repeat(64) },
+  });
+  assert.match(text, /架構藍圖 2\.0\.0 建立「demo-portal」/);
+  assert.match(text, /node \.studio\/studio\.mjs check/);
+  assert.match(text, /new --list/);
+  assert.match(text, /project\/AGENTS\.md/);
+  assert.ok(!text.includes('■') && !text.includes('architecture.lock.json'));
+});
+
+test('主機檔案服務拒絕匯入秘密與連結', async () => {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'blueprint-host-')));
   try {
-    for (const [key, value] of Object.entries({
-      DB_PASSWORD: 'test', ADMIN_PASSWORD: 'test-password', SESSION_SECRET: 's'.repeat(32),
-      RUNNER_SECRET: 'r'.repeat(32), LOCAL_FILES_SECRET: 'l'.repeat(32), DATA_DIR: resolve(temp, 'api'), WORKSPACE_DIR: temp,
-    })) process.env[key] = value;
-    const { Template } = await import('../apps/api/src/db');
-    const { publishBlueprint, readBlueprintDraft, renderBlueprintFeature } = await import('../apps/api/src/blueprints');
-    const { compareProjectBlueprint, planProject, projectAudit } = await import('../apps/api/src/project-blueprints');
-    const { cp } = await import('node:fs/promises');
-    const templateId = randomUUID();
-    const id = randomUUID();
-    const root = resolve(temp, 'source');
-    await cp('blueprints/astro-nestjs', root, { recursive: true });
-    const template = Template.build({ id: templateId, name: '範例藍圖', root, excludes: [], capabilities: {}, version: 1 });
-    context.mock.method(Template, 'findByPk', async () => template);
-    const host = new LocalFiles(resolve(temp, 'state'));
-    context.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
-      const request = JSON.parse(String(options.body));
-      return Response.json(await host.handle(request.method, request.input));
-    });
-    const draft = await readBlueprintDraft(templateId);
-    await assert.rejects(publishBlueprint({ id: templateId, digest: '0'.repeat(64) }), /已變更/);
-    await publishBlueprint({ id: templateId, digest: draft.digest });
-    await assert.rejects(publishBlueprint({ id: templateId, digest: draft.digest }), /已發布/);
-
-    /** 下一個藍圖版本，由範例目前版本推得，範例升版時不必改測試。 */
-    const upgrade = draft.manifest.version.replace(/\d+$/, patch => String(Number(patch) + 1));
-    const options = { templateId, version: draft.manifest.version, name: 'demo-portal', selected: ['public-site'] };
-    const first = await planProject(options);
-    const manifestFile = resolve(root, blueprintManifest);
-    await writeFile(manifestFile, JSON.stringify({ ...draft.manifest, version: upgrade }));
-    await writeFile(resolve(root, 'README.md'), '# 新版 {{projectName}}\n');
-    template.set({ capabilities: { 'public-site': 'off' }, version: 2 });
-    const next = await readBlueprintDraft(templateId);
-    await publishBlueprint({ id: templateId, digest: next.digest });
-    assert.deepEqual((await planProject(options)).rendered, first.rendered);
-    await assert.rejects(planProject({ ...options, version: upgrade }), /未提供/);
-
-    const { Session } = await import('../apps/api/src/db');
-    const session = Session.build({ id, templateId, selection: {
-      ...first.selection,
-      blueprint: { name: options.name, version: options.version, digest: draft.digest, rules: first.rendered.lock.rules },
-    } });
-    await writeBlueprint({ workspace: temp, value: { sessionId: id, mode: 'project', files: first.rendered.files } });
-    assert.deepEqual((await projectAudit(session)).findings, []);
-    const feature = renderBlueprintFeature({ release: draft, generator: 'api-module', name: 'customer-records', projectName: options.name });
-    await writeBlueprint({ workspace: temp, value: { sessionId: id, mode: 'feature', files: feature.files } });
-    assert.deepEqual((await projectAudit(session)).findings, []);
-
-    await writeFile(resolve(temp, id, 'project', '.prettierrc'), '{}\n');
-    assert.ok((await projectAudit(session)).findings.some(entry => entry.path === '.prettierrc' && entry.rule === 'structure'));
-    await writeFile(resolve(temp, id, 'project', 'README.md'), '# 業務文件\n');
-    const comparison = await compareProjectBlueprint({ session, version: upgrade });
-    assert.ok(comparison.changes.some(change => change.path === 'README.md' && change.locallyChanged));
-    assert.ok(comparison.changes.some(change => change.path.endsWith('about.astro') && change.kind === 'removed'));
-    assert.equal(await readFile(resolve(temp, id, 'project', 'README.md'), 'utf8'), '# 業務文件\n');
-  } finally { await rm(temp, { recursive: true, force: true }); }
+    const host = new LocalFiles(join(directory, 'state'));
+    await writeFile(join(directory, '.env'), 'PRIVATE');
+    await writeFile(join(directory, 'outside.txt'), 'KEEP');
+    await symlink(join(directory, 'outside.txt'), join(directory, 'alias.txt'));
+    await assert.rejects(host.blueprintRead({ root: directory, paths: ['.env'], excludes: [] }));
+    await assert.rejects(host.blueprintRead({ root: directory, paths: ['alias.txt'], excludes: [] }));
+    const [entry] = await host.blueprintRead({ root: await realpath(sample), paths: ['.studio/conventions.json'], excludes: [] });
+    assert.ok(JSON.parse(entry.text).version);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

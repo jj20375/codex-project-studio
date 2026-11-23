@@ -1,12 +1,12 @@
-/** @file 將固定的藍圖版本、能力與聊天連結，供建案、功能產生、驗收及版本比較使用。 */
+/** @file 將固定的藍圖版本、能力與聊天連結，供建案展開、版本比較及後續任務指示使用；只讀取工作區專案，不修改。 */
 import { BadRequestException } from '@nestjs/common';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { auditBlueprint, auditRoot, readAuditFile } from './blueprint-audit';
-import { blueprintLock } from './blueprint-validation';
+import { conventionsPath } from './blueprint-validation';
 import { loadBlueprint, renderBlueprint } from './blueprints';
 import { config } from './config';
 import type { Session, SessionSelection } from './db';
+import { projectRoot, readProjectFile } from './project-fs';
 import { findTemplate, selectionSnapshot } from './templates';
 
 /** 解析建立預覽；系統只產生該版本已發布且使用者勾選的檔案。 */
@@ -23,7 +23,7 @@ export async function planProject({ templateId, version, name, selected }: {
 /** 將建案清單與版本資訊提供給畫面確認。 */
 export function projectPlanView(plan: Awaited<ReturnType<typeof planProject>>) {
   const { rendered } = plan;
-  return { digest: rendered.digest, files: rendered.files.map(file => file.path), modules: rendered.lock.modules };
+  return { digest: rendered.digest, files: rendered.files.map(file => file.path), modules: rendered.modules };
 }
 
 /** 使用聊天內的建案快照，忽略之後對主機範本及能力設定的修改。 */
@@ -35,23 +35,17 @@ export async function sessionBlueprint(session: Session) {
   return { release, selection, templateId: session.templateId, name: selection.blueprint.name };
 }
 
-/** 使用鎖定版本重建應存在的檔案清單，再檢查實際專案。 */
-export async function projectAudit(session: Session) {
-  const snapshot = await sessionBlueprint(session);
-  const root = await auditRoot({ workspace: config.WORKSPACE_DIR, id: session.id });
-  const { files } = renderBlueprint({ ...snapshot, ...snapshot.selection });
-  const manifest = snapshot.release.manifest;
-  const fixed = new Map(files.filter(file => file.path === blueprintLock || manifest.rules.fixedFiles.includes(file.path))
-    .map(file => [file.path, file.text]));
-  const audit = await auditBlueprint({ root, manifest, required: files.map(file => file.path), fixed });
-  return { ...audit, version: snapshot.release.manifest.version, digest: snapshot.release.digest };
+/** 規範是否變動：`.studio/conventions.json` 內容不同，或 `.studio/recipes/` 底下有檔案新增、修改或移除；功能範本改變也會影響之後產生的程式。 @param input 原版與目標版本展開後的檔案（路徑對內容）。 @returns 是否需要提醒工程師審查規範差異。 */
+export function rulesChanged({ base, target }: { base: ReadonlyMap<string, string>; target: ReadonlyMap<string, string> }) {
+  const relevant = (path: string) => path === conventionsPath || path.startsWith('.studio/recipes/');
+  return [...new Set([...base.keys(), ...target.keys()])].some(path => relevant(path) && base.get(path) !== target.get(path));
 }
 
 /** 依原版、目標版本與工作區現況列出差異，供工程師合併與審查。 */
 export async function compareProjectBlueprint({ session, version }: { session: Session; version: string }) {
   const current = await sessionBlueprint(session);
   const next = await loadBlueprint({ id: current.templateId, version });
-  const root = await auditRoot({ workspace: config.WORKSPACE_DIR, id: session.id });
+  const root = await projectRoot({ workspace: config.WORKSPACE_DIR, id: session.id });
   const base = new Map(renderBlueprint({ ...current, ...current.selection }).files.map(file => [file.path, file.text]));
   const template = await findTemplate(current.templateId);
   const selection = selectionSnapshot({ template, selected: current.selection.capabilities.filter(id => next.published.items.some(item => item.id === id)), published: next.published });
@@ -66,7 +60,7 @@ export async function compareProjectBlueprint({ session, version }: { session: S
     });
     let matches = !info && !base.has(path);
     if (info) {
-      try { matches = await readAuditFile({ root, path }) === base.get(path); }
+      try { matches = await readProjectFile({ root, path }) === base.get(path); }
       catch { matches = false; }
     }
     const kind = !base.has(path) ? 'added' : !target.has(path) ? 'removed' : 'changed';
@@ -76,25 +70,19 @@ export async function compareProjectBlueprint({ session, version }: { session: S
     changes,
     removedCapabilities: current.selection.capabilities.filter(id => !selection.capabilities.includes(id)),
     addedCapabilities: selection.capabilities.filter(id => !current.selection.capabilities.includes(id)),
-    modules: rendered.lock.modules,
-    rulesChanged: JSON.stringify(current.release.manifest.rules) !== JSON.stringify(next.manifest.rules) ||
-      JSON.stringify(current.release.published) !== JSON.stringify(next.published),
+    modules: rendered.modules,
+    rulesChanged: rulesChanged({ base, target }),
   };
 }
 
-/** 後續任務沿用專案鎖定的原始規範及能力，不依賴範本主機連線。 */
+/** 後續任務沿用專案鎖定的原始規範及能力，不依賴範本主機連線；規範本身已寫進專案的 AGENTS.md，這裡只指示工作流程。 @param selection 建案時保存的選擇快照。 @returns 加入每個任務的固定指示。 */
 export function managedProjectInstructions(selection: SessionSelection) {
   const snapshot = selection.blueprint!;
-  const rules = snapshot.rules.flatMap(item => [
-    `■ ${item.name}（${item.id}）`,
-    ...item.rules.map(rule => `  - ${rule}`),
-    ...item.verification.map(check => `  - 驗證：${check}`),
-  ]);
   return [
     `本聊天使用架構藍圖 ${snapshot.version} 建立「${snapshot.name}」。`,
-    '骨架已由系統建立於 project/。先讀 project/AGENTS.md 與 project/architecture.lock.json。',
-    '依既有分層、命名、設定與功能示例實作專屬業務，不自行改動架構藍圖紀錄。沒有現成模組的能力依下列規範實作。',
+    '骨架已由系統建立於 project/，開始前先讀 project/AGENTS.md，其中的專案規範與開發準則必須遵守。',
+    '修改後在 project/ 執行 node .studio/studio.mjs check，結束碼為 0 才算完成；新增功能先執行 node .studio/studio.mjs new --list，有合適的範本就用範本產生。',
+    '不要修改 .studio/ 內的檔案；規範需要調整時告知負責人。',
     '驗證後逐項說明已執行、失敗及尚未執行的檢查。',
-    ...rules,
   ].join('\n');
 }

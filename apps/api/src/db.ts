@@ -17,13 +17,11 @@ export interface SessionSelection {
   /** 解析當時的能力目錄版本。 */ catalogVersion: string;
   /** 解析當時的範本設定版本。 */ templateVersion: number;
   /** 最終啟用的能力代號。 */ capabilities: string[];
-  /** 藍圖建案時鎖定的版本、內容與能力條文；參考範本聊天可省略。 */
+  /** 藍圖建案時鎖定的版本與內容指紋；規範本身已寫進專案的 .studio/conventions.json。參考範本聊天可省略。 */
   blueprint?: {
     /** 專案代號。 */ name: string;
     /** 架構藍圖版本。 */ version: string;
     /** 已發布內容的指紋。 */ digest: string;
-    /** 實際採用的能力規範及驗收條文。 */
-    rules: Array<Pick<import('./capability-catalog').Capability, 'id' | 'name' | 'rules' | 'verification'>>;
   };
 }
 export class Session extends Model {
