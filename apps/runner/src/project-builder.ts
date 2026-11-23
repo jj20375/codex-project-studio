@@ -1,0 +1,113 @@
+/** @file 建立與試建藍圖專案：只接受已驗證的檔案清單，在暫存資料夾內寫檔並以映像內的 studio 完成 lock、sync、check，成功後才改名為正式專案；錯誤訊息不含路徑。 */
+import { copyFile, constants, mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+import { blueprintFileSchema, existing, writeFiles } from './blueprint-writer.js';
+import { parseJson, runSafe, runStudio, SafeError, studioBinary, type RunResult } from './studio-runner.js';
+
+/** 藍圖檔案總大小上限（位元組）。 */
+const maxTotalBytes = 640 * 1024;
+/** 錯誤訊息中保留的 studio 輸出長度。 */
+const maxOutputChars = 1200;
+
+/** 由 runner 產生、不可由藍圖提供的路徑（以小寫比對，避免大小寫變體繞過）。 */
+function reserved(path: string): boolean {
+  const lower = path.toLowerCase();
+  return lower === '.studio/lock.json' || lower === '.studio/studio.mjs'
+    || lower === '.studio/hooks' || lower.startsWith('.studio/hooks/')
+    || lower === '.git' || lower.startsWith('.git/');
+}
+
+/** 檔案清單 schema：沿用路徑規則（每段安全字元、無 . 與 ..、≤ 240 字、單檔 ≤ 640 KiB、1～200 個），另外拒絕保留路徑、大小寫重複與總量過大，避免藍圖覆蓋 lock、hooks、git 設定或由 runner 複製的 studio。 */
+export const filesSchema = z.array(blueprintFileSchema)
+  .min(1).max(200)
+  .refine(files => files.every(file => !reserved(file.path)), { error: '檔案路徑包含保留位置' })
+  .refine(files => new Set(files.map(file => file.path.toLowerCase())).size === files.length, { error: '檔案路徑重複' })
+  .refine(files => files.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0) <= maxTotalBytes, { error: '藍圖內容過大' });
+
+/** 建案輸入：session 識別碼與檔案清單。 */
+export const createInputSchema = z.object({ sessionId: z.uuid(), files: filesSchema }).strict();
+/** 試建輸入：只有檔案清單。 */
+export const verifyInputSchema = z.object({ files: filesSchema }).strict();
+
+/** 試建成功時回報的範本摘要。 */
+export interface RecipeEntry {
+  /** 範本識別碼。 */
+  id: string;
+  /** 範本名稱。 */
+  name: string;
+  /** 範本說明。 */
+  description: string;
+  /** 範本參數定義，由 studio 輸出，原樣交給呼叫端。 */
+  params: Record<string, unknown>;
+}
+
+/** 整理 studio 輸出：取 stdout 或 stderr，把專案絕對路徑換成佔位文字，截到上限。 @param input 結果與專案資料夾。 @returns 可回報給使用者的文字。 */
+async function summarize({ result, dir }: { result: RunResult; dir: string }): Promise<string> {
+  let text = result.stdout.trim() || result.stderr.trim();
+  // macOS 的暫存資料夾為連結，studio 可能印出真實路徑，兩種寫法都要換掉
+  for (const path of new Set([dir, await realpath(dir).catch(() => dir)])) text = text.replaceAll(path, '<專案>');
+  return text.slice(0, maxOutputChars);
+}
+
+/** 在 dir 內依序：寫檔（wx）→ 複製 studio.mjs 到 .studio/studio.mjs → git init → studio lock → studio sync --yes → studio check --no-commands（結束碼必須 0）；任一步失敗丟 SafeError。 @param input 空的專案資料夾與已驗證的檔案清單。 */
+export async function buildProject({ dir, files }: { dir: string; files: Array<{ path: string; text: string }> }): Promise<void> {
+  /** 失敗時統一訊息格式。 */
+  const fail = (step: string, detail = '') => new SafeError(`藍圖建置失敗（${step}）：${detail}`);
+  try { await writeFiles({ dir, files }); }
+  catch { throw fail('寫檔', '檔案無法寫入，請確認路徑沒有重複或互相衝突'); }
+  try {
+    await mkdir(resolve(dir, '.studio'), { recursive: true });
+    await copyFile(await studioBinary(), resolve(dir, '.studio/studio.mjs'), constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error instanceof SafeError) throw error;
+    throw fail('複製 studio', '無法複製 studio.mjs');
+  }
+  const init = await runSafe({ command: 'git', args: ['init', '--initial-branch=main'], cwd: dir, timeoutMs: 30_000 });
+  if (init.code !== 0) throw fail('git init', await summarize({ result: init, dir }));
+  const steps: Array<{ name: string; args: string[] }> = [
+    { name: 'lock', args: ['lock'] },
+    { name: 'sync', args: ['sync', '--yes'] },
+    { name: 'check', args: ['check', '--no-commands'] },
+  ];
+  for (const step of steps) {
+    const result = await runStudio({ root: dir, args: step.args });
+    if (result.code !== 0) throw fail(step.name, await summarize({ result, dir }));
+  }
+}
+
+/** 建案：驗證輸入、確認 session 資料夾與 project 不存在，在 session 資料夾內的暫存資料夾建置，成功後再次確認 project 不存在才改名為 project，最後一律刪除暫存。工作區與 session 資料夾都不可為連結。 @param input 工作區與未驗證的輸入。 @returns 寫入的檔案數。 */
+export async function createProject({ workspace, value }: { workspace: string; value: unknown }): Promise<{ files: number }> {
+  const { sessionId, files } = createInputSchema.parse(value);
+  const root = resolve(await realpath(workspace), sessionId);
+  await mkdir(root, { recursive: true });
+  if (await realpath(root) !== root) throw new SafeError('無效的工作區');
+  const project = resolve(root, 'project');
+  if (await existing(project)) throw new SafeError('專案工作區已存在');
+  const staging = await mkdtemp(resolve(root, '.blueprint-'));
+  try {
+    await buildProject({ dir: staging, files });
+    if (await existing(project)) throw new SafeError('專案工作區已存在');
+    try { await rename(staging, project); }
+    catch { throw new SafeError('無法建立專案工作區'); }
+    return { files: files.length };
+  } finally { await rm(staging, { recursive: true, force: true }); }
+}
+
+/** 發布前試建：在系統暫存資料夾走完整建置，再執行 new --list --json，範本有錯誤視為失敗；最後一律刪除暫存。 @param input 未驗證的輸入。 @returns 範本清單。 */
+export async function verifyBlueprint({ value }: { value: unknown }): Promise<{ recipes: RecipeEntry[] }> {
+  const { files } = verifyInputSchema.parse(value);
+  const dir = await mkdtemp(resolve(tmpdir(), 'blueprint-verify-'));
+  try {
+    await buildProject({ dir, files });
+    const result = await runStudio({ root: dir, args: ['new', '--list', '--json'] });
+    const list = parseJson<{ recipes?: RecipeEntry[]; errors?: Array<{ path: string; message: string }> }>(result.stdout);
+    if (!list || !Array.isArray(list.recipes) || !Array.isArray(list.errors)) throw new SafeError(`藍圖建置失敗（範本檢查）：${await summarize({ result, dir })}`);
+    if (result.code !== 0 || list.errors.length) {
+      const detail = list.errors.map(error => `${error.path}：${error.message}`).join('；') || '範本清單無法讀取';
+      throw new SafeError(`藍圖建置失敗（範本檢查）：${await summarize({ result: { ...result, stdout: detail }, dir })}`);
+    }
+    return { recipes: list.recipes };
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}

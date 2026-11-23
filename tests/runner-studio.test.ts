@@ -1,0 +1,167 @@
+/** @file 驗證 runner 以受限環境執行映像內的 studio.mjs：建案、試建、檔案清單 schema，以及專案內假的 typescript、惡意 .git/config、被改寫的 studio.mjs 都不會被執行；測試只操作暫存資料夾。 */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { createInputSchema, createProject, verifyBlueprint } from '../apps/runner/src/project-builder';
+import { parseJson, runSafe, runStudio, SafeError, studioEnv } from '../apps/runner/src/studio-runner';
+import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
+
+/** 範本來源資料夾。 */
+const source = 'tests/fixtures/studio-kit/nest-recipes';
+/** 建案時由 runner 產生、不可由藍圖提供的檔案。 */
+const generated = ['.studio/lock.json', '.studio/studio.mjs', '.studio/hooks'];
+
+/** 測試用暫存工作區。 */
+let workspace: { dir: string; cleanup: () => Promise<void> };
+before(async () => {
+  await buildTestStudio();
+  workspace = await tempWorkspace();
+});
+after(async () => { await workspace.cleanup(); });
+
+/** 讀取範本並啟用 sync（產生 AGENTS.md 區塊與 pre-commit）。 @param input patch 為檔案內容覆寫（路徑對內容），conventions 為要併入規範的欄位。 @returns 檔案清單。 */
+async function template({ patch = {}, conventions = {} }: { patch?: Record<string, string>; conventions?: Record<string, unknown> } = {}): Promise<TreeFile[]> {
+  const files = await readTree({ dir: source, exclude: generated });
+  return files.map(file => {
+    if (file.path in patch) return { ...file, text: patch[file.path] };
+    if (file.path === '.studio/conventions.json') return { ...file, text: JSON.stringify({ ...JSON.parse(file.text), sync: {}, ...conventions }, null, 2) };
+    return file;
+  });
+}
+
+/** 以全新 session 建案。 @param input 檔案清單。 @returns session 資料夾與專案路徑。 */
+async function create({ files }: { files: TreeFile[] }) {
+  const sessionId = randomUUID();
+  await createProject({ workspace: workspace.dir, value: { sessionId, files } });
+  return { session: join(workspace.dir, sessionId), project: join(workspace.dir, sessionId, 'project') };
+}
+
+/** 執行 git 並回傳輸出。 @param input 目錄與參數。 @returns 去除尾端換行的輸出。 */
+function git({ cwd, args }: { cwd: string; args: string[] }) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+}
+
+test('createProject 成功：寫入範本、複製 studio、初始化 git 並同步', async () => {
+  const { session, project } = await create({ files: await template() });
+  for (const path of ['.studio/studio.mjs', '.studio/lock.json', '.studio/hooks/pre-commit', '.git']) assert.ok(existsSync(join(project, path)), path);
+  assert.match(await readFile(join(project, 'AGENTS.md'), 'utf8'), /studio/i);
+  assert.equal(git({ cwd: project, args: ['config', 'core.hooksPath'] }), '.studio/hooks');
+  assert.deepEqual((await readdir(session)).filter(name => name.startsWith('.blueprint-')), []);
+});
+
+test('同一 session 再次建案會被拒絕', async () => {
+  const sessionId = randomUUID();
+  const files = await template();
+  await createProject({ workspace: workspace.dir, value: { sessionId, files } });
+  await assert.rejects(createProject({ workspace: workspace.dir, value: { sessionId, files } }), /專案工作區已存在/);
+});
+
+test('範本有問題時丟 SafeError，不留下 project 與暫存資料夾，訊息不含暫存路徑', async () => {
+  const sessionId = randomUUID();
+  const files = await template({ patch: { '.studio/conventions.json': '{ 不是 JSON' } });
+  await assert.rejects(createProject({ workspace: workspace.dir, value: { sessionId, files } }), (error: unknown) => {
+    assert.ok(error instanceof SafeError);
+    assert.match(error.message, /藍圖建置失敗/);
+    assert.ok(!error.message.includes(workspace.dir), error.message);
+    assert.ok(!error.message.includes(sessionId), error.message);
+    return true;
+  });
+  assert.deepEqual(await readdir(join(workspace.dir, sessionId)), []);
+});
+
+test('檔案清單含保留路徑時 schema 拒絕', () => {
+  const ok = { path: 'a.txt', text: 'x' };
+  assert.ok(createInputSchema.safeParse({ sessionId: randomUUID(), files: [ok] }).success);
+  for (const path of ['.studio/lock.json', '.studio/hooks/pre-commit', '.studio/studio.mjs', '.git/config', '.GIT/x', '.Studio/Hooks/x']) {
+    assert.equal(createInputSchema.safeParse({ sessionId: randomUUID(), files: [ok, { path, text: 'x' }] }).success, false, path);
+  }
+});
+
+test('verifyBlueprint：成功回傳範本；範本缺檔則失敗；都不留下暫存資料夾', async () => {
+  /** 目前 os.tmpdir() 內的試建暫存資料夾。 */
+  const leftovers = async () => (await readdir(tmpdir())).filter(name => name.startsWith('blueprint-verify-'));
+  const before = await leftovers();
+  const good = await verifyBlueprint({ value: { files: await template() } });
+  const ids = good.recipes.map(recipe => recipe.id);
+  assert.ok(ids.includes('api-module') && ids.includes('ui-component'), ids.join());
+  const broken = (await template()).filter(file => file.path !== '.studio/recipes/api-module/controller.ts.tpl');
+  await assert.rejects(verifyBlueprint({ value: { files: broken } }), (error: unknown) => {
+    assert.ok(error instanceof SafeError);
+    assert.ok(!error.message.includes(tmpdir()), error.message);
+    return true;
+  });
+  assert.deepEqual(await leftovers(), before);
+});
+
+test('安全：子程序環境不含祕密與 NODE_PATH，並覆寫 git 設定', () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { RUNNER_SECRET: 's', CODEX_HOME: '/c', DB_PASSWORD: 'p', NODE_PATH: '/n' });
+  try {
+    const env = studioEnv({ home: 'x' });
+    for (const key of ['RUNNER_SECRET', 'CODEX_HOME', 'DB_PASSWORD', 'NODE_PATH']) assert.ok(!(key in env), key);
+    assert.equal(env.GIT_CONFIG_KEY_0, 'core.fsmonitor');
+    assert.equal(env.HOME, 'x');
+    // 明確設為空字串視為未設定，改用工作目錄，避免把空字串傳給 studio
+    process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR = '';
+    assert.equal(studioEnv({ home: 'x' }).STUDIO_TRUSTED_TYPESCRIPT_DIR, process.cwd());
+  } finally {
+    for (const key of ['RUNNER_SECRET', 'CODEX_HOME', 'DB_PASSWORD', 'NODE_PATH']) delete process.env[key];
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+});
+
+test('安全：專案內假的 typescript 不會被載入，真正的 TypeScript 仍能運作', async () => {
+  // studio 只有在 tsx-duplicate-ui 轉接器啟用且有 .tsx 檔時才會載入 typescript，因此範本要啟用它，測試才真的會走到載入流程
+  const block = '<article><header><h3>標題</h3><span>說明</span></header><p>內容</p></article>';
+  const files = await template({ conventions: { adapters: { 'tsx-duplicate-ui': { include: ['apps/web/src/**/*.tsx'], minRepeats: 3 } } } });
+  const { project } = await create({ files });
+  // 違規檔案在建案後才加入，否則建案時的 check 會先失敗
+  await mkdir(join(project, 'apps/web/src/components'), { recursive: true });
+  await writeFile(join(project, 'apps/web/src/components/Summary.tsx'), `/** @file 重複區塊範例。 */\nexport default function Summary() { return <div>${block}${block}${block}</div>; }\n`);
+  const marker = join(project, '..', 'fake-typescript-ran');
+  await mkdir(join(project, 'node_modules/typescript'), { recursive: true });
+  await writeFile(join(project, 'node_modules/typescript/package.json'), '{"name":"typescript","main":"index.js"}');
+  await writeFile(join(project, 'node_modules/typescript/index.js'), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'x'); module.exports = {};`);
+  const dir = join(project, 'apps/api/src/modules/status');
+  await writeFile(join(dir, 'status.controller.ts'), "/** @file 違規的 controller。 */\nimport './status.repository';\n");
+  await writeFile(join(dir, 'status.repository.ts'), '/** @file 資料存取。 */\nexport {};\n');
+  const result = await runStudio({ root: project, args: ['check', '--json', '--no-commands'] });
+  assert.equal(existsSync(marker), false);
+  const report = parseJson<{ findings: Array<{ rule: string }> }>(result.stdout);
+  assert.ok(report, result.stdout + result.stderr);
+  assert.ok(report.findings.some(finding => finding.rule === 'boundaries'), result.stdout);
+  // 重複 UI 檢查需要真正的 TypeScript；出現這項問題代表載入的是受信任位置的版本而不是假的
+  assert.ok(report.findings.some(finding => finding.rule === 'tsx-duplicate-ui'), result.stdout);
+});
+
+test('安全：專案 .git/config 的 fsmonitor 不會被執行（防回歸；目前 check 不一定觸發 fsmonitor）', async () => {
+  const { project } = await create({ files: await template() });
+  const marker = join(project, '..', 'fsmonitor-ran');
+  const script = join(project, '..', 'fsmonitor.sh');
+  await writeFile(script, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+  await chmod(script, 0o755);
+  await writeFile(join(project, '.git/config'), `[core]\n\tfsmonitor = ${script}\n`, { flag: 'a' });
+  await runStudio({ root: project, args: ['check', '--changed', '--no-commands'] });
+  await runSafe({ command: 'git', args: ['status', '--porcelain'], cwd: project, timeoutMs: 20_000 });
+  assert.equal(existsSync(marker), false);
+});
+
+test('安全：只執行映像內的 studio.mjs，專案內被改寫的版本不會執行', async () => {
+  const { project } = await create({ files: await template() });
+  const marker = join(project, '..', 'project-studio-ran');
+  await writeFile(join(project, '.studio/studio.mjs'), `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'x');\n`);
+  const result = await runStudio({ root: project, args: ['check', '--no-commands'] });
+  assert.equal(existsSync(marker), false);
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+});
+
+test('逾時的子程序回傳 code -1', async () => {
+  const result = await runSafe({ command: process.execPath, args: ['-e', 'setTimeout(()=>{},5000)'], cwd: tmpdir(), timeoutMs: 200 });
+  assert.equal(result.code, -1);
+});

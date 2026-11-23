@@ -3,19 +3,31 @@ import { link, lstat, mkdir, mkdtemp, realpath, rename, rm, unlink, writeFile } 
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 
+/** 單一藍圖檔案：每段路徑只允許安全字元、不含 . 與 ..，避免路徑逃逸；project-builder 共用此規則。 */
+export const blueprintFileSchema = z.object({
+  path: z.string().max(240).refine(path => path.split('/').every(part =>
+    /^[a-zA-Z0-9._-]+$/.test(part) && part !== '.' && part !== '..')),
+  text: z.string().max(640 * 1024),
+}).strict();
+
 /** 只接受 API 傳來的固定檔案清單，避免逾量或路徑逃逸。 */
 const inputSchema = z.object({
   sessionId: z.uuid(),
-  files: z.array(z.object({
-    path: z.string().max(240).refine(path => path.split('/').every(part =>
-      /^[a-zA-Z0-9._-]+$/.test(part) && part !== '.' && part !== '..')),
-    text: z.string().max(640 * 1024),
-  }).strict()).min(1).max(200),
+  files: z.array(blueprintFileSchema).min(1).max(200),
   mode: z.enum(['project', 'feature']),
 }).strict();
 
+/** 逐檔建立父資料夾並以獨占方式（wx）寫入，不覆蓋既有檔案；路徑須已通過 blueprintFileSchema。 @param input 目的資料夾與檔案清單。 */
+export async function writeFiles({ dir, files }: { dir: string; files: Array<{ path: string; text: string }> }): Promise<void> {
+  for (const file of files) {
+    const target = resolve(dir, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, file.text, { flag: 'wx' });
+  }
+}
+
 /** 路徑不存在時可建立，其他檔案系統錯誤仍須停止。 */
-function existing(path: string) {
+export function existing(path: string) {
   return lstat(path).catch(error => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -47,11 +59,7 @@ export async function writeBlueprint({ workspace, value }: { workspace: string; 
   const staging = await mkdtemp(resolve(root, '.blueprint-'));
   const created: string[] = [];
   try {
-    for (const file of files) {
-      const target = resolve(staging, file.path);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, file.text, { flag: 'wx' });
-    }
+    await writeFiles({ dir: staging, files });
     if (mode === 'project') {
       if (await existing(project)) throw new Error('專案工作區已存在');
       await rename(staging, project);
