@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "name": "astro-nestjs",
+  "version": "2.0.0",
+  "description": "Astro 前端搭配 NestJS 後端：Controller、Service、Repository 分層，並避免重複 UI",
+  "sync": {},
+  "layers": {
+    "api-controllers": { "include": "apps/api/src/**/*.controller.ts", "description": "HTTP 端點，只處理路由與驗證" },
+    "api-repositories": { "include": "apps/api/src/**/*.repository.ts", "description": "資料來源存取" },
+    "web": { "include": "apps/web/src/**", "description": "Astro 頁面與 React 元件" },
+    "api": { "include": "apps/api/**", "description": "NestJS 後端程式碼" }
+  },
+  "boundaries": [
+    { "from": "api-controllers", "forbid": ["api-repositories"], "message": "Controller 只能透過 service 取得資料" },
+    { "from": "web", "forbid": ["api"], "message": "前端不可直接引用後端程式碼" }
+  ],
+  "required": {
+    "directories": ["apps/api/src/modules", "apps/web/src/components", "apps/web/src/components/ui", "apps/web/src/pages", "tests"],
+    "files": [".editorconfig", ".prettierrc", ".gitignore", "package.json", "apps/api/package.json", "apps/web/package.json", "apps/api/tsconfig.json", "apps/web/tsconfig.json"]
+  },
+  "naming": [
+    { "include": "apps/api/src/**/*.ts", "style": "kebab-case" },
+    { "include": "apps/web/src/components/**/*.tsx", "style": "PascalCase" },
+    { "include": "apps/web/src/components/**/*.ts", "style": "camelCase" },
+    { "include": "tests/**/*.mjs", "style": "kebab-case" }
+  ],
+  "headers": [
+    { "include": "apps/**/*.{ts,tsx}", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" },
+    { "include": "tests/**/*.mjs", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" },
+    { "include": "apps/**/*.{ts,tsx}", "pattern": "\\n$", "message": "檔案結尾須保留換行" },
+    { "include": "tests/**/*.mjs", "pattern": "\\n$", "message": "檔案結尾須保留換行" },
+    { "include": "**/tsconfig.json", "pattern": "\"strict\"\\s*:\\s*true", "message": "tsconfig 須明確啟用 strict" }
+  ],
+  "content": [
+    { "include": "apps/**/*.{ts,tsx}", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
+    { "include": "tests/**/*.mjs", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
+    { "include": "apps/**/*.{ts,tsx}", "forbid": "[ \\t]+$", "message": "移除行尾空白" },
+    { "include": "tests/**/*.mjs", "forbid": "[ \\t]+$", "message": "移除行尾空白" }
+  ],
+  "fixed": [".editorconfig", ".prettierrc"],
+  "adapters": {
+    "tsx-duplicate-ui": { "include": ["apps/web/src/**/*.tsx"], "minRepeats": 3 }
+  }
+}

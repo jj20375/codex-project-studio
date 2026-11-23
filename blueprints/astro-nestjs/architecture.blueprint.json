@@ -1,12 +1,22 @@
 {
-  "version": "1.1.0",
+  "version": "2.0.0",
   "files": [
     ".editorconfig",
+    ".gitattributes",
     ".gitignore",
     ".npmrc",
+    ".prettierrc",
+    ".studio/conventions.json",
+    ".studio/recipes/api-module/controller.ts.tpl",
+    ".studio/recipes/api-module/module.ts.tpl",
+    ".studio/recipes/api-module/recipe.json",
+    ".studio/recipes/api-module/service.ts.tpl",
+    ".studio/recipes/ui-component/Component.tsx.tpl",
+    ".studio/recipes/ui-component/recipe.json",
     "AGENTS.md",
     "README.md",
     "apps/api/package.json",
+    "apps/api/src/app.module.ts",
     "apps/api/src/main.ts",
     "apps/api/src/modules/status/status.controller.ts",
     "apps/api/src/modules/status/status.module.ts",
@@ -20,10 +30,9 @@
     "apps/web/src/components/ui/Card.tsx",
     "apps/web/src/pages/index.astro",
     "apps/web/tsconfig.json",
-    "package.json",
-    "tests/status-service.test.mjs",
     "package-lock.json",
-    ".prettierrc"
+    "package.json",
+    "tests/status-service.test.mjs"
   ],
   "modules": {
     "public-site": {
@@ -32,86 +41,5 @@
         "apps/web/src/pages/about.astro"
       ]
     }
-  },
-  "generators": [
-    {
-      "id": "api-module",
-      "label": "NestJS API 模組",
-      "files": [
-        {
-          "source": "generators/controller.ts.txt",
-          "target": "apps/api/src/modules/{{featureName}}/{{featureName}}.controller.ts"
-        },
-        {
-          "source": "generators/service.ts.txt",
-          "target": "apps/api/src/modules/{{featureName}}/{{featureName}}.service.ts"
-        },
-        {
-          "source": "generators/module.ts.txt",
-          "target": "apps/api/src/modules/{{featureName}}/{{featureName}}.module.ts"
-        }
-      ]
-    }
-  ],
-  "rules": {
-    "naming": [
-      {
-        "include": "apps/api/src/**/*.ts",
-        "style": "kebab-case"
-      },
-      {
-        "include": "apps/web/src/components/**/*.tsx",
-        "style": "PascalCase"
-      },
-      {
-        "include": "apps/web/src/components/**/*.ts",
-        "style": "camelCase"
-      },
-      {
-        "include": "tests/**/*.mjs",
-        "style": "kebab-case"
-      }
-    ],
-    "comments": [
-      "apps/**/*.ts",
-      "apps/**/*.tsx",
-      "tests/**/*.mjs"
-    ],
-    "style": [
-      "apps/**/*.ts",
-      "apps/**/*.tsx",
-      "tests/**/*.mjs"
-    ],
-    "boundaries": [
-      {
-        "from": "apps/api/src/**/*.controller.ts",
-        "forbid": "**/*.repository.ts"
-      },
-      {
-        "from": "apps/web/src/**/*.ts",
-        "forbid": "apps/api/**"
-      },
-      {
-        "from": "apps/web/src/**/*.tsx",
-        "forbid": "apps/api/**"
-      }
-    ],
-    "duplication": {
-      "include": [
-        "apps/web/src/**/*.tsx"
-      ],
-      "minRepeats": 3
-    },
-    "directories": [
-      "apps/api/src/modules",
-      "apps/web/src/components",
-      "apps/web/src/components/ui",
-      "apps/web/src/pages",
-      "tests"
-    ],
-    "fixedFiles": [
-      ".editorconfig",
-      ".prettierrc"
-    ]
   }
 }

@@ -1,8 +1,0 @@
-/** @file 組裝 {{featureName}} 的 HTTP 與業務層。 */
-import { Module } from '@nestjs/common';
-import { {{FeatureName}}Controller } from './{{featureName}}.controller';
-import { {{FeatureName}}Service } from './{{featureName}}.service';
-
-/** 註冊至 AppModule 後啟用此功能的路由。 */
-@Module({ controllers: [{{FeatureName}}Controller], providers: [{{FeatureName}}Service] })
-export class {{FeatureName}}Module {}

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "api-module",
+  "name": "NestJS API 模組",
+  "description": "建立 controller、service、module 並註冊到 AppModule",
+  "params": {
+    "route": { "type": "string", "default": "{{name.kebab}}", "pattern": "^[a-z0-9-]+(?:/[a-z0-9-]+)*$", "description": "路由前綴" }
+  },
+  "files": [
+    { "template": "controller.ts.tpl", "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.controller.ts" },
+    { "template": "service.ts.tpl", "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.service.ts" },
+    { "template": "module.ts.tpl", "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.module.ts" }
+  ],
+  "inserts": [
+    { "target": "apps/api/src/app.module.ts", "marker": "studio:module-imports", "text": "import { {{name.pascal}}Module } from './modules/{{name.kebab}}/{{name.kebab}}.module';" },
+    { "target": "apps/api/src/app.module.ts", "marker": "studio:module-list", "text": "{{name.pascal}}Module," }
+  ],
+  "next": [
+    "若 {{name.pascal}} 需要資料表，請新增 migration",
+    "為 {{name.pascal}}Service 的業務規則在 tests/ 補上測試"
+  ]
+}

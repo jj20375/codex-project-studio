@@ -5,9 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { createInputSchema, createProject, verifyBlueprint } from '../apps/runner/src/project-builder';
+import { checkProject, runNew } from '../apps/runner/src/project-studio';
 import { parseJson, runSafe, runStudio, SafeError, studioEnv } from '../apps/runner/src/studio-runner';
 import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
 
@@ -164,4 +165,131 @@ test('安全：只執行映像內的 studio.mjs，專案內被改寫的版本不
 test('逾時的子程序回傳 code -1', async () => {
   const result = await runSafe({ command: process.execPath, args: ['-e', 'setTimeout(()=>{},5000)'], cwd: tmpdir(), timeoutMs: 200 });
   assert.equal(result.code, -1);
+});
+
+/** astro-nestjs 藍圖資料夾。 */
+const blueprint = 'blueprints/astro-nestjs';
+
+/** studio check --json 報告中本測試使用的欄位。 */
+interface CheckReport {
+  /** 是否沒有任何未核准的問題。 */ ok: boolean;
+  /** 規範問題。 */ findings: Array<{ rule: string; path: string; line?: number; message: string }>;
+}
+
+/** 依 manifest 的 files 與 modules 讀出藍圖檔案（與發布流程相同的挑選方式），並替換 {{projectName}}。 @returns 檔案清單（不含 manifest 本身）。 */
+async function blueprintFiles(): Promise<TreeFile[]> {
+  const manifest = JSON.parse(await readFile(join(blueprint, 'architecture.blueprint.json'), 'utf8')) as { version: string; files: string[]; modules: Record<string, { files: string[] }> };
+  const paths = [...manifest.files, ...Object.values(manifest.modules).flatMap(module => module.files)];
+  return Promise.all(paths.map(async path => ({ path, text: (await readFile(join(blueprint, path), 'utf8')).replaceAll('{{projectName}}', 'sample-project') })));
+}
+
+/** 以藍圖建案。 @returns session 識別碼與專案路徑。 */
+async function createBlueprintProject() {
+  const { project, session } = await create({ files: await blueprintFiles() });
+  return { project, sessionId: basename(session) };
+}
+
+/** 對已建案的專案執行驗收。 @param sessionId session 識別碼。 @returns 驗收報告。 */
+async function check(sessionId: string): Promise<CheckReport> {
+  return await checkProject({ workspace: workspace.dir, sessionId }) as CheckReport;
+}
+
+/** 在專案內寫入檔案（必要時建立資料夾）。 @param input 專案路徑與相對路徑對內容。 */
+async function put({ project, files }: { project: string; files: Record<string, string> }): Promise<void> {
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(join(project, path, '..'), { recursive: true });
+    await writeFile(join(project, path), text);
+  }
+}
+
+/** 可重複出現的 JSX 區塊，用來觸發重複 UI 檢查。 */
+const repeatedBlock = '<article><header><h3>標題</h3><span>說明</span></header><p>內容</p></article>';
+
+test('astro-nestjs 藍圖：試建成功並提供兩個範本，建案後驗收通過', async () => {
+  const files = await blueprintFiles();
+  const paths = files.map(file => file.path);
+  for (const reserved of ['.studio/lock.json', '.studio/studio.mjs']) assert.ok(!paths.some(path => path === reserved || path.startsWith('.studio/hooks/')), reserved);
+  for (const required of ['.gitattributes', '.studio/conventions.json', 'apps/api/src/app.module.ts']) assert.ok(paths.includes(required), required);
+  const { recipes } = await verifyBlueprint({ value: { files } });
+  assert.deepEqual(recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
+  const { project, sessionId } = await createBlueprintProject();
+  const report = await check(sessionId);
+  assert.deepEqual(report.findings, []);
+  assert.equal(report.ok, true);
+  // 受管理區塊由 sync 產生，藍圖本身只提供手寫部分，也不再提到舊的藍圖驗收
+  const agents = await readFile(join(project, 'AGENTS.md'), 'utf8');
+  assert.match(agents, /studio/);
+  assert.doesNotMatch(agents, /藍圖驗收/);
+  assert.equal(await readFile(join(project, '.gitattributes'), 'utf8'), '.studio/hooks/* text eol=lf\n');
+});
+
+test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不誤報', async () => {
+  const { project, sessionId } = await createBlueprintProject();
+  await put({ project, files: {
+    // controller 直接引用 repository（第 2 行違規），同時引用 service（合法，不可被標記）
+    'apps/api/src/modules/status/leaky.controller.ts': "/** @file 違規示範：controller 直接使用 repository。 */\nimport { StatusRepository } from './status.repository';\nimport { StatusService } from './status.service';\nexport const used = [StatusRepository, StatusService];\n",
+    // 前端引用後端程式碼（第 3 行違規），同時引用前端共用元件（合法）
+    'apps/web/src/components/LeakyPanel.tsx': "/** @file 違規示範：前端引用後端。 */\nimport Card from './ui/Card';\nimport { StatusService } from '../../../api/src/modules/status/status.service';\nexport const used = [Card, StatusService];\n",
+    'apps/api/src/modules/status/Wrong.controller.ts': '/** @file 違規示範：檔名不是 kebab-case。 */\nexport {};\n',
+    'apps/api/src/modules/status/no-header.service.ts': 'export const noHeader = 1;\n',
+    'apps/api/src/modules/status/no-newline.service.ts': '/** @file 違規示範：結尾沒有換行。 */\nexport const value = 1;',
+    'apps/api/src/modules/status/loose.service.ts': '/** @file 違規示範：使用 any。 */\nexport function loose(value: any) {\n  return value;\n}\n',
+    'apps/api/src/modules/status/spaces.service.ts': '/** @file 違規示範：行尾空白。 */\nexport const spaced = 1; \n',
+    'apps/web/src/components/Summary.tsx': `/** @file 違規示範：重複區塊。 */\nexport default function Summary() { return <div>${repeatedBlock}${repeatedBlock}${repeatedBlock}</div>; }\n`,
+    '.prettierrc': '{ "singleQuote": false }\n',
+    'apps/api/tsconfig.json': '{ "compilerOptions": { "strict": false } }\n',
+  } });
+  const report = await check(sessionId);
+  assert.equal(report.ok, false);
+  const found = [...new Set(report.findings.map(finding => `${finding.rule}:${finding.path}`))].sort();
+  assert.deepEqual(found, [
+    'fixed:.prettierrc',
+    'boundaries:apps/api/src/modules/status/leaky.controller.ts',
+    'boundaries:apps/web/src/components/LeakyPanel.tsx',
+    'content:apps/api/src/modules/status/loose.service.ts',
+    'content:apps/api/src/modules/status/spaces.service.ts',
+    'headers:apps/api/src/modules/status/no-header.service.ts',
+    'headers:apps/api/src/modules/status/no-newline.service.ts',
+    'headers:apps/api/tsconfig.json',
+    'naming:apps/api/src/modules/status/Wrong.controller.ts',
+    'tsx-duplicate-ui:apps/web/src/components/Summary.tsx',
+  ].sort());
+  // 違規只落在引用 repository／apps/api 的那一行，同檔案合法的引用不會被標記
+  const line = (rule: string, path: string) => report.findings.find(finding => finding.rule === rule && finding.path === path)?.line;
+  assert.equal(line('boundaries', 'apps/api/src/modules/status/leaky.controller.ts'), 2);
+  assert.equal(line('boundaries', 'apps/web/src/components/LeakyPanel.tsx'), 3);
+  assert.equal(report.findings.filter(finding => finding.rule === 'boundaries').length, 2);
+});
+
+test('astro-nestjs 藍圖：api-module 範本建立三個檔案並註冊到 AppModule，之後驗收仍通過', async () => {
+  const { project, sessionId } = await createBlueprintProject();
+  const input = { workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'customer-records', params: {} };
+  const preview = await runNew(input);
+  assert.equal(preview.report.applied, false);
+  assert.deepEqual(preview.report.create.sort(), [
+    'apps/api/src/modules/customer-records/customer-records.controller.ts',
+    'apps/api/src/modules/customer-records/customer-records.module.ts',
+    'apps/api/src/modules/customer-records/customer-records.service.ts',
+  ]);
+  assert.equal(preview.report.modify.length, 2);
+  const applied = await runNew({ ...input, digest: preview.digest });
+  assert.equal(applied.report.applied, true);
+  assert.equal(applied.report.check?.ok, true);
+  for (const path of applied.report.create) assert.ok(existsSync(join(project, path)), path);
+  const appModule = await readFile(join(project, 'apps/api/src/app.module.ts'), 'utf8');
+  assert.match(appModule, /import \{ CustomerRecordsModule \} from '\.\/modules\/customer-records\/customer-records\.module';/);
+  assert.match(appModule, /CustomerRecordsModule,/);
+  assert.equal((await check(sessionId)).ok, true);
+});
+
+test('astro-nestjs 藍圖：ui-component 範本建立元件，之後驗收仍通過', async () => {
+  const { project, sessionId } = await createBlueprintProject();
+  const input = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'stat-card', params: {} };
+  const preview = await runNew(input);
+  assert.deepEqual(preview.report.create, ['apps/web/src/components/StatCard.tsx']);
+  const applied = await runNew({ ...input, digest: preview.digest });
+  assert.equal(applied.report.applied, true);
+  assert.equal(applied.report.check?.ok, true);
+  assert.ok(existsSync(join(project, 'apps/web/src/components/StatCard.tsx')));
+  assert.equal((await check(sessionId)).ok, true);
 });

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "ui-component",
+  "name": "共用 UI 元件",
+  "description": "在 components 建立沿用 Card 外框的元件，頁面只傳入內容",
+  "files": [
+    { "template": "Component.tsx.tpl", "target": "apps/web/src/components/{{name.pascal}}.tsx" }
+  ],
+  "next": [
+    "把重複出現的 {{name.kebab}} 區塊改用 <{{name.pascal}}> 元件",
+    "若 {{name.pascal}} 會跨頁共用，改放到 apps/web/src/components/ui/"
+  ]
+}
