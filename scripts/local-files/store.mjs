@@ -4,8 +4,8 @@ import { constants } from 'node:fs';
 import { resolve, relative, isAbsolute, dirname, basename, sep } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 
-/** 參考專案常見的設定隱藏檔；列出資料夾時仍可看見，其餘隱藏檔維持隱藏。 */
-export const visibleDotfiles=new Set(['.gitignore','.dockerignore','.npmrc','.nvmrc','.editorconfig','.env.example','.prettierrc','.prettierignore','.github','.vscode']);
+/** 參考專案常見的設定隱藏檔（含 studio 規範與 .gitattributes，藍圖需要讀取）；列出資料夾時仍可看見，其餘隱藏檔維持隱藏。 */
+export const visibleDotfiles=new Set(['.gitignore','.dockerignore','.npmrc','.nvmrc','.editorconfig','.env.example','.prettierrc','.prettierignore','.github','.vscode','.studio','.gitattributes']);
 /** 範本連接一律不參考的建置產物、相依套件與秘密。 */
 export const defaultExcludes=['node_modules/**','**/node_modules/**','.git/**','**/dist/**','**/.astro/**','.runtime/**','**/.env','**/.env.local'];
 /** 判斷名稱在列表時是否可見。 @param name 檔名。 @returns 是否顯示。 */

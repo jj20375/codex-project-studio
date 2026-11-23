@@ -1,7 +1,7 @@
 /** @file 以暫存資料夾驗證本機檔案授權、待確認變更、資料保留及路徑隔離。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,mkdir,writeFile,readFile,symlink,rm } from 'node:fs/promises';
+import { mkdtemp,mkdir,writeFile,readFile,symlink,rm,realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -125,5 +125,17 @@ test('匯出只建立新資料夾、不覆寫、支援分段寫入，重啟後�
     const pending=await store.handle('exportStart',{sessionId,parent,name:'half'});
     const restored=new LocalFiles(state);await restored.init();
     assert.equal(restored.state.exports.find(row=>row.id===pending.id).state,'failed');
+  }finally{await rm(temp,{recursive:true,force:true});}
+});
+test('blueprintRead 可讀 studio 規範與 .gitattributes，仍拒絕 .env、.git、.ssh 等隱藏路徑',async()=>{
+  const temp=await realpath(await mkdtemp(resolve(tmpdir(),'local-blueprint-')));try{
+    const root=resolve(temp,'template');
+    for(const dir of ['.studio/recipes/api-module','.git','.ssh'])await mkdir(resolve(root,dir),{recursive:true});
+    for(const [file,text] of [['.studio/conventions.json','{}'],['.studio/recipes/api-module/recipe.json','{}'],['.gitattributes','.studio/hooks/* text eol=lf\n'],['.env','SECRET=1'],['.git/config','[core]'],['.ssh/x','key']])await writeFile(resolve(root,file),text);
+    const store=new LocalFiles(resolve(temp,'state'));
+    const files=await store.blueprintRead({root,paths:['.studio/conventions.json','.studio/recipes/api-module/recipe.json','.gitattributes'],excludes:[]});
+    assert.deepEqual(files.map(file=>file.path),['.studio/conventions.json','.studio/recipes/api-module/recipe.json','.gitattributes']);
+    assert.equal(files[2].text,'.studio/hooks/* text eol=lf\n');
+    for(const path of ['.env','.git/config','.ssh/x'])await assert.rejects(store.blueprintRead({root,paths:[path],excludes:[]}),/無法讀取藍圖檔案/,path);
   }finally{await rm(temp,{recursive:true,force:true});}
 });
