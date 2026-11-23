@@ -1,32 +1,76 @@
-/** @file 檢查鎖定的專案規範、預覽並產生功能，及查看架構版本差異。 */
+/** @file 執行專案的 studio 規範驗收、依專案功能範本預覽並產生功能，及查看架構版本差異；寫入檔案前一定先給使用者確認清單。 */
 import { useState } from 'react';
 import useSWR from 'swr';
 import { X } from 'lucide-react';
-import { api, type BlueprintPlan, type BlueprintVersion } from './api';
-
-interface Audit {
-  /** 產生報告時的工作區時間。 */ checkedAt: string;
-  /** 每種規則實際檢查的檔案數。 */ totals: Record<string, number>;
-  /** 各規則未經豁免的問題數。 */ failed: Record<string, number>;
-  /** 具體問題及核准的例外。 */
-  findings: Array<{ rule: string; path: string; line?: number; message: string; exception?: { reason: string; approvedBy: string } }>;
-  /** 完整問題數，畫面顯示最多 300 筆。 */ findingsCount: number;
-  /** 超過大小或無法讀取的檔案。 */ skipped: string[];
-  /** 無法檢查的檔案總數。 */ skippedCount: number;
-  /** 仍需要確認的驗收項目。 */ manual: string[];
-}
+import { api, type BlueprintPlan, type BlueprintVersion, type CheckReport, type ConfigIssue, type FeatureResult, type NewReport, type RecipeEntry, type RuleId } from './api';
+import { buildParams, countFindings, currentFields, hasPlaceholderDefault, isFeatureNameValid, missingParams, resolveRecipe, type FieldValues } from './recipeForm';
 
 interface Comparison {
   /** 與鎖定版本相比，套版檔案的新增、修改與移除。 */
   changes: Array<{ path: string; kind: 'added' | 'changed' | 'removed'; locallyChanged: boolean }>;
-  /** 新版是否調整驗收規則。 */ rulesChanged: boolean;
+  /** 新版是否調整專案規範或功能範本。 */ rulesChanged: boolean;
   /** 在目標版本移除的能力。 */ removedCapabilities: string[];
   /** 目標版本連帶新增的能力。 */ addedCapabilities: string[];
   /** 目標版本的模組及其版本。 */ modules: BlueprintPlan['modules'];
 }
 
-const rules: Record<string, string> = { structure: '必要檔案', naming: '命名', comments: '註解', style: '程式風格', boundaries: '分層依賴', duplication: '重複 UI' };
+/** 規則的中文名稱，順序即畫面顯示順序；與 studio 報告的 ruleLabels 一致。 */
+const ruleLabels: Record<RuleId, string> = {
+  lock: '規範鎖定', sync: 'AI 規則同步', required: '必要項目', naming: '命名', headers: '檔頭',
+  content: '禁止寫法', boundaries: '依賴邊界', fixed: '固定檔', 'tsx-duplicate-ui': '重複 UI',
+};
+/** studio 不會自動檢查、一定要由人確認的驗收項目，每次驗收都顯示。 */
+const manualChecks = [
+  '註解是否清楚解釋用途、限制與原因',
+  '匯出宣告與介面欄位的 JSDoc、多參數函式是否使用具名物件（studio 不自動檢查）',
+  '專案型別檢查、建置與測試',
+  '部署啟動與業務情境驗收',
+];
+/** 畫面最多列出的問題筆數，與 studio 報告的上限一致。 */
+const maxFindings = 300;
 const changes = { added: '新增', changed: '修改', removed: '移除' };
+
+/** 顯示規範檢查的總結與各規則結果，驗收與套用功能後共用。 */
+function CheckSummary({ report }: { /** 要顯示的檢查報告。 */ report: CheckReport }) {
+  const { failed, excepted } = countFindings(report.findings);
+  const shown = report.findings.slice(0, maxFindings);
+  return <div>
+    <p role="status">{report.ok ? '規範檢查通過' : report.configErrors.length ? '規範設定有錯誤，未執行檢查' : '規範檢查未通過'}，
+      檢查 {report.summary.files} 個檔案，{report.summary.failed} 項未通過、{report.summary.excepted} 項已核准例外</p>
+    {report.configErrors.length > 0 && <ul aria-label="規範設定錯誤">{report.configErrors.map(error => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul>}
+    {!report.configErrors.length && <ul aria-label="各規則檢查結果">{(Object.keys(ruleLabels) as RuleId[]).map(rule =>
+      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : '通過'}</li>)}
+    </ul>}
+    {excepted > 0 && <p>已核准的例外 {excepted} 項，不計入未通過。</p>}
+    {shown.length > 0 && <ul aria-label="問題清單">{shown.map((entry, index) => <li key={index}>
+      <code>{entry.path}{entry.line ? `:${entry.line}` : ''}</code> {ruleLabels[entry.rule]}：{entry.message}
+      {entry.exception && <>（核准例外，{entry.exception.approvedBy}，{entry.exception.reason}）</>}
+    </li>)}</ul>}
+    {report.findings.length > shown.length && <p>顯示前 {shown.length} 項，共 {report.findings.length} 項</p>}
+    {report.staleExceptions.length > 0 && <p>已無對應問題的例外 {report.staleExceptions.map(entry => `${entry.path}（${ruleLabels[entry.rule]}）`).join('、')}，請從 exceptions 移除。</p>}
+    {report.skipped.length > 0 && <p>無法檢查 {report.skipped.length} 個檔案，{report.skipped.map(entry => `${entry.path}（${entry.reason}）`).join('、')}</p>}
+    {report.notes.length > 0 && <ul aria-label="補充說明">{report.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+  </div>;
+}
+
+/** 顯示功能骨架的預覽或已套用結果：新增、修改、需手動處理的項目，以及衝突與錯誤。 */
+function FeatureReport({ report }: { /** 預覽或套用報告。 */ report: NewReport }) {
+  return <div>
+    {report.create.length > 0 && <><p>新增檔案</p><ul aria-label="新增檔案">{report.create.map(path => <li key={path}><code>{path}</code></li>)}</ul></>}
+    {report.modify.length > 0 && <><p>修改既有檔案</p><ul aria-label="修改既有檔案">{report.modify.map(item => <li key={item.path + item.marker}>
+      <code>{item.path}</code>（{item.marker}）<details><summary>插入內容</summary><pre className="blueprint-code">{item.text}</pre></details>
+    </li>)}</ul></>}
+    {report.skipped.length > 0 && <><p>內容已存在，略過</p><ul aria-label="略過的插入">{report.skipped.map(item => <li key={item.path + item.marker}><code>{item.path}</code>（{item.marker}）{item.reason}</li>)}</ul></>}
+    {report.manual.length > 0 && <><p>需要手動加入</p><ul aria-label="需手動處理">{report.manual.map(item => <li key={item.path + item.marker}>
+      <code>{item.path}</code>（{item.marker}）{item.reason}<details><summary>請加入的內容</summary><pre className="blueprint-code">{item.text}</pre></details>
+    </li>)}</ul></>}
+    {report.conflicts.length > 0 && <div role="alert" className="form-error"><p>以下檔案已存在，不會覆蓋，無法套用</p>
+      <ul>{report.conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul></div>}
+    {report.errors.length > 0 && <div role="alert" className="form-error"><p>無法套用</p>
+      <ul>{report.errors.map((error: ConfigIssue) => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul></div>}
+    {report.next.length > 0 && <><p>後續</p><ul aria-label="後續提示">{report.next.map(note => <li key={note}>{note}</li>)}</ul></>}
+  </div>;
+}
 
 /** 讓工程師在專案聊天操作與目前鎖定版本有關的動作。 */
 export default function ProjectBlueprint({ sessionId, templateId, version, close, onFilesChanged }: {
@@ -38,18 +82,31 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
 }) {
   const base = `/sessions/${sessionId}/blueprint`;
   const { data: versions, error: versionsError } = useSWR<BlueprintVersion[]>(`/templates/${templateId}/blueprints`, api);
-  const { data: generators, error: generatorsError } = useSWR<Array<{ id: string; label: string }>>(base + '/generators', api);
-  /** 最新一次執行的驗收報告。 */ const [audit, setAudit] = useState<Audit | null>(null);
-  /** 工程師選擇的功能種類。 */ const [choice, setChoice] = useState('');
+  const { data: recipeList, error: recipesError } = useSWR<{ recipes: RecipeEntry[]; errors: ConfigIssue[] }>(base + '/recipes', api);
+  /** 最新一次執行的驗收報告。 */ const [audit, setAudit] = useState<CheckReport | null>(null);
+  /** 工程師選擇的功能範本代號；範本被移除時會自動改用第一個。 */ const [choice, setChoice] = useState('');
   /** 功能代號，用於展開檔案與程式名稱。 */ const [name, setName] = useState('');
-  /** 必須再次確認的功能清單。 */ const [plan, setPlan] = useState<BlueprintPlan | null>(null);
+  /** 最近一次編輯的範本參數；只在屬於目前範本時使用，切換範本即回到預設。 */ const [edited, setEdited] = useState<{ recipeId: string; fields: FieldValues } | null>(null);
+  /** 必須再次確認的功能清單與綁定它的指紋。 */ const [plan, setPlan] = useState<FeatureResult | null>(null);
+  /** 功能檔案寫入後的結果與規範檢查。 */ const [applied, setApplied] = useState<NewReport | null>(null);
   /** 作為比較目標的藍圖版本。 */ const [target, setTarget] = useState('');
   /** 工作區與目標版本比較結果。 */ const [comparison, setComparison] = useState<Comparison | null>(null);
   /** 處理請求期間停用所有動作。 */ const [busy, setBusy] = useState(false);
   /** 顯示請求失敗原因。 */ const [error, setError] = useState('');
   /** 顯示功能骨架成功建立的結果。 */ const [message, setMessage] = useState('');
-  const generator = choice || generators?.[0]?.id || '';
+  const recipe = resolveRecipe({ recipes: recipeList?.recipes, choice });
+  const fields = recipe ? currentFields({ recipe, edited }) : {};
+  const missing = recipe ? missingParams({ params: recipe.params, fields }) : [];
+  const ready = !!recipe && isFeatureNameValid(name) && missing.length === 0;
   const available = versions?.filter(row => row.version !== version) ?? [];
+
+  /** 修改任何功能欄位都讓舊預覽作廢，避免確認的內容與畫面不同。 @param input 參數名稱與新值。 */
+  function changeField({ key, value }: { key: string; value: string | boolean }) {
+    if (!recipe) return;
+    setEdited({ recipeId: recipe.id, fields: { ...fields, [key]: value } });
+    setPlan(null);
+    setApplied(null);
+  }
 
   /** 依選擇執行查詢或確認新增檔案。 */
   async function run(action: 'audit' | 'preview' | 'create' | 'compare') {
@@ -59,16 +116,20 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
     try {
       if (action === 'audit') {
         setAudit(null);
-        setAudit(await api<Audit>(base + '/audit'));
+        setAudit(await api<CheckReport>(base + '/audit'));
       } else if (action === 'compare') {
         setComparison(null);
         setComparison(await api<Comparison>(base + '/compare?version=' + encodeURIComponent(target)));
-      } else {
-        const result = await api<BlueprintPlan>(base + '/features', {
-          method: 'POST', body: JSON.stringify({ generator, name, ...(action === 'create' ? { digest: plan?.digest } : {}) }),
+      } else if (recipe) {
+        setApplied(null);
+        const result = await api<FeatureResult>(base + '/features', {
+          method: 'POST', body: JSON.stringify({ recipe: recipe.id, name, params: buildParams({ params: recipe.params, fields }), ...(action === 'create' ? { digest: plan?.digest } : {}) }),
         });
-        if (action === 'preview') setPlan(result);
-        else { setPlan(null); setAudit(null); setComparison(null); setMessage(`已新增 ${result.files.length} 個功能檔案。`); onFilesChanged(); }
+        if (action === 'create' && result.report.applied) {
+          setPlan(null); setAudit(null); setComparison(null); setApplied(result.report);
+          setMessage(`已新增 ${result.report.create.length} 個檔案、插入 ${result.report.modify.length} 處。`);
+          onFilesChanged();
+        } else setPlan(result);
       }
     } catch (error) { setError(error instanceof Error ? error.message : '無法完成操作'); }
     finally { setBusy(false); }
@@ -78,30 +139,46 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
     <header><h2 id="blueprint-title">架構藍圖 {version}</h2>
       <button type="button" className="icon-button" aria-label="關閉架構藍圖" disabled={busy} onClick={close}><X size={18} /></button>
     </header>
-    {(error || versionsError || generatorsError) && <p role="alert" className="form-error">{error || versionsError?.message || generatorsError?.message}</p>}
+    {(error || versionsError || recipesError) && <p role="alert" className="form-error">{error || versionsError?.message || recipesError?.message}</p>}
     {message && <p role="status">{message}</p>}
     <fieldset className="capability-group"><legend>架構驗收</legend>
       <button type="button" className="text-button" disabled={busy} onClick={() => void run('audit')}>檢查目前專案</button>
-      {audit && <div>
-        <p>檢查時間 {new Date(audit.checkedAt).toLocaleString('zh-TW')}，共 {audit.findingsCount} 項發現</p>
-        <ul>{Object.entries(audit.totals).map(([rule, count]) => <li key={rule}>{rules[rule]}，{audit.failed[rule] ? `未通過（${audit.failed[rule]} 項）` : audit.skippedCount ? '部分檔案無法檢查' : count ? `通過（${count} 項）` : '尚無適用項目'}</li>)}</ul>
-        {audit.findings.length > 0 && <ul>{audit.findings.map((entry, index) => <li key={index}>
-          <code>{entry.path}{entry.line ? `:${entry.line}` : ''}</code> {entry.message}
-          {entry.exception && <>（核准例外，{entry.exception.approvedBy}，{entry.exception.reason}）</>}
-        </li>)}</ul>}
-        {audit.findingsCount > audit.findings.length && <p>顯示前 {audit.findings.length} 項</p>}
-        {audit.skippedCount > 0 && <p>無法讀取 {audit.skippedCount} 個檔案，{audit.skipped.join('、')}</p>}
-        <p>尚未執行或須人工確認</p><ul>{audit.manual.map(item => <li key={item}>{item}</li>)}</ul>
-      </div>}
+      {audit && <CheckSummary report={audit} />}
+      <p>須人工確認</p><ul aria-label="須人工確認">{manualChecks.map(item => <li key={item}>{item}</li>)}</ul>
     </fieldset>
-    {!!generators?.length && <fieldset className="capability-group"><legend>新增功能骨架</legend>
-      <label>功能種類<select value={generator} disabled={busy} onChange={event => { setChoice(event.target.value); setPlan(null); }}>
-        {generators.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    {!!recipeList?.errors.length && <div role="alert" className="form-error"><p>部分功能範本設定有錯誤，已不列入選單</p>
+      <ul>{recipeList.errors.map(item => <li key={item.path + item.message}><code>{item.path}</code> {item.message}</li>)}</ul></div>}
+    {recipe && <fieldset className="capability-group"><legend>新增功能骨架</legend>
+      <label>功能範本<select value={recipe.id} disabled={busy} onChange={event => { setChoice(event.target.value); setPlan(null); setApplied(null); }}>
+        {recipeList?.recipes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
-      <label>功能代號<input value={name} maxLength={64} placeholder="customer-management" disabled={busy} onChange={event => { setName(event.target.value); setPlan(null); }} /></label>
-      <button type="button" className="text-button" disabled={busy || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name)} onClick={() => void run('preview')}>預覽檔案</button>
-      {plan && <><ul>{plan.files.map(path => <li key={path}><code>{path}</code></li>)}</ul>
-        <button type="button" className="primary-button" disabled={busy} onClick={() => void run('create')}>確認新增功能檔案</button></>}
+      <p className="form-hint">{recipe.description}</p>
+      <label>功能代號<input value={name} maxLength={64} placeholder="customer-management" disabled={busy} onChange={event => { setName(event.target.value); setPlan(null); setApplied(null); }} /></label>
+      {Object.entries(recipe.params).map(([key, param]) => {
+        const hint = `${key}-hint-${recipe.id}`;
+        const value = fields[key];
+        return param.type === 'boolean'
+          ? <label key={key} className="checkbox-field"><input type="checkbox" checked={value === true} disabled={busy} aria-describedby={hint} onChange={event => changeField({ key, value: event.target.checked })} />
+            <span>{key}<span id={hint} className="form-hint">　{param.description}</span></span></label>
+          : <label key={key}>{key}{param.type === 'string' && param.default === undefined && '（必填）'}
+            {param.type === 'enum'
+              ? <select value={String(value ?? '')} disabled={busy} aria-describedby={hint} onChange={event => changeField({ key, value: event.target.value })}>
+                {param.values?.map(option => <option key={option} value={option}>{option}</option>)}
+              </select>
+              : <input value={String(value ?? '')} disabled={busy} aria-describedby={hint} aria-required={param.default === undefined}
+                pattern={param.pattern} title={param.pattern ? `格式 ${param.pattern}` : undefined}
+                placeholder={hasPlaceholderDefault(param) ? `預設 ${param.default}` : undefined} onChange={event => changeField({ key, value: event.target.value })} />}
+            <span id={hint} className="form-hint">{param.description}{hasPlaceholderDefault(param) && '（留空時依功能代號自動產生）'}{param.pattern && `；格式 ${param.pattern}`}</span></label>;
+      })}
+      <button type="button" className="text-button" disabled={busy || !ready} onClick={() => void run('preview')}>預覽檔案</button>
+      {plan && <>
+        <FeatureReport report={plan.report} />
+        <button type="button" className="primary-button" disabled={busy || plan.report.conflicts.length > 0 || plan.report.errors.length > 0} onClick={() => void run('create')}>確認新增功能檔案</button>
+      </>}
+      {applied && <div>
+        <FeatureReport report={applied} />
+        {applied.check ? <CheckSummary report={applied.check} /> : <p>已寫入，請重新執行架構驗收確認結果。</p>}
+      </div>}
     </fieldset>}
     {!!available.length && <fieldset className="capability-group"><legend>比較藍圖版本</legend>
       <label>目標版本<select value={target} disabled={busy} onChange={event => { setTarget(event.target.value); setComparison(null); }}>
@@ -110,7 +187,7 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
       </select></label>
       <button type="button" className="text-button" disabled={busy || !target} onClick={() => void run('compare')}>查看版本差異</button>
       {comparison && <>
-        <p>{comparison.rulesChanged ? '目標版本調整了驗收規則。' : '兩版使用相同的驗收規則。'}</p>
+        <p>{comparison.rulesChanged ? '目標版本調整了專案規範或功能範本。' : '兩版使用相同的專案規範與功能範本。'}</p>
         {comparison.addedCapabilities.length > 0 && <p>新增能力 {comparison.addedCapabilities.join('、')}</p>}
         {comparison.removedCapabilities.length > 0 && <p>移除能力 {comparison.removedCapabilities.join('、')}</p>}
         {comparison.modules.length > 0 && <p>目標版本模組 {comparison.modules.map(module => `${module.id} v${module.version}`).join('、')}</p>}

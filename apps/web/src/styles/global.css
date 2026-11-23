@@ -178,6 +178,9 @@ select option { background: var(--panel); color: var(--text); }.send-tools { dis
 .blueprint-panel input, .blueprint-panel select { display: block; max-width: 100%; background: var(--sidebar); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; margin-top: 4px; }
 .blueprint-panel ul { margin: 8px 0; padding-left: 20px; list-style: disc; overflow-wrap: anywhere; }
 .blueprint-panel .capability-group + .capability-group { margin-top: 14px; }
+.blueprint-panel .checkbox-field { display: flex; align-items: flex-start; gap: 8px; }
+.blueprint-panel .checkbox-field input { display: inline-block; margin: 4px 0 0; padding: 0; }
+.blueprint-panel .blueprint-code { margin: 6px 0; padding: 8px; overflow-x: auto; background: var(--sidebar); border: 1px solid var(--line); border-radius: 5px; white-space: pre; }
 @media (max-width: 540px) {
   .topbar:has(.topbar-blueprint) { height: auto; min-height: 58px; padding-block: 8px; align-items: flex-start; }
   .topbar:has(.topbar-blueprint) .topbar-actions { flex-wrap: wrap; justify-content: flex-end; }

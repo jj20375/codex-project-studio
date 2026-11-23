@@ -33,23 +33,19 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
 
   return <fieldset className="capability-group">
     <legend>架構藍圖</legend>
-    <p className="form-hint">從已儲存的範本資料夾讀取 <code>architecture.blueprint.json</code>。每個版本發布後可重複使用。</p>
+    <p className="form-hint">從已儲存的範本資料夾讀取 <code>architecture.blueprint.json</code>。每個版本發布後可重複使用。發布前會在暫存環境試建並執行檢查，失敗時不能發布。</p>
     {versions?.length ? <p>已發布版本 {versions.map(version => version.version).join('、')}</p> : null}
     {loadError && <p role="alert">{loadError.message}</p>}
     <button type="button" className="text-button" disabled={busy} onClick={() => void submit(false)}>預覽待發布藍圖</button>
     {draft && <div>
-      <p>版本 {draft.version}，{draft.files.length} 個骨架檔案</p>
+      <p>版本 {draft.version}，{draft.files.length} 個骨架檔案，{draft.recipes?.length ?? 0} 個功能範本</p>
       <details open><summary>骨架檔案</summary><ul>{draft.files.map(file => <li key={file}><code>{file}</code></li>)}</ul></details>
       {Object.entries(draft.modules).map(([id, module]) => <details key={id}>
         <summary>{id} v{module.version}（{module.files.length} 個檔案）</summary>
         <ul>{module.files.map(file => <li key={file}><code>{file}</code></li>)}</ul>
       </details>)}
-      {draft.generators.map(generator => <details key={generator.id}>
-        <summary>{generator.label}的來源檔案</summary>
-        <ul>{generator.sources.map(file => <li key={file}><code>{file}</code></li>)}</ul>
-      </details>)}
-      {draft.exceptions.length > 0 && <details><summary>核准例外</summary>
-        <ul>{draft.exceptions.map(entry => <li key={entry.rule + entry.path}>{entry.path}（{entry.rule}）{entry.reason}，核准者 {entry.approvedBy}</li>)}</ul>
+      {!!draft.recipes?.length && <details open><summary>功能範本（{draft.recipes.length} 個）</summary>
+        <ul>{draft.recipes.map(recipe => <li key={recipe.id}><code>{recipe.id}</code> {recipe.name}：{recipe.description}</li>)}</ul>
       </details>}
       <button type="button" className="primary-button" disabled={busy || versions?.some(version => version.version === draft.version)} onClick={() => void submit(true)}>確認發布 {draft.version}</button>
     </div>}
