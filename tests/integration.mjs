@@ -1,7 +1,7 @@
 /** @file 真實 MariaDB 與 mock Codex 的整合驗證：認證、上傳、排程、官方事件去重及限額後重啟續跑。 */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFile, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
+import { access, readFile, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 const root = process.cwd();
@@ -10,6 +10,9 @@ const text = await readFile(envFile, 'utf8');
 const settings = Object.fromEntries(text.split(/\r?\n/).filter(line => line && !line.startsWith('#')).map(line => { const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)]; }));
 assert.match(settings.DB_NAME, /_test$/, '整合測試只能使用 _test 專用資料庫');
 const env = { ...process.env, ...settings };
+/** runner 的建案與試建需要 studio.mjs；以絕對路徑指定（.env 內相對 apps/runner 的路徑在此以專案根目錄為工作目錄時會失效），信任的 typescript 取專案根目錄的 node_modules。 */
+env.STUDIO_BIN=resolve(root,'packages/studio-kit/dist/studio.mjs');env.STUDIO_TRUSTED_TYPESCRIPT_DIR=root;
+try { await access(env.STUDIO_BIN); } catch { throw new Error('找不到 studio.mjs，請先執行 npm run build -w packages/studio-kit 再跑整合測試'); }
 /** 本機檔案測試只使用測試專用狀態與暫存資料夾。 */
 env.LOCAL_FILES_SECRET=randomBytes(32).toString('hex');env.LOCAL_FILES_URL='http://127.0.0.1:3342';
 env.LOCAL_FILES_ENV=resolve('.runtime/integration/local-files.env');env.LOCAL_FILES_STATE_DIR=resolve('.runtime/integration/local-files');

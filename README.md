@@ -149,6 +149,8 @@ npm run test:prepare -- YOUR_MARIADB_CONTAINER
 npm run test:integration
 ```
 
+整合測試的藍圖段落會實際執行 studio，請先執行 `npm run build -w packages/studio-kit`；`tests/integration.mjs` 會自行以絕對路徑指定 `STUDIO_BIN`（專案根目錄的 `packages/studio-kit/dist/studio.mjs`）與 `STUDIO_TRUSTED_TYPESCRIPT_DIR`（專案根目錄），不讀取 `.env` 內的相對路徑，檔案不存在時會直接中止並提示建置。
+
 `tests/integration.mjs` 使用 `.runtime/integration.env`、`_test` 專用資料庫與 `tests/fake-codex.mjs`。測試會留下可檢查的 mock 紀錄，不會呼叫真實模型。
 
 本次自動驗證涵蓋：認證、HttpOnly cookie、寫入來源、官方目錄模型驗證、附件簽章與十檔上限、限額等待、API + runner 同時重啟後同 thread 接續、重送用量事件去重、確認排程後才執行、下載和路徑／symlink 邊界。
