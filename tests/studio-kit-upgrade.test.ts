@@ -1,15 +1,15 @@
 /** @file 驗證 studio upgrade 的純邏輯與來源讀取：版本比較、規範合併、範本差異、lock 計算、banner 解析、路徑驗證，以及來源與範本資料夾的安全讀取（符號連結、檔名、大小、深度與數量限制）。只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
 import { hashText } from '../packages/studio-kit/src/lock';
 import {
-  binaryVersion, canonicalJson, compareVersions, diffRecipes, isUpgradePath, mergeConventions, replacedFields, sameLock, upgradeLock, upgradePathErrors,
+  binaryVersion, canonicalJson, caseDuplicates, compareVersions, diffRecipes, isUpgradePath, isUpgradeSegment, mergeConventions, replacedFields, sameLock, unsafeKeyErrors, upgradeLock, upgradePathErrors,
 } from '../packages/studio-kit/src/upgrade';
-import { maxRecipeFiles, readRecipeTree, readUpgradeSource } from '../packages/studio-kit/src/upgrade-source';
+import { maxRecipeBytes, maxRecipeFiles, maxTreeErrors, readRecipeTree, readUpgradeSource } from '../packages/studio-kit/src/upgrade-source';
 
 /** 測試結束時刪除的暫存資料夾。 */
 const temps: string[] = [];
@@ -189,7 +189,7 @@ test('binaryVersion 讀得出打包產物的版本，原始碼與任意文字回
 });
 
 test('isUpgradePath 只接受 .studio/ 底下的專案相對 POSIX 路徑', () => {
-  for (const path of ['.studio/studio.mjs', '.studio/conventions.json', '.studio/lock.json', '.studio/recipes/a/b.json', '.studio/recipes/.gitkeep']) {
+  for (const path of ['.studio/studio.mjs', '.studio/conventions.json', '.studio/lock.json', '.studio/recipes/a/b.json']) {
     assert.equal(isUpgradePath(path), true, path);
   }
 });
@@ -205,7 +205,7 @@ test('isUpgradePath 拒絕絕對路徑、跳出專案、空或 . 段落、反斜
 test('isUpgradePath 拒絕 .studio 以外與 .git，大小寫不影響 .git 判斷且 .studio 必須完全相同', () => {
   const rejected: Record<string, string> = {
     業務檔案: 'apps/x.ts', 根目錄檔案: 'AGENTS.md', 大寫上層: '.STUDIO/x', 混合大小寫: '.Studio/lock.json', git: '.git/hooks/pre-commit', 大寫git: '.GIT/config',
-    內層git: '.studio/recipes/.git/x', 內層大寫git: '.studio/recipes/.GiT/x', 結尾點: '.studio/recipes/a.', 非法字元: '.studio/recipes/a b.json', 中文: '.studio/recipes/範本.json',
+    內層git: '.studio/recipes/.git/x', gitignore: '.studio/recipes/.gitignore', gitattributes: '.studio/recipes/a/.GitAttributes', gitkeep: '.studio/recipes/.gitkeep', 內層大寫git: '.studio/recipes/.GiT/x', 結尾點: '.studio/recipes/a.', 非法字元: '.studio/recipes/a b.json', 中文: '.studio/recipes/範本.json',
   };
   for (const [name, path] of Object.entries(rejected)) assert.equal(isUpgradePath(path), false, name);
 });
@@ -277,7 +277,7 @@ test('readRecipeTree 拒絕空白、中文、.git 與只差大小寫的檔名，
   put({ root, path: '.studio/recipes/.GIT/config', text: 'x' });
   const result = readRecipeTree({ base: root, label: '來源' });
   assert.equal(result.errors.length, 3);
-  assert.ok(result.errors.every(error => error.path === '.studio/recipes/(名稱不合法)'));
+  assert.deepEqual(result.errors.map(error => error.path).sort(), ['.studio/recipes/(名稱不合法)', '.studio/recipes/(名稱不合法)', '.studio/recipes/.GIT']);
   assertNoAbsolute({ errors: result.errors, root });
   assert.equal([...result.files.keys()].some(path => /space|範本|GIT/.test(path)), false);
 
@@ -400,4 +400,91 @@ test('readUpgradeSource：from 本身是符號連結時可讀取，其下的錯�
   assert.equal(badResult.value, null);
   assert.equal(badResult.errors.length, 1);
   assertNoAbsolute({ errors: badResult.errors, root: bad });
+});
+
+test('isUpgradeSegment 拒絕任何以 .git 開頭的名稱（不分大小寫）', () => {
+  for (const name of ['.git', '.GIT', '.gitignore', '.gitattributes', '.gitmodules', '.GitKeep']) assert.equal(isUpgradeSegment(name), false, name);
+  for (const name of ['git.txt', 'a.git', 'recipe.json', '.studio']) assert.equal(isUpgradeSegment(name), true, name);
+});
+
+test('caseDuplicates 回報不分大小寫下與先前重複的項目', () => {
+  assert.deepEqual(caseDuplicates({ paths: ['a', 'B', 'A', 'b', 'c'] }), ['A', 'b']);
+  assert.deepEqual(caseDuplicates({ paths: ['a', 'b'] }), []);
+});
+
+test('readRecipeTree 拒絕 .gitignore、.gitattributes、.gitmodules 等 .git 開頭的檔名，避免 check 與 lock 不一致', () => {
+  const root = makeSource();
+  put({ root, path: '.studio/recipes/.gitignore', text: '*\n' });
+  put({ root, path: '.studio/recipes/a/.GitAttributes', text: 'x' });
+  put({ root, path: '.studio/recipes/.gitmodules', text: 'x' });
+  const result = readRecipeTree({ base: root, label: '來源' });
+  assert.deepEqual(result.errors.map(error => error.path).sort(), ['.studio/recipes/.gitignore', '.studio/recipes/.gitmodules', '.studio/recipes/a/.GitAttributes']);
+  assert.ok(result.errors.every(error => error.message.includes('.git')));
+  assert.equal([...result.files.keys()].some(path => /\.git/i.test(path)), false);
+  assertNoAbsolute({ errors: result.errors, root });
+});
+
+/** 記錄範本資料夾內 readFileSync 的呼叫，其餘照常讀取。 @returns 被讀取的路徑清單。 */
+function spyReads(context: { mock: { method: (object: object, name: 'readFileSync', implementation: (...args: Parameters<typeof fs.readFileSync>) => unknown) => unknown } }): string[] {
+  const original = fs.readFileSync;
+  const reads: string[] = [];
+  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof original>) => {
+    if (String(args[0]).includes('/.studio/recipes/')) reads.push(String(args[0]));
+    return original(...args);
+  });
+  return reads;
+}
+
+test('readRecipeTree 超過檔案數上限時立即停止讀取，只回報一個錯誤', context => {
+  const root = temp();
+  for (let index = 0; index < maxRecipeFiles + 90; index += 1) put({ root, path: `.studio/recipes/f${String(index).padStart(4, '0')}.txt`, text: 'x' });
+  const reads = spyReads(context);
+  const result = readRecipeTree({ base: root, label: '專案' });
+  assert.ok(reads.length <= maxRecipeFiles, `讀了 ${reads.length} 個檔案`);
+  assert.deepEqual(result.errors.map(error => error.path), ['.studio/recipes']);
+  assert.match(result.errors[0].message, new RegExp(`${maxRecipeFiles} 個`));
+});
+
+test('readRecipeTree 超過總大小上限時在讀取前停止，不把整棵樹讀進記憶體', context => {
+  const root = temp();
+  const chunk = 'a'.repeat(900 * 1024);
+  for (let index = 0; index < 8; index += 1) put({ root, path: `.studio/recipes/big${index}.txt`, text: chunk });
+  const reads = spyReads(context);
+  const result = readRecipeTree({ base: root, label: '來源' });
+  assert.ok(reads.length * chunk.length <= maxRecipeBytes, `讀了 ${reads.length} 個大檔`);
+  assert.deepEqual(result.errors.map(error => error.path), ['.studio/recipes']);
+  assert.match(result.errors[0].message, /4 MiB/);
+});
+
+test('readRecipeTree 的錯誤清單有上限，超出的以一行摘要代替', () => {
+  const root = temp();
+  for (let index = 0; index < maxTreeErrors * 3; index += 1) put({ root, path: `.studio/recipes/bad name ${index}.txt`, text: 'x' });
+  const result = readRecipeTree({ base: root, label: '來源' });
+  assert.ok(result.errors.length <= maxTreeErrors + 1, `錯誤 ${result.errors.length} 筆`);
+  assert.match(result.errors[result.errors.length - 1].message, /其他問題未列出/);
+  assertNoAbsolute({ errors: result.errors, root });
+});
+
+test('mergeConventions：來源的 __proto__ 鍵不污染原型，也不影響 changed；unsafeKeyErrors 回報可讀錯誤', () => {
+  const source = JSON.parse('{"schemaVersion":1,"name":"demo","version":"1.1.0","__proto__":{"layers":{"x":["y"]}}}') as Record<string, unknown>;
+  const project = { schemaVersion: 1, name: 'demo', version: '1.0.0' };
+  const merged = mergeConventions({ project, source });
+  assert.equal(Object.getPrototypeOf(merged.value), Object.prototype);
+  assert.equal(Object.hasOwn(merged.value, 'layers'), false);
+  assert.equal(merged.changed.includes('layers'), false);
+  assert.ok(Object.hasOwn(merged.value, '__proto__'), '鍵必須保留，讓之後的格式驗證拒絕');
+  assert.equal(({} as Record<string, unknown>).layers, undefined);
+  const errors = unsafeKeyErrors({ value: source, label: '來源' });
+  assert.deepEqual(errors.map(error => error.path), ['來源 conventions.json:__proto__']);
+  assert.match(errors[0].message, /__proto__/);
+  assert.deepEqual(unsafeKeyErrors({ value: JSON.parse('{"a":{"b":[{"__proto__":1}]}}'), label: '專案' }).map(error => error.path), ['專案 conventions.json:a.b[0].__proto__']);
+  assert.deepEqual(unsafeKeyErrors({ value: project, label: '專案' }), []);
+});
+
+test('upgradeLock：固定檔路徑為 __proto__ 時不污染原型', () => {
+  const previous = { schemaVersion: 1 as const, tool: '1.0.0', lockedAt: 'a', conventions: 'c', fixed: {}, recipes: {} };
+  const result = upgradeLock({ conventionsText: '{}', recipeTexts: {}, fixed: ['__proto__'], previous, readFixed: () => '內容', tool: '1.1.0', now: new Date(0) });
+  assert.equal(Object.getPrototypeOf(result.lock.fixed), Object.prototype);
+  assert.deepEqual(result.newlyLocked, ['__proto__']);
+  assert.ok(Object.hasOwn(result.lock.fixed, '__proto__'));
 });

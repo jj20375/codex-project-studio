@@ -66,7 +66,8 @@ export function mergeConventions({ project, source }: { project: Record<string, 
   const value: Record<string, unknown> = {};
   for (const key of [...Object.keys(source), ...appendedFields.filter(key => !Object.hasOwn(source, key))]) {
     const merged = pick(key);
-    if (merged !== undefined) value[key] = merged;
+    /** 以 defineProperty 建立自有屬性：直接指派 __proto__ 會改寫原型，讓 changed 與輸出被污染。 */
+    if (merged !== undefined) Object.defineProperty(value, key, { value: merged, enumerable: true, writable: true, configurable: true });
   }
   const changed = [...replacedFields, 'guidelines'].filter(key => canonicalJson(project[key]) !== canonicalJson(value[key]));
   const notes: string[] = [];
@@ -106,13 +107,15 @@ export function upgradeLock({ conventionsText, recipeTexts, fixed, previous, rea
   conventionsText: string; recipeTexts: Readonly<Record<string, string>>; fixed: readonly string[]; previous: Lock;
   readFixed: (path: string) => string | null; tool: string; now: Date;
 }): { lock: Lock; newlyLocked: string[]; missing: string[] } {
-  const fixedTexts: Record<string, string> = {};
+  /** 以項目清單再轉成物件，避免路徑為 __proto__ 時直接指派改寫原型。 */
+  const fixedEntries: Array<[string, string]> = [];
   const missing: string[] = [];
   for (const path of fixed.filter(item => !Object.hasOwn(previous.fixed, item))) {
     const text = readFixed(path);
     if (text === null) missing.push(path);
-    else fixedTexts[path] = text;
+    else fixedEntries.push([path, text]);
   }
+  const fixedTexts: Record<string, string> = Object.fromEntries(fixedEntries);
   const lock = createLock({ conventionsText, fixedTexts, recipeTexts, tool, now });
   const kept = fixed.filter(path => Object.hasOwn(previous.fixed, path)).map(path => [path, previous.fixed[path]] as const);
   lock.fixed = Object.fromEntries([...Object.entries(lock.fixed), ...kept].sort(([a], [b]) => byPath(a, b)));
@@ -130,9 +133,9 @@ export function binaryVersion(text: string): string | null {
   return bannerPattern.exec(text)?.[1] ?? null;
 }
 
-/** 單一路徑段落是否可安全用在升級：只含英數字與 . _ -、不是 . 或 ..（也不是全點）、不以點結尾（Windows 會省略）、不是 .git（不分大小寫）。 @param segment 路徑的一段。 @returns 是否安全。 */
+/** 單一路徑段落是否可安全用在升級：只含英數字與 . _ -、不是 . 或 ..（也不是全點）、不以點結尾（Windows 會省略）、不以 .git 開頭（不分大小寫；.gitignore 等會讓 git 的檔案列舉與升級鎖定不一致）。 @param segment 路徑的一段。 @returns 是否安全。 */
 export function isUpgradeSegment(segment: string): boolean {
-  return segmentPattern.test(segment) && !/^\.+$/.test(segment) && !segment.endsWith('.') && segment.toLowerCase() !== '.git';
+  return segmentPattern.test(segment) && !/^\.+$/.test(segment) && !segment.endsWith('.') && !segment.toLowerCase().startsWith('.git');
 }
 
 /** 判斷路徑能否交給 applyPlan 寫入：專案相對 POSIX 路徑、至少兩段且第一段正好是 .studio（大小寫必須相同，避免在不分大小寫的檔案系統上對應到別的目錄）、每段都通過 isUpgradeSegment（因此沒有 ..、空段落、反斜線、控制字元與 .git）、長度不超過上限。升級只會動 .studio/ 底下的檔案，其餘（含 AGENTS.md 等 sync 目標）由 sync 的流程負責。 @param path 專案相對路徑。 @returns 是否可寫入。 */
@@ -154,5 +157,34 @@ export function upgradePathErrors({ paths }: { paths: readonly string[] }): Conf
     if (seen.has(key)) errors.push({ path, message: '此路徑與其他檔案只差大小寫，不分大小寫的檔案系統上會互相覆蓋' });
     seen.add(key);
   }
+  return errors;
+}
+
+/** 回報在不分大小寫下與先前項目重複的項目（保留先出現者）；不分大小寫的檔案系統上兩者是同一個檔案。 @param input 名稱或路徑清單。 @returns 後出現的重複項目，維持輸入順序。 */
+export function caseDuplicates({ paths }: { paths: readonly string[] }): string[] {
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const path of paths) {
+    const key = path.toLowerCase();
+    if (seen.has(key)) duplicates.push(path);
+    seen.add(key);
+  }
+  return duplicates;
+}
+
+/** 找出 JSON 內任何層級的自有 __proto__ 鍵（JSON.parse 會把它建成一般屬性，合併或之後的指派可能改寫原型）；有就拒絕。 @param input 已解析的 JSON 值與訊息名稱（「來源」或「專案」）。 @returns 每個 __proto__ 鍵一筆錯誤；訊息只含 JSON 路徑。 */
+export function unsafeKeyErrors({ value, label }: { value: unknown; label: string }): ConfigError[] {
+  const errors: ConfigError[] = [];
+  const walk = (item: unknown, path: string) => {
+    if (Array.isArray(item)) item.forEach((child, index) => walk(child, `${path}[${index}]`));
+    else if (isJsonObject(item)) {
+      for (const key of Object.keys(item)) {
+        const child = path === '' ? key : `${path}.${key}`;
+        if (key === '__proto__') errors.push({ path: `${label} conventions.json:${child}`, message: `${label}的規範含有不允許的 __proto__ 欄位` });
+        walk(item[key], child);
+      }
+    }
+  };
+  walk(value, '');
   return errors;
 }
