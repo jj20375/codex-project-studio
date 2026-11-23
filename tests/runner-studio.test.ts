@@ -238,6 +238,9 @@ test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不�
     'apps/web/src/components/Summary.tsx': `/** @file 違規示範：重複區塊。 */\nexport default function Summary() { return <div>${repeatedBlock}${repeatedBlock}${repeatedBlock}</div>; }\n`,
     '.prettierrc': '{ "singleQuote": false }\n',
     'apps/api/tsconfig.json': '{ "compilerOptions": { "strict": false } }\n',
+    // tsconfig 也要遵守結尾換行與行尾空白：web 只缺結尾換行，tests 只有行尾空白（strict 皆維持啟用）
+    'apps/web/tsconfig.json': '{ "compilerOptions": { "strict": true } }',
+    'tests/tsconfig.json': '{ "compilerOptions": { "strict": true } } \n',
   } });
   const report = await check(sessionId);
   assert.equal(report.ok, false);
@@ -251,6 +254,8 @@ test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不�
     'headers:apps/api/src/modules/status/no-header.service.ts',
     'headers:apps/api/src/modules/status/no-newline.service.ts',
     'headers:apps/api/tsconfig.json',
+    'headers:apps/web/tsconfig.json',
+    'content:tests/tsconfig.json',
     'naming:apps/api/src/modules/status/Wrong.controller.ts',
     'tsx-duplicate-ui:apps/web/src/components/Summary.tsx',
   ].sort());
@@ -259,6 +264,7 @@ test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不�
   assert.equal(line('boundaries', 'apps/api/src/modules/status/leaky.controller.ts'), 2);
   assert.equal(line('boundaries', 'apps/web/src/components/LeakyPanel.tsx'), 3);
   assert.equal(report.findings.filter(finding => finding.rule === 'boundaries').length, 2);
+  assert.equal(line('content', 'tests/tsconfig.json'), 1);
 });
 
 test('astro-nestjs 藍圖：api-module 範本建立三個檔案並註冊到 AppModule，之後驗收仍通過', async () => {
