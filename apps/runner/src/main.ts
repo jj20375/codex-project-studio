@@ -10,7 +10,9 @@ import { resolve, extname } from 'node:path';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { cleanupProject, inspectProject, projectExists } from './project-cleanup.js';
-import { writeBlueprint } from './blueprint-writer.js';
+import { createProject, verifyBlueprint } from './project-builder.js';
+import { checkProject, listRecipes, runNew } from './project-studio.js';
+import { SafeError } from './studio-runner.js';
 
 /** 內部共享金鑰，只供 API 與 runner 通訊。 */
 const secret = process.env.RUNNER_SECRET;
@@ -36,6 +38,28 @@ let child: ChildProcessWithoutNullStreams | undefined;
 let ready: Promise<unknown> | undefined;
 /** 僅開放本系統需要的協定，阻擋設定、外部憑證注入與任意程序管理。 */
 const methods = new Set(['account/read', 'account/login/start', 'account/login/cancel', 'account/logout', 'account/rateLimits/read', 'model/list', 'thread/start', 'thread/resume', 'thread/read', 'turn/start', 'turn/interrupt']);
+
+/** 專案建置、驗收與功能骨架方法：不需要 Codex 程序，只在 runner 內以受信任的 studio 執行。 */
+const projectMethods = new Set(['runner/createProject', 'runner/verifyBlueprint', 'runner/projectCheck', 'runner/projectRecipes', 'runner/projectNew']);
+/** 驗收與功能清單只需要 session 識別碼。 */
+const projectSessionSchema = z.object({ sessionId: z.uuid() }).strict();
+/** 功能骨架參數：範本識別碼、功能名稱、範本參數與（套用時的）預覽指紋；實際白名單由 runNew 依範本宣告再驗證。 */
+const projectNewSchema = z.object({
+  sessionId: z.uuid(),
+  recipe: z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/).max(64),
+  name: z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/).max(64),
+  params: z.record(z.string().regex(/^[a-z][A-Za-z0-9]*$/), z.union([z.string().max(200), z.boolean()])).default({}),
+  digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict();
+
+/** 執行專案方法並驗證參數。 @param input 方法名稱與未驗證的參數。 @returns 可序列化的結果。 */
+async function runProjectMethod({ method, params }: { method: string; params: unknown }): Promise<unknown> {
+  if (method === 'runner/createProject') return createProject({ workspace, value: params });
+  if (method === 'runner/verifyBlueprint') return verifyBlueprint({ value: params });
+  if (method === 'runner/projectNew') return runNew({ workspace, ...projectNewSchema.parse(params) });
+  const { sessionId } = projectSessionSchema.parse(params);
+  return method === 'runner/projectCheck' ? checkProject({ workspace, sessionId }) : listRecipes({ workspace, sessionId });
+}
 
 /** 將協定通知送給 API；心跳與重連由 HTTP 層處理。 @param event 協定事件。 @returns 無。 */
 function broadcast(event: unknown) {
@@ -152,15 +176,16 @@ const server = createServer(async (request, response) => {
       await writeFile(target, bytes, { flag: 'wx' });
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ localPath: target, originalName: name, note: '這是唯讀來源的沙盒副本；修改原檔必須使用 local_files propose 並由使用者確認套用。' })); return;
     }
-    if (body.method === 'runner/writeBlueprint') {
+    if (typeof body.method === 'string' && projectMethods.has(body.method)) {
       try {
-        const result = await writeBlueprint({ workspace, value: body.params });
+        const result = await runProjectMethod({ method: body.method, params: body.params });
         response.setHeader('Content-Type', 'application/json');
         response.end(JSON.stringify(result));
       } catch (error) {
-        const message = error instanceof Error && /^(已有同名檔案：|專案工作區已存在$|找不到有效的專案工作區$)/.test(error.message)
-          ? error.message : '無法在工作區安全產生藍圖檔案';
-        response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message }));
+        /** 只有明確標示為可回報的錯誤與參數驗證失敗才是 400；其餘為內部錯誤，一律使用通用訊息避免洩漏路徑或 schema。 */
+        const status = error instanceof SafeError || error instanceof z.ZodError ? 400 : 500;
+        const message = error instanceof SafeError ? error.message : error instanceof z.ZodError ? '專案操作的參數不正確' : '無法完成專案操作，請稍後再試';
+        response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message }));
       }
       return;
     }
