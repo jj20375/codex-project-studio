@@ -182,7 +182,7 @@ try {
  const appliedFeature=await json(managedProject+'/features',{method:'POST',body:{...featureSetup,digest:generatedPlan.digest}});
  assert.equal(appliedFeature.report.applied,true);
  assert.deepEqual(appliedFeature.report.create,generatedPlan.report.create);
- assert.notEqual((await request(managedProject+'/features',{method:'POST',body:{...featureSetup,digest:generatedPlan.digest}})).status,200,'同名功能不覆寫');
+ assert.equal((await request(managedProject+'/features',{method:'POST',body:{...featureSetup,digest:generatedPlan.digest}})).status,409,'同名功能不覆寫：清單已變更，須重新預覽');
  assert.deepEqual((await json(managedProject+'/audit')).findings,[]);
  console.log('PASS：藍圖預覽與發布、鎖定版本建案、選配模組、架構驗收與功能新增不覆寫');
  const exportParent=resolve('.runtime/integration/exports-'+projectSession.id);await mkdir(exportParent,{recursive:true});
