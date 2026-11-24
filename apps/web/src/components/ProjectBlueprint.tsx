@@ -235,7 +235,9 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
         {applied.check ? <CheckSummary report={applied.check} /> : <p>已寫入，請重新執行架構驗收確認結果。</p>}
       </div>}
     </fieldset>}
-    {targets.length > 0 && <fieldset className="capability-group"><legend>升級到藍圖新版</legend>
+    {/* 升級成功後已沒有更新的版本，但結果與寫入後的檢查仍要留在畫面上，所以有 upgraded 時也要顯示這個區塊 */}
+    {(targets.length > 0 || upgraded) && <fieldset className="capability-group"><legend>升級到藍圖新版</legend>
+      {targets.length > 0 && <>
       <p className="form-hint">只更新 .studio 的規範、功能範本與 studio 工具，並重新產生 AI 規則文件與提交檢查；不會修改業務程式。建議先提交目前的變更。</p>
       <label>目標版本<select value={upgradeTarget} disabled={busy} onChange={event => { setUpgradeTarget(event.target.value); setUpgradePlan(null); setUpgraded(null); }}>
         <option value="">選擇版本</option>
@@ -245,6 +247,7 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
       {upgradePlan && <>
         <UpgradeSummary result={upgradePlan} />
         <button type="button" className="primary-button" disabled={busy || !canConfirmUpgrade(upgradePlan)} onClick={() => void run('upgrade-apply')}>確認升級</button>
+      </>}
       </>}
       {upgraded && <div>
         <UpgradeSummary result={upgraded} />
