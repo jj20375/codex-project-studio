@@ -233,7 +233,7 @@ docker compose up -d --build
 1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。
 2. 儲存範本及能力設定，在「架構藍圖」點「預覽待發布藍圖」。系統會先**試建**一次（見下），通過後確認檔案與模組清單再發布。新增內容時提高宣告中的版本編號，再發布新版本。
 3. 從新聊天選該範本及架構版本，輸入專案代號並勾選能力。確認檔案清單後，由 runner 在 Docker 工作區建立 `project/`。同一版本的來源內容與預設選項以發布當下的資料為準。
-4. 從聊天右上角開啟「架構藍圖」，執行驗收、預覽並新增功能骨架，或比較其他已發布版本。
+4. 從聊天右上角開啟「架構藍圖」，執行驗收、預覽並新增功能骨架、升級到藍圖新版，或比較其他已發布版本。
 5. 完成業務程式與驗證後用「匯出專案」複製到本機。匯出仍由使用者確認新資料夾。匯出後請在新位置執行 `git init` 與 `node .studio/studio.mjs sync --yes`（需要 Node 24 或更新版本），還原 Git 提交前檢查與 Claude Code 掛鉤。
 
 不支援舊格式（含 `generators`、`rules`、`exceptions`，且沒有 `.studio/conventions.json` 的藍圖），也不提供轉換工具：含舊欄位的草稿會被拒絕；已發布的舊版本不會列出，也不能用於建案或比較，須依下列新格式重新整理並發布為新版本。
@@ -259,7 +259,30 @@ docker compose up -d --build
 - **建案**：所選能力的開發準則會先寫進 `conventions.json` 的 `guidelines`，再由 `studio sync` 同步到 `AGENTS.md`。runner 在 session 資料夾內的暫存資料夾依序執行：寫入檔案（不覆蓋）、複製 studio.mjs 到 `.studio/studio.mjs`、`git init`、`studio lock`、`studio sync`、`studio check`（不跑建置與測試指令，結束碼須為 0），全部成功才改名為 `project/`；失敗不留下半成品。`.studio/lock.json`、`.studio/studio.mjs`、`.studio/hooks` 與 `.git` 由 runner 產生，藍圖不可提供。
 - **驗收**：執行專案內的 `studio check`，報告顯示未通過的規則與未執行的建置、測試與部署驗收。專案內的 `.studio/studio.mjs` 供 Codex 與開發者在專案中直接使用（例如 `node .studio/studio.mjs check`），工作室的驗收則一律使用映像內的版本，不採用專案內被修改過的副本。
 - **功能骨架**：`studio new --list` 列出範本；先預覽將新增的檔案、插入與衝突，確認後以預覽指紋寫入，內容與預覽不一致或有衝突就不寫入，寫入後再做規範檢查。
-- **版本比較**：比較專案原版與其他已發布版本的檔案差異，標記專案內已修改的檔案，並提示規範（`conventions.json` 或功能範本）是否變動，供手動合併。
+- **版本比較**：比較專案原版與其他已發布版本的檔案差異，標記專案內已修改的檔案，並提示規範（`conventions.json` 或功能範本）是否變動，供手動合併。需要套用新版規範與功能範本時，請改用「升級到藍圖新版」。
+
+#### 升級到藍圖新版
+
+專案建立後，藍圖可能發布新版（規則調整、新的功能範本、新版 studio）。`studio upgrade` 只更新專案的**規範層**，不會修改業務程式。
+
+- **指令**：`node <新版>/studio.mjs upgrade --from <範本資料夾> [--yes] [--json] [--allow-downgrade]`。必須用**新版**的 `studio.mjs` 執行，它會成為專案的 `.studio/studio.mjs`；預設只列出變更清單，加 `--yes` 才寫入；結束碼 0 成功、1 已寫入但寫入後的檢查有未通過項目、2 拒絕或錯誤。來源是含 `.studio/` 的資料夾（範本資料夾或解開的發布版本）。
+- **更新與保留**：
+
+| 項目 | 處理 |
+| --- | --- |
+| `.studio/studio.mjs` | 換成執行中的這份 |
+| `.studio/recipes/**` | 整個換成來源的（新增、修改、移除都會列出） |
+| `conventions.json` 的規則欄位（`layers`、`boundaries`、`naming`、`headers`、`content`、`required`、`fixed`、`adapters`、`commands`、`sync`、`version` 等） | 換成來源的 |
+| `exceptions`、`ignore` | 一律保留專案的 |
+| `variables` | 保留專案的，並補上來源新增的鍵 |
+| `guidelines`（開發準則） | 來源非空才取代，否則保留專案的 |
+| AGENTS.md／CLAUDE.md 管理區塊、hooks、`.claude/settings.json` | 升級後重新產生 |
+| `.studio/lock.json` | 重新鎖定；仍是固定檔的沿用舊雜湊，新增的固定檔以專案目前內容鎖定 |
+| 業務程式與其他檔案 | 不動 |
+
+- **拒絕條件**：專案的 `.studio/` 與鎖定不一致（未經核准的修改）、來源版本不高於目前版本（相同版本只有在規則與範本都沒變時才允許，讓重跑與資料庫更新失敗後的重試保持冪等）、規範名稱不同、來源不合法（驗證失敗、符號連結、超過大小或數量限制），以及任何要寫入的路徑不在 `.studio/` 或 AI 規則同步目標內。拒絕時完全不寫入；寫入失敗會整批還原。
+- **Studio**：專案對話框的「升級到藍圖新版」可選擇比目前新的已發布版本 → 預覽變更清單（含保留的專案設定與需手動處理的同步項目）→ 確認。只能升級、不能降版；`studio.mjs` 更新為 runner 映像內的版本；成功後聊天的藍圖版本隨之更新。若寫入成功但資料庫更新失敗，重新整理後再升級一次即可，不會重複寫入。
+- **限制**：不遷移或合併業務程式；除保留欄位外不做三方合併；固定檔的內容不隨新版更新；一次跨多個版本時直接套用目標版本；來源與專案若有只差大小寫的路徑（例如移除 `Foo.json` 又新增 `foo.json`）會保守地拒絕。建議升級前先 commit，升級後用 `git diff` 審查 `.studio/` 與 AI 規則文件的變更。
 
 #### STUDIO_BIN 與 STUDIO_TRUSTED_TYPESCRIPT_DIR
 
@@ -275,6 +298,7 @@ runner 在容器內（沙盒外）執行 studio，而專案資料夾是 Codex �
 - `AGENTS.md` 的「不可修改 `.studio/`」只是給 Codex 的指示，沒有技術強制力。
 - 這是完整性的限制，不是執行環境的逃逸：工作室只執行映像內的 `studio.mjs`，以最小環境變數執行，不執行專案資料夾內的任何程式（含專案內的 `.studio/studio.mjs` 與 `node_modules`）。
 - 建議做法：把 `.studio/` 的變更列為程式碼審查的必看項目，或把匯出專案的 `.studio/` 與已發布的藍圖版本比對。聊天的「比較藍圖版本」只會標示「兩版之間內容有差異、且專案內已被修改」的檔案，不比對兩版相同的檔案，也不比對 `.studio/lock.json` 與 `.studio/studio.mjs`；因此它只能輔助，不能取代對 `.studio/` 變更的人工審查。
+- 升級（`studio upgrade`）會以來源取代規則與功能範本，專案原有的例外、忽略路徑與變數則保留，這些保留項目仍需人工審查：保留的例外可能是 Codex 自行 `lock` 後加入的，請在預覽時逐筆確認。Studio 的升級只接受 runner 自行建立的暫存資料夾作為來源，而且只能升級到較新的版本，不接受降版。
 
 #### 自動檢查範圍
 

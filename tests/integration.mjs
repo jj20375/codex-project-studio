@@ -1,7 +1,7 @@
 /** @file 真實 MariaDB 與 mock Codex 的整合驗證：認證、上傳、排程、官方事件去重及限額後重啟續跑。 */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, readFile, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
+import { access, cp, readFile, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 const root = process.cwd();
@@ -185,6 +185,35 @@ try {
  assert.equal((await request(managedProject+'/features',{method:'POST',body:{...featureSetup,digest:generatedPlan.digest}})).status,409,'同名功能不覆寫：清單已變更，須重新預覽');
  assert.deepEqual((await json(managedProject+'/audit')).findings,[]);
  console.log('PASS：藍圖預覽與發布、鎖定版本建案、選配模組、架構驗收與功能新增不覆寫');
+ const upgradeSource=resolve('.runtime/integration/blueprint-upgrade-'+randomBytes(4).toString('hex'));
+ await cp(blueprintSource,upgradeSource,{recursive:true});
+ const upgradeTemplate=await json('/templates',{method:'POST',body:{name:'藍圖升級測試',path:upgradeSource}});
+ const upgradeBase=`/templates/${upgradeTemplate.id}/blueprints`;
+ const firstDraft=await json(upgradeBase+'/draft');
+ await json(upgradeBase,{method:'POST',body:{digest:firstDraft.digest}});
+ const upgradeSetup={version:firstDraft.version,name:'upgrade-portal',selected:['public-site']};
+ const upgradePlan=await json(upgradeBase+'/plan',{method:'POST',body:upgradeSetup});
+ const upgradeSession=await json('/sessions',{method:'POST',body:{...sessionBody,templateId:upgradeTemplate.id,capabilities:upgradeSetup.selected,blueprint:{version:upgradeSetup.version,name:upgradeSetup.name,digest:upgradePlan.digest}}});
+ const upgradeProject=`/sessions/${upgradeSession.id}/blueprint`;
+ // 發布 v2：提高版本並修改規範說明與一個功能範本的說明
+ const bump=async(path,change)=>{const file=resolve(upgradeSource,path);await writeFile(file,JSON.stringify(change(JSON.parse(await readFile(file,'utf8'))),null,2)+'\n');};
+ await bump('architecture.blueprint.json',value=>({...value,version:'2.1.0'}));
+ await bump('.studio/conventions.json',value=>({...value,version:'2.1.0',description:(value.description??'')+'（2.1.0）'}));
+ await bump('.studio/recipes/ui-component/recipe.json',value=>({...value,description:value.description+'（新版）'}));
+ const secondDraft=await json(upgradeBase+'/draft');
+ await json(upgradeBase,{method:'POST',body:{digest:secondDraft.digest}});
+ const upgradePreview=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.1.0'}});
+ const changed=upgradePreview.report.files.map(file=>file.path);
+ for(const path of ['.studio/conventions.json','.studio/recipes/ui-component/recipe.json','.studio/lock.json','AGENTS.md'])assert.ok(changed.includes(path),`升級預覽應包含 ${path}：${JSON.stringify(changed)}`);
+ assert.equal(upgradePreview.report.applied,false);
+ assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.1.0',digest:'0'.repeat(64)}})).status,409);
+ const upgradeApplied=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.1.0',digest:upgradePreview.digest}});
+ assert.equal(upgradeApplied.report.applied,true);
+ assert.equal(upgradeApplied.report.check.ok,true);
+ assert.equal((await json(`/sessions/${upgradeSession.id}`)).session.selection.blueprint.version,'2.1.0');
+ assert.equal((await json(upgradeProject+'/audit')).ok,true);
+ assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.1.0'}})).status,400,'已是目標版本，不能再升級');
+ console.log('PASS：藍圖升級預覽、過期指紋、套用、快照更新與驗收');
  const exportParent=resolve('.runtime/integration/exports-'+projectSession.id);await mkdir(exportParent,{recursive:true});
  assert.equal((await request(`/sessions/${projectSession.id}/export`,{method:'POST',body:{parent:exportParent,name:'empty-app'}})).status,400);
  const projectDir=resolve(settings.WORKSPACE_DIR,projectSession.id,'project');await mkdir(resolve(projectDir,'apps/api/src'),{recursive:true});await mkdir(resolve(projectDir,'node_modules/x'),{recursive:true});
