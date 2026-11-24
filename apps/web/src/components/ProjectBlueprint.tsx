@@ -1,8 +1,9 @@
-/** @file 執行專案的 studio 規範驗收、依專案功能範本預覽並產生功能，及查看架構版本差異；寫入檔案前一定先給使用者確認清單。 */
+/** @file 執行專案的 studio 規範驗收、依專案功能範本預覽並產生功能、查看架構版本差異，並升級到藍圖新版；寫入檔案前一定先給使用者確認清單。 */
 import { useState } from 'react';
 import useSWR from 'swr';
 import { X } from 'lucide-react';
-import { api, type BlueprintPlan, type BlueprintVersion, type CheckReport, type ConfigIssue, type FeatureResult, type NewReport, type RecipeEntry, type RuleId } from './api';
+import { api, type BlueprintPlan, type BlueprintVersion, type CheckReport, type ConfigIssue, type FeatureResult, type NewReport, type RecipeEntry, type RuleId, type UpgradeResult } from './api';
+import { canConfirmUpgrade, describeRuleChanges, fileKindLabels, groupFileChanges, manualSyncTargets, upgradeTargets } from './upgradeView';
 import { buildParams, countFindings, currentFields, hasPlaceholderDefault, isFeatureNameValid, missingParams, resolveRecipe, type FieldValues } from './recipeForm';
 
 interface Comparison {
@@ -72,6 +73,39 @@ function FeatureReport({ report }: { /** 預覽或套用報告。 */ report: New
   </div>;
 }
 
+/** 顯示藍圖升級的預覽或已套用結果：版本、檔案變更、規則欄位、保留的專案設定、需手動處理的同步項目與錯誤。 */
+function UpgradeSummary({ result }: { /** 預覽或套用的升級結果。 */ result: UpgradeResult }) {
+  const { report } = result;
+  const groups = groupFileChanges(report.files);
+  const manual = manualSyncTargets(report);
+  const done = report.applied;
+  const titles = { create: done ? '已新增的檔案' : '將新增的檔案', update: done ? '已更新的檔案' : '將更新的檔案', remove: done ? '已移除的檔案' : '將移除的檔案' } as const;
+  const { exceptions, variables, ignore } = report.rules.preserved;
+  return <div>
+    {report.from && report.to && <p role="status">{report.from.version} → {report.to.version}，studio {report.studio.from ?? '未知'} → {report.studio.to}</p>}
+    {result.addedCapabilities.length > 0 && <p>新增能力 {result.addedCapabilities.join('、')}</p>}
+    {result.removedCapabilities.length > 0 && <p>移除能力 {result.removedCapabilities.join('、')}</p>}
+    {(['create', 'update', 'remove'] as const).map(action => groups[action].length > 0 && <div key={action}><p>{titles[action]}</p>
+      <ul aria-label={titles[action]}>{groups[action].map(file => <li key={file.path}><code>{file.path}</code>（{fileKindLabels[file.kind]}）</li>)}</ul></div>)}
+    {report.files.length === 0 && !report.errors.length && <p>沒有需要變更的檔案。</p>}
+    <p>{report.rules.changed.length ? `規則變更：${describeRuleChanges(report.rules.changed)}` : '規則欄位沒有變更'}</p>
+    <p>{report.rules.guidelines === 'source' ? '開發準則：取自新版藍圖' : '開發準則：保留專案目前的設定'}</p>
+    {(exceptions.length > 0 || variables.length > 0 || ignore.length > 0) && <div><p>保留的專案設定（請確認仍需保留）</p>
+      <ul aria-label="保留的專案設定">
+        {exceptions.map(item => <li key={item.rule + item.path}>例外 <code>{item.path}</code> {ruleLabels[item.rule] ?? item.rule}（核准：{item.approvedBy}）</li>)}
+        {variables.length > 0 && <li>變數 {variables.join('、')}</li>}
+        {ignore.length > 0 && <li>忽略路徑 {ignore.length} 筆</li>}
+      </ul></div>}
+    {report.rules.addedVariables.length > 0 && <p>由新版補上的變數 {report.rules.addedVariables.join('、')}</p>}
+    {manual.length > 0 && <div><p>需要手動處理的 AI 規則同步項目</p>
+      <ul aria-label="需手動處理的同步項目">{manual.map(item => <li key={item.path}><code>{item.path}</code> {item.reason}</li>)}</ul></div>}
+    {report.ignored.length > 0 && <p>新版來源中未使用的項目 {report.ignored.map(item => `${item.path}（${item.reason}）`).join('、')}</p>}
+    {report.notes.length > 0 && <ul aria-label="升級補充說明">{report.notes.map(note => <li key={note}>{note}</li>)}</ul>}
+    {report.errors.length > 0 && <div role="alert" className="form-error form-error-multiline"><p>無法升級</p>
+      <ul>{report.errors.map((error: ConfigIssue) => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul></div>}
+  </div>;
+}
+
 /** 讓工程師在專案聊天操作與目前鎖定版本有關的動作。 */
 export default function ProjectBlueprint({ sessionId, templateId, version, close, onFilesChanged }: {
   /** 藍圖專案所屬聊天。 */ sessionId: string;
@@ -89,6 +123,9 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
   /** 最近一次編輯的範本參數；只在屬於目前範本時使用，切換範本即回到預設。 */ const [edited, setEdited] = useState<{ recipeId: string; fields: FieldValues } | null>(null);
   /** 必須再次確認的功能清單與綁定它的指紋。 */ const [plan, setPlan] = useState<FeatureResult | null>(null);
   /** 功能檔案寫入後的結果與規範檢查。 */ const [applied, setApplied] = useState<NewReport | null>(null);
+  /** 作為升級目標的藍圖版本。 */ const [upgradeTarget, setUpgradeTarget] = useState('');
+  /** 待確認的升級預覽與綁定它的指紋。 */ const [upgradePlan, setUpgradePlan] = useState<UpgradeResult | null>(null);
+  /** 已套用的升級結果與寫入後的規範檢查。 */ const [upgraded, setUpgraded] = useState<UpgradeResult | null>(null);
   /** 作為比較目標的藍圖版本。 */ const [target, setTarget] = useState('');
   /** 工作區與目標版本比較結果。 */ const [comparison, setComparison] = useState<Comparison | null>(null);
   /** 處理請求期間停用所有動作。 */ const [busy, setBusy] = useState(false);
@@ -99,6 +136,7 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
   const missing = recipe ? missingParams({ params: recipe.params, fields }) : [];
   const ready = !!recipe && isFeatureNameValid(name) && missing.length === 0;
   const available = versions?.filter(row => row.version !== version) ?? [];
+  const targets = upgradeTargets({ versions, current: version });
 
   /** 修改任何功能欄位都讓舊預覽作廢，避免確認的內容與畫面不同。 @param input 參數名稱與新值。 */
   function changeField({ key, value }: { key: string; value: string | boolean }) {
@@ -109,7 +147,7 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
   }
 
   /** 依選擇執行查詢或確認新增檔案。 */
-  async function run(action: 'audit' | 'preview' | 'create' | 'compare') {
+  async function run(action: 'audit' | 'preview' | 'create' | 'compare' | 'upgrade-preview' | 'upgrade-apply') {
     setBusy(true);
     setError('');
     setMessage('');
@@ -117,6 +155,16 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
       if (action === 'audit') {
         setAudit(null);
         setAudit(await api<CheckReport>(base + '/audit'));
+      } else if (action === 'upgrade-preview') {
+        setUpgraded(null);
+        setUpgradePlan(await api<UpgradeResult>(base + '/upgrade', { method: 'POST', body: JSON.stringify({ version: upgradeTarget }) }));
+      } else if (action === 'upgrade-apply') {
+        const result = await api<UpgradeResult>(base + '/upgrade', { method: 'POST', body: JSON.stringify({ version: upgradeTarget, digest: upgradePlan?.digest }) });
+        if (result.report.applied) {
+          setUpgradePlan(null); setUpgraded(result); setUpgradeTarget(''); setAudit(null); setPlan(null); setApplied(null); setComparison(null);
+          setMessage(`已升級到 ${result.report.to?.version ?? upgradeTarget}。`);
+          onFilesChanged();
+        } else setUpgradePlan(result);
       } else if (action === 'compare') {
         setComparison(null);
         setComparison(await api<Comparison>(base + '/compare?version=' + encodeURIComponent(target)));
@@ -178,6 +226,22 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
       {applied && <div>
         <FeatureReport report={applied} />
         {applied.check ? <CheckSummary report={applied.check} /> : <p>已寫入，請重新執行架構驗收確認結果。</p>}
+      </div>}
+    </fieldset>}
+    {targets.length > 0 && <fieldset className="capability-group"><legend>升級到藍圖新版</legend>
+      <p className="form-hint">只更新 .studio 的規範、功能範本與 studio 工具，並重新產生 AI 規則文件與提交檢查；不會修改業務程式。建議先提交目前的變更。</p>
+      <label>目標版本<select value={upgradeTarget} disabled={busy} onChange={event => { setUpgradeTarget(event.target.value); setUpgradePlan(null); setUpgraded(null); }}>
+        <option value="">選擇版本</option>
+        {targets.map(item => <option key={item} value={item}>{item}</option>)}
+      </select></label>
+      <button type="button" className="text-button" disabled={busy || !upgradeTarget} onClick={() => void run('upgrade-preview')}>預覽升級</button>
+      {upgradePlan && <>
+        <UpgradeSummary result={upgradePlan} />
+        <button type="button" className="primary-button" disabled={busy || !canConfirmUpgrade(upgradePlan)} onClick={() => void run('upgrade-apply')}>確認升級</button>
+      </>}
+      {upgraded && <div>
+        <UpgradeSummary result={upgraded} />
+        {upgraded.report.check ? <CheckSummary report={upgraded.report.check} /> : <p>已升級，請重新執行架構驗收確認結果。</p>}
       </div>}
     </fieldset>}
     {!!available.length && <fieldset className="capability-group"><legend>比較藍圖版本</legend>

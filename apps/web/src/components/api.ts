@@ -92,6 +92,42 @@ export interface FeatureResult {
   /** 預覽或套用報告。 */ report: NewReport;
   /** 綁定預覽內容，確認時回傳以防清單在確認前被改變。 */ digest: string;
 }
+/** studio upgrade 報告中的單一檔案變更。 */
+export interface UpgradeFileChange {
+  /** 專案相對路徑。 */ path: string;
+  /** 新增、更新或移除。 */ action: 'create' | 'update' | 'remove';
+  /** 種類：studio 工具、規範、功能範本、規範鎖定或 AI 規則同步目標。 */ kind: 'studio' | 'conventions' | 'recipe' | 'lock' | 'sync';
+  /** 新內容的雜湊；移除與規範鎖定（含時間戳記）為 null。 */ sha256: string | null;
+}
+/** studio upgrade 的報告，只列畫面用到的欄位。 */
+export interface UpgradeReport {
+  /** 專案目前的規範名稱與版本；讀不到時為 null。 */ from: { name: string; version: string } | null;
+  /** 來源規範名稱與版本；尚未讀到來源時為 null。 */ to: { name: string; version: string } | null;
+  /** 專案現有與執行中 studio.mjs 的版本；現有的不是打包檔案或不存在時 from 為 null。 */ studio: { from: string | null; to: string };
+  /** 所有檔案變更，依路徑排序；要移除的範本也列在這裡。 */ files: UpgradeFileChange[];
+  /** 規範欄位的處理結果。 */
+  rules: {
+    /** 內容改變的規範欄位。 */ changed: string[];
+    /** 開發準則取自來源或保留專案。 */ guidelines: 'source' | 'project';
+    /** 專案保留的設定，列出讓負責人在確認前審查。 */
+    preserved: { exceptions: Array<{ rule: RuleId; path: string; approvedBy: string }>; variables: string[]; ignore: string[] };
+    /** 由來源補上的變數鍵。 */ addedVariables: string[];
+  };
+  /** AI 規則同步目標的狀態；規範沒有 sync 時為空陣列。 */
+  sync: Array<{ target: string; path: string; status: 'create' | 'update' | 'unchanged' | 'manual' | 'skipped'; reason?: string }>;
+  /** 來源 .studio 內未使用的項目。 */ ignored: Array<{ path: string; reason: string }>;
+  /** 補充說明，例如新增固定檔的鎖定方式與來源沒有範本時的移除提醒。 */ notes: string[];
+  /** 是否已寫入；預覽時為 false。 */ applied: boolean;
+  /** 寫入後的規範檢查；預覽時為 null。 */ check: CheckReport | null;
+  /** 拒絕、寫入或寫入後步驟的錯誤；非空時不能套用。 */ errors: ConfigIssue[];
+}
+/** 藍圖升級預覽或套用的回應。 */
+export interface UpgradeResult {
+  /** studio upgrade 報告。 */ report: UpgradeReport;
+  /** 綁定預覽內容，確認時回傳以防清單在確認前被改變。 */ digest: string;
+  /** 目標版本連帶新增的能力。 */ addedCapabilities: string[];
+  /** 目標版本移除的能力。 */ removedCapabilities: string[];
+}
 /** 使用者確認前看到的實際寫入計畫。 */
 export interface BlueprintPlan {
   /** 綁定畫面所列檔案內容。 */ digest: string;
