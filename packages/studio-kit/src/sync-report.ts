@@ -13,8 +13,8 @@ export interface SyncReport {
   /** 未核准、設定、寫入或 git 設定錯誤。 */ errors: ConfigError[];
 }
 
-/** 狀態的顯示符號與文字。 */
-const statusLabels: Record<SyncTargetState['status'], string> = { create: '+ 新增', update: '~ 更新', unchanged: '= 已是最新', manual: '! 手動', skipped: '- 略過' };
+/** 狀態的顯示符號與文字；upgrade 的文字報告共用。 */
+export const statusLabels: Record<SyncTargetState['status'], string> = { create: '+ 新增', update: '~ 更新', unchanged: '= 已是最新', manual: '! 手動', skipped: '- 略過' };
 
 /** 決定結束碼。 @param report 報告。 @returns 0 成功、2 錯誤。 */
 export function exitCodeOfSync(report: SyncReport): 0 | 2 {
