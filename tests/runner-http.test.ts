@@ -107,6 +107,8 @@ test('參數不合法回 400 與通用訊息，不洩漏 schema 細節或路徑'
     ['runner/projectRecipes', {}],
     ['runner/projectNew', { sessionId: randomUUID(), recipe: 'Api', name: 'x' }],
     ['runner/projectNew', { sessionId: randomUUID(), recipe: 'api-module', name: 'x', params: { route: 5 } }],
+    ['runner/projectUpgrade', { sessionId: randomUUID(), files: [{ path: 'apps/x.ts', text: 'x' }] }],
+    ['runner/projectUpgrade', { sessionId: randomUUID(), files: [{ path: '.studio/conventions.json', text: '{}' }], digest: 'nope' }],
   ] as const) {
     const result = await rpc({ method, params });
     assert.equal(result.status, 400, `${method} ${JSON.stringify(params)}`);
@@ -120,6 +122,24 @@ test('SafeError 的訊息原樣回傳', async () => {
   const result = await rpc({ method: 'runner/projectCheck', params: { sessionId: randomUUID() } });
   assert.equal(result.status, 400);
   assert.equal(result.body.message, '找不到有效的專案工作區');
+});
+
+test('runner/projectUpgrade 預覽成功；預覽過期的回應才帶 stale-digest 代碼，其他 SafeError 沒有 code 欄位', async () => {
+  const sessionId = randomUUID();
+  const created = await rpc({ method: 'runner/createProject', params: { sessionId, files: await readTree({ dir: source, exclude: generated }) } });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const files = (await readTree({ dir: join(source, '.studio') })).map(file => ({ path: `.studio/${file.path}`, text: file.text }));
+  const preview = await rpc({ method: 'runner/projectUpgrade', params: { sessionId, files } });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.match((preview.body.digest as string), /^[0-9a-f]{64}$/);
+  assert.equal((preview.body.report as { applied: boolean }).applied, false);
+  const stale = await rpc({ method: 'runner/projectUpgrade', params: { sessionId, files, digest: 'a'.repeat(64) } });
+  assert.equal(stale.status, 400);
+  assert.deepEqual(stale.body, { message: '升級清單已變更，請重新預覽', code: 'stale-digest' });
+  const missing = await rpc({ method: 'runner/projectUpgrade', params: { sessionId: randomUUID(), files } });
+  assert.equal(missing.status, 400);
+  assert.deepEqual(missing.body, { message: '找不到有效的專案工作區' });
+  assert.equal('code' in missing.body, false);
 });
 
 test('非預期的內部錯誤回通用訊息，不含路徑', async () => {

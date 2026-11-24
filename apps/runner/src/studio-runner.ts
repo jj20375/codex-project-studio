@@ -1,8 +1,8 @@
 /** @file 在沙盒外執行映像內受信任的 studio.mjs 與 git；專案資料夾內容一律視為不可信，所以只執行映像內的程式並限縮環境變數。 */
 import { execFile } from 'node:child_process';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 
 /** 機器可讀的錯誤代碼；API 依此判斷，不比對訊息文字。 */
 export type SafeErrorCode = 'stale-digest';
@@ -53,18 +53,39 @@ export async function runSafe({ command, args, cwd, timeoutMs }: { command: stri
   } finally { await rm(home, { recursive: true, force: true }); }
 }
 
-/** 禁止透過 runStudio 使用的旗標：它們會呼叫 git，而 git 會執行不可信專案 .git/config 內 filter.* 設定的驅動程式。 */
-const forbiddenFlags = ['--changed', '--staged'];
+/** upgrade 來源暫存資料夾的名稱前綴；runStudio 只接受 runner 自己以 mkdtemp 在系統暫存資料夾建立的這種資料夾作為 --from。 */
+export const upgradeSourcePrefix = 'studio-upgrade-';
+/** mkdtemp 產生的完整名稱（前綴加 6 碼）。 */
+const upgradeSourceName = /^studio-upgrade-[A-Za-z0-9]{6}$/;
+/** 禁止透過 runStudio 使用的旗標：--changed／--staged 會呼叫 git diff（可能執行專案 .git/config 的 filter 驅動）；--allow-downgrade 只給開發者在本機使用，Studio 永遠不降版。 */
+const forbiddenFlags = ['--changed', '--staged', '--allow-downgrade'];
+
+/** 驗證 --from：只能出現一次、只能搭配 upgrade、不可用 --from= 形式，值必須是 realpath(os.tmpdir()) 底下名稱符合 studio-upgrade-XXXXXX 的實際資料夾（存在、不是連結、realpath 等於自身）；避免把主機上任意資料夾當作升級來源。 @param args studio 參數。 */
+async function checkUpgradeSource(args: string[]): Promise<void> {
+  const positions = args.flatMap((arg, index) => (arg === '--from' || arg.startsWith('--from=') ? [index] : []));
+  if (!positions.length) return;
+  const reject = new SafeError('不允許的 studio 參數');
+  if (positions.length > 1 || args[positions[0]] !== '--from' || args[0] !== 'upgrade') throw reject;
+  const value = args[positions[0] + 1];
+  const base = await realpath(tmpdir());
+  if (!value || dirname(value) !== base || !upgradeSourceName.test(basename(value))) throw reject;
+  try {
+    const info = await lstat(value);
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(value) !== value) throw reject;
+  } catch { throw reject; }
+}
 
 /**
  * 執行 studio.mjs 子指令。
  * 安全邊界：這裡只能執行完整的 `check`、`new`（預覽與套用）、`new --list`，以及對 Studio 自己建立的暫存資料夾執行 `lock`／`sync`；
+ * `upgrade` 只能以 runner 自建的系統暫存資料夾（studio-upgrade-XXXXXX，realpath 後比對）為 `--from` 來源，且永遠不可帶 `--allow-downgrade`；
  * 絕對不可執行 `check --changed` 或 `check --staged`（會跑 git，可能執行不可信專案 .git/config 的 filter.* 驅動），所以出現這兩個旗標時直接拒絕。
  * @param input 專案根目錄、參數與逾時（預設 60 秒）。
  * @returns 結果。
  */
 export async function runStudio({ root, args, timeoutMs = 60_000 }: { root: string; args: string[]; timeoutMs?: number }): Promise<RunResult> {
   if (args.some(arg => forbiddenFlags.some(flag => arg === flag || arg.startsWith(`${flag}=`)))) throw new SafeError('不允許的 studio 參數');
+  await checkUpgradeSource(args);
   // studio 的參數解析不限 --root 位置（已實測放在子指令與其他旗標之後可用），因此統一附加在最後
   return runSafe({ command: process.execPath, args: [await studioBinary(), ...args, '--root', root], cwd: root, timeoutMs });
 }

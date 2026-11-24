@@ -15,14 +15,14 @@ const buildStepTimeoutMs = 120_000;
 const maxOutputChars = 1200;
 
 /** 單一藍圖檔案：每段路徑只允許安全字元、不含 . 與 ..，避免路徑逃逸。 */
-const blueprintFileSchema = z.object({
+export const blueprintFileSchema = z.object({
   path: z.string().max(240).refine(path => path.split('/').every(part =>
     /^[a-zA-Z0-9._-]+$/.test(part) && part !== '.' && part !== '..')),
   text: z.string().max(640 * 1024),
 }).strict();
 
 /** 逐檔建立父資料夾並以獨占方式（wx）寫入，不覆蓋既有檔案；路徑須已通過 blueprintFileSchema。 @param input 目的資料夾與檔案清單。 */
-async function writeFiles({ dir, files }: { dir: string; files: Array<{ path: string; text: string }> }): Promise<void> {
+export async function writeFiles({ dir, files }: { dir: string; files: Array<{ path: string; text: string }> }): Promise<void> {
   for (const file of files) {
     const target = resolve(dir, file.path);
     await mkdir(dirname(target), { recursive: true });

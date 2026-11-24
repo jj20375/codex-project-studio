@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { cleanupProject, inspectProject, projectExists } from './project-cleanup.js';
 import { createProject, verifyBlueprint } from './project-builder.js';
 import { checkProject, listRecipes, runNew } from './project-studio.js';
+import { runUpgrade } from './project-upgrade.js';
 import { SafeError } from './studio-runner.js';
 
 /** 內部共享金鑰，只供 API 與 runner 通訊。 */
@@ -40,7 +41,7 @@ let ready: Promise<unknown> | undefined;
 const methods = new Set(['account/read', 'account/login/start', 'account/login/cancel', 'account/logout', 'account/rateLimits/read', 'model/list', 'thread/start', 'thread/resume', 'thread/read', 'turn/start', 'turn/interrupt']);
 
 /** 專案建置、驗收與功能骨架方法：不需要 Codex 程序，只在 runner 內以受信任的 studio 執行。 */
-const projectMethods = new Set(['runner/createProject', 'runner/verifyBlueprint', 'runner/projectCheck', 'runner/projectRecipes', 'runner/projectNew']);
+const projectMethods = new Set(['runner/createProject', 'runner/verifyBlueprint', 'runner/projectCheck', 'runner/projectRecipes', 'runner/projectNew', 'runner/projectUpgrade']);
 /** 驗收與功能清單只需要 session 識別碼。 */
 const projectSessionSchema = z.object({ sessionId: z.uuid() }).strict();
 /** 功能骨架參數：範本識別碼、功能名稱、範本參數與（套用時的）預覽指紋；實際白名單由 runNew 依範本宣告再驗證。 */
@@ -57,6 +58,7 @@ async function runProjectMethod({ method, params }: { method: string; params: un
   if (method === 'runner/createProject') return createProject({ workspace, value: params });
   if (method === 'runner/verifyBlueprint') return verifyBlueprint({ value: params });
   if (method === 'runner/projectNew') return runNew({ workspace, ...projectNewSchema.parse(params) });
+  if (method === 'runner/projectUpgrade') return runUpgrade({ workspace, value: params });
   const { sessionId } = projectSessionSchema.parse(params);
   return method === 'runner/projectCheck' ? checkProject({ workspace, sessionId }) : listRecipes({ workspace, sessionId });
 }

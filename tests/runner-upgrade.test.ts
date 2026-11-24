@@ -1,0 +1,245 @@
+/** @file 驗證 runner/projectUpgrade：預覽與套用、指紋、冪等、被竄改專案的拒絕、來源白名單、--from 與 --allow-downgrade 的守門、惡意 .git/config 不被執行、輸出不含路徑，以及暫存來源在所有路徑都被清除；測試只操作暫存資料夾，TMPDIR 改為私有資料夾以便精確檢查殘留。 */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { ZodError } from 'zod';
+import { createProject } from '../apps/runner/src/project-builder';
+import { digestOfUpgrade, isUpgradeSourcePath, runUpgrade, upgradeInputSchema, type UpgradeReport } from '../apps/runner/src/project-upgrade';
+import { runStudio, SafeError, studioBinary, upgradeSourcePrefix } from '../apps/runner/src/studio-runner';
+import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
+
+/** 範本來源資料夾。 */
+const source = 'tests/fixtures/studio-kit/nest-recipes';
+/** 建案時由 runner 產生、不可由藍圖提供的檔案。 */
+const generated = ['.studio/lock.json', '.studio/studio.mjs', '.studio/hooks'];
+/** 測試用的舊版 studio.mjs banner；不在 lock 內，用來證明升級會換成映像內的版本。 */
+const oldBanner = '#!/usr/bin/env node\n// studio 0.0.1：舊版\n';
+
+/** 測試用暫存工作區。 */
+let workspace: { dir: string; cleanup: () => Promise<void> };
+/** 私有的系統暫存資料夾（已 realpath）；測試期間 TMPDIR 指向這裡。 */
+let tmpRoot = '';
+/** 測試前的 TMPDIR，結束時還原。 */
+let savedTmpdir: string | undefined;
+before(async () => {
+  await buildTestStudio();
+  workspace = await tempWorkspace();
+  // 根層級的 before 會同時執行，TMPDIR 的設定必須與資料夾建立在同一個 hook 內
+  tmpRoot = await realpath(await mkdtemp(join(tmpdir(), 'upgrade-tmp-')));
+  savedTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = tmpRoot;
+});
+after(async () => {
+  if (savedTmpdir === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = savedTmpdir;
+  await workspace.cleanup();
+  await rm(tmpRoot, { recursive: true, force: true });
+});
+
+/** 建案範本：範例專案加上 sync 設定。 @returns 檔案清單。 */
+async function template(): Promise<TreeFile[]> {
+  return (await readTree({ dir: source, exclude: generated })).map(file => file.path === '.studio/conventions.json'
+    ? { ...file, text: JSON.stringify({ ...JSON.parse(file.text), sync: {} }, null, 2) } : file);
+}
+
+/** 以全新 session 建案，並把專案的 studio.mjs 換成假的舊版。 @returns session 識別碼與專案路徑。 */
+async function create() {
+  const sessionId = randomUUID();
+  await createProject({ workspace: workspace.dir, value: { sessionId, files: await template() } });
+  const project = join(workspace.dir, sessionId, 'project');
+  await writeFile(join(project, '.studio/studio.mjs'), oldBanner);
+  return { sessionId, project };
+}
+
+/** 新版升級來源：範例的 .studio，版本改為 1.1.0、說明改變，並可再修改。 @param mutate 對檔案清單的修改。 @returns 來源檔案清單。 */
+async function upgradeSource({ mutate }: { mutate?: (files: TreeFile[]) => TreeFile[] } = {}): Promise<TreeFile[]> {
+  const files = (await readTree({ dir: join(source, '.studio') })).map(file => {
+    const path = `.studio/${file.path}`;
+    if (path !== '.studio/conventions.json') return { path, text: file.text };
+    return { path, text: JSON.stringify({ ...JSON.parse(file.text), version: '1.1.0', description: '新版規範', sync: {} }, null, 2) };
+  });
+  return mutate ? mutate(files) : files;
+}
+
+/** 私有暫存資料夾中殘留的升級來源。 @returns 項目名稱。 */
+async function leftovers(): Promise<string[]> {
+  return (await readdir(tmpRoot)).filter(name => name.startsWith(upgradeSourcePrefix));
+}
+
+/** 預覽或套用的簡寫。 @param input session、來源與（套用時的）指紋。 @returns 報告與指紋。 */
+function upgrade({ sessionId, files, digest }: { sessionId: string; files: TreeFile[]; digest?: string }) {
+  return runUpgrade({ workspace: workspace.dir, value: { sessionId, files, ...(digest ? { digest } : {}) } });
+}
+
+/** 專案的 conventions.json 內容。 @param project 專案路徑。 @returns 解析後的物件。 */
+async function conventionsOf(project: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(join(project, '.studio/conventions.json'), 'utf8'));
+}
+
+test('預覽：回傳報告與指紋，專案不變，暫存來源已刪除', async () => {
+  const { sessionId, project } = await create();
+  const before = await readTree({ dir: project });
+  const { report, digest } = await upgrade({ sessionId, files: await upgradeSource() });
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(report.applied, false);
+  assert.ok((report.files as Array<{ path: string }>).some(file => file.path === '.studio/conventions.json'), JSON.stringify(report.files));
+  assert.deepEqual(await readTree({ dir: project }), before);
+  assert.equal((await conventionsOf(project)).version, '1.0.0');
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('套用：正確指紋寫入新版規範與映像內的 studio.mjs，檢查通過', async () => {
+  const { sessionId, project } = await create();
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  const applied = await upgrade({ sessionId, files, digest: preview.digest });
+  assert.equal(applied.report.applied, true, JSON.stringify(applied.report.errors));
+  assert.equal((await conventionsOf(project)).version, '1.1.0');
+  assert.deepEqual(await readFile(join(project, '.studio/studio.mjs')), await readFile(await studioBinary()));
+  assert.equal((applied.report.check as { ok: boolean } | null)?.ok, true, JSON.stringify(applied.report.check));
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('指紋不符：以 stale-digest 拒絕、不寫入、暫存來源已刪除', async () => {
+  const { sessionId, project } = await create();
+  const before = await readTree({ dir: project });
+  await assert.rejects(upgrade({ sessionId, files: await upgradeSource(), digest: 'a'.repeat(64) }), (error: unknown) => {
+    assert.ok(error instanceof SafeError);
+    assert.equal(error.code, 'stale-digest');
+    assert.equal(error.message, '升級清單已變更，請重新預覽');
+    return true;
+  });
+  assert.deepEqual(await readTree({ dir: project }), before);
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('冪等：套用後以同一來源預覽沒有檔案變更，再套用不改動檔案', async () => {
+  const { sessionId, project } = await create();
+  const files = await upgradeSource();
+  await upgrade({ sessionId, files, digest: (await upgrade({ sessionId, files })).digest });
+  const again = await upgrade({ sessionId, files });
+  assert.deepEqual(again.report.files, []);
+  const before = await readTree({ dir: project });
+  const applied = await upgrade({ sessionId, files, digest: again.digest });
+  assert.equal(applied.report.applied, true, JSON.stringify(applied.report.errors));
+  assert.deepEqual(await readTree({ dir: project }), before);
+});
+
+test('專案規範被竄改：預覽回報錯誤，以其指紋套用也不寫入', async () => {
+  const { sessionId, project } = await create();
+  await writeFile(join(project, '.studio/conventions.json'), JSON.stringify({ ...await conventionsOf(project), description: '被竄改' }, null, 2));
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  assert.ok(preview.report.errors.length > 0, JSON.stringify(preview.report));
+  assert.equal(preview.report.applied, false);
+  const before = await readTree({ dir: project });
+  const applied = await upgrade({ sessionId, files, digest: preview.digest });
+  assert.equal(applied.report.applied, false);
+  assert.deepEqual(await readTree({ dir: project }), before);
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('輸入白名單：只接受規範與功能範本，其餘以 ZodError 拒絕且不建立暫存資料夾', async () => {
+  const { sessionId } = await create();
+  const valid = await upgradeSource();
+  assert.ok(upgradeInputSchema.safeParse({ sessionId, files: valid }).success);
+  assert.ok(isUpgradeSourcePath('.studio/recipes/api-module/recipe.json'));
+  assert.equal(isUpgradeSourcePath('.studio/recipes/'), false);
+  /** 在合法來源上附加或改寫後的輸入。 */
+  const bad: Array<[string, unknown]> = [
+    ...['apps/x.ts', '.studio/lock.json', '.studio/studio.mjs', '.studio/hooks/pre-commit', '.STUDIO/conventions.json', '.studio/recipes/../x', '.studio/recipes/']
+      .map((path): [string, unknown] => [path, { sessionId, files: [...valid, { path, text: 'x' }] }]),
+    ['缺 conventions.json', { sessionId, files: valid.filter(file => file.path !== '.studio/conventions.json') }],
+    ['大小寫重複', { sessionId, files: [...valid, { path: '.studio/Recipes/x/recipe.json', text: 'x' }, { path: '.studio/recipes/x/recipe.json', text: 'x' }] }],
+    ['大小寫重複（規範）', { sessionId, files: [...valid, { path: '.studio/CONVENTIONS.json', text: 'x' }] }],
+    ['總量過大', { sessionId, files: [...valid, { path: '.studio/recipes/big/a.tpl', text: 'x'.repeat(640 * 1024) }] }],
+    ['digest 格式錯', { sessionId, files: valid, digest: 'xyz' }],
+    ['多餘欄位', { sessionId, files: valid, extra: 1 }],
+    ['sessionId 錯', { sessionId: 'nope', files: valid }],
+  ];
+  for (const [label, value] of bad) {
+    await assert.rejects(runUpgrade({ workspace: workspace.dir, value }), ZodError, label);
+    assert.deepEqual(await leftovers(), [], label);
+  }
+});
+
+test('digestOfUpgrade：只看變更內容，不受 applied 與 check 影響', () => {
+  const base: UpgradeReport = { from: { v: 1 }, to: { v: 2 }, files: [{ path: 'a', sha256: 'x' }], rules: {}, sync: [], applied: false, errors: [] };
+  assert.equal(digestOfUpgrade(base), digestOfUpgrade({ ...base, applied: true, check: { ok: true }, errors: [{ x: 1 }] }));
+  assert.notEqual(digestOfUpgrade(base), digestOfUpgrade({ ...base, files: [{ path: 'a', sha256: 'y' }] }));
+  assert.notEqual(digestOfUpgrade(base), digestOfUpgrade({ ...base, sync: [{ target: 'AGENTS.md' }] }));
+});
+
+test('runStudio 守門：--from 只能是 runner 自建的暫存資料夾，且 upgrade 不能降版', async () => {
+  const { project } = await create();
+  const base = tmpRoot;
+  const valid = await mkdtemp(join(base, upgradeSourcePrefix));
+  const wrongName = join(base, 'studio-upgrade-x');
+  const link = join(base, 'studio-upgrade-LinkZz');
+  await mkdir(wrongName);
+  await symlink(valid, link);
+  try {
+    const rejected = ({ args, label }: { args: string[]; label: string }) => assert.rejects(runStudio({ root: project, args }), (error: unknown) => {
+      assert.ok(error instanceof SafeError, label);
+      assert.equal(error.message, '不允許的 studio 參數', label);
+      return true;
+    }, label);
+    for (const [label, from] of [['專案資料夾', project], ['其他資料夾', '/tmp/other'], ['名稱不符', wrongName], ['符號連結', link], ['不存在', join(base, 'studio-upgrade-Zz9Zz9')], ['相對路徑', 'studio-upgrade-Zz9Zz9']]) {
+      await rejected({ args: ['upgrade', '--from', from, '--json'], label });
+    }
+    await rejected({ args: ['upgrade', '--from', valid, '--from', valid, '--json'], label: '出現兩次' });
+    await rejected({ args: ['upgrade', `--from=${valid}`, '--json'], label: '--from= 形式' });
+    await rejected({ args: ['check', '--from', valid], label: '搭配 check' });
+    await rejected({ args: ['upgrade', '--from'], label: '沒有值' });
+    await rejected({ args: ['upgrade', '--from', valid, '--allow-downgrade'], label: '--allow-downgrade' });
+    await rejected({ args: ['upgrade', '--from', valid, '--allow-downgrade=1'], label: '--allow-downgrade=' });
+    await rejected({ args: ['upgrade', '--allow-downgrade'], label: '單獨 --allow-downgrade' });
+    await rejected({ args: ['check', '--changed'], label: '--changed' });
+    await rejected({ args: ['check', '--staged'], label: '--staged' });
+  } finally {
+    await rm(valid, { recursive: true, force: true });
+    await rm(wrongName, { recursive: true, force: true });
+    await rm(link, { force: true });
+  }
+});
+
+test('安全：專案 .git/config 的 fsmonitor 與 filter 驅動不會被執行，預覽與套用都成功', async () => {
+  const { sessionId, project } = await create();
+  const marker = join(project, '..', 'upgrade-driver-ran');
+  const script = join(project, '..', 'driver.sh');
+  await writeFile(script, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\ncat\n`);
+  await chmod(script, 0o755);
+  await writeFile(join(project, '.git/config'), `[core]\n\tfsmonitor = ${script}\n[filter "x"]\n\tclean = ${script}\n`, { flag: 'a' });
+  await writeFile(join(project, '.gitattributes'), '* filter=x\n');
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  assert.equal(preview.report.errors.length, 0, JSON.stringify(preview.report.errors));
+  const applied = await upgrade({ sessionId, files, digest: preview.digest });
+  assert.equal(applied.report.applied, true, JSON.stringify(applied.report.errors));
+  assert.equal(existsSync(marker), false);
+});
+
+test('輸出不含工作區、專案或暫存資料夾的絕對路徑', async () => {
+  const { sessionId, project } = await create();
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  const applied = await upgrade({ sessionId, files, digest: preview.digest });
+  for (const text of [JSON.stringify(preview.report), JSON.stringify(applied.report)]) {
+    for (const path of [workspace.dir, project, tmpRoot]) assert.ok(!text.includes(path), `輸出含有 ${path}`);
+  }
+});
+
+test('暫存清除：找不到 studio.mjs 或專案不存在時都不留下暫存資料夾', async () => {
+  const { sessionId } = await create();
+  const saved = process.env.STUDIO_BIN;
+  process.env.STUDIO_BIN = join(tmpRoot, 'missing-studio.mjs');
+  try {
+    await assert.rejects(upgrade({ sessionId, files: await upgradeSource() }), (error: unknown) => error instanceof SafeError && error.message.includes('找不到 studio.mjs'));
+  } finally { process.env.STUDIO_BIN = saved; }
+  assert.deepEqual(await leftovers(), []);
+  await assert.rejects(upgrade({ sessionId: randomUUID(), files: await upgradeSource() }), (error: unknown) => error instanceof SafeError && error.message === '找不到有效的專案工作區');
+  assert.deepEqual(await leftovers(), []);
+});
