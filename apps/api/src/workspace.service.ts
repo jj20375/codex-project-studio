@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { Session, Message, Job, Feature, Attachment, Schedule, UsageEvent, Execution, database } from './db';
 import { config } from './config';
 import { usageDelta } from './usage';
-import { rpc, subscribe } from './runner';
+import { rpc, subscribe, RunnerError } from './runner';
 import { localFiles, localFilesTool } from './local-files';
 import { isQuotaError, quotaRetryAt, type Limits } from './quota';
 import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier, cleanupInput, blueprintFeatureInput } from './validation';
@@ -20,8 +20,8 @@ import { exportProject } from './project-export';
 import { blueprintVersionInput } from './blueprint-validation';
 import { compareProjectBlueprint, managedProjectInstructions, planProject } from './project-blueprints';
 
-/** runner 在預覽已過期時回傳的固定訊息；API 以此判斷要回 409 而不是 400。 */
-const staleFeatureMessage = '功能清單已變更，請重新預覽';
+/** runner 回報預覽過期的錯誤代碼。 */
+const staleDigestCode = 'stale-digest';
 
 /** 僅使用與此應用相關的官方協定欄位，未知的新增欄位可向前相容。 */
 interface Turn {
@@ -167,7 +167,7 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
       if (error instanceof ConflictException) throw error;
       const message = error instanceof Error ? error.message : '無法產生功能檔案';
       /** 預覽過期代表清單與使用者確認的不同，需重新預覽，與一般失敗區分。 */
-      if (message === staleFeatureMessage) throw new ConflictException(message);
+      if (error instanceof RunnerError && error.code === staleDigestCode) throw new ConflictException(message);
       throw new BadRequestException(message);
     } finally { this.ticking = false; this.projectOperations.delete(id); }
   }

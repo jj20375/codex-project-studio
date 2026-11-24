@@ -4,8 +4,17 @@ import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
-/** 可直接回報給使用者的錯誤；訊息不含路徑、憑證或內部細節。 */
-export class SafeError extends Error {}
+/** 機器可讀的錯誤代碼；API 依此判斷，不比對訊息文字。 */
+export type SafeErrorCode = 'stale-digest';
+
+/** 可直接回報給使用者的錯誤；訊息不含路徑、憑證或內部細節，code 讓 API 分辨需要特別處理的情況（目前只有預覽過期）。 */
+export class SafeError extends Error {
+  /** 錯誤代碼；一般錯誤沒有。 */ readonly code: SafeErrorCode | undefined;
+  constructor(message: string, code?: SafeErrorCode) {
+    super(message);
+    this.code = code;
+  }
+}
 
 /** 子程序執行結果；code 為 -1 代表逾時、輸出過大或無法啟動。 */
 export interface RunResult {

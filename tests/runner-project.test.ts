@@ -96,12 +96,21 @@ test('runNew 套用：正確指紋寫入檔案、插入生效且檢查通過', a
   assert.equal((await checkProject({ workspace: workspace.dir, sessionId }) as Report).ok, true);
 });
 
-test('runNew 套用但指紋不符：拒絕且不寫入', async () => {
+test('runNew 套用但指紋不符：拒絕且不寫入，並帶 stale-digest 錯誤代碼；其他 SafeError 沒有代碼', async () => {
   const { sessionId, project } = await create();
   await rejectsSafe({
     run: runNew({ workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'orders', params: {}, digest: 'a'.repeat(64) }),
     message: '功能清單已變更',
   });
+  await assert.rejects(
+    runNew({ workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'orders', params: {}, digest: 'a'.repeat(64) }),
+    (error: unknown) => error instanceof SafeError && error.code === 'stale-digest',
+  );
+  await assert.rejects(
+    runNew({ workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'orders', params: { other: 'x' } }),
+    (error: unknown) => error instanceof SafeError && error.code === undefined,
+  );
+  assert.equal(new SafeError('一般錯誤').code, undefined);
   assert.equal(existsSync(join(project, 'apps/api/src/modules/orders')), false);
 });
 

@@ -185,7 +185,7 @@ const server = createServer(async (request, response) => {
         /** 只有明確標示為可回報的錯誤與參數驗證失敗才是 400；其餘為內部錯誤，一律使用通用訊息避免洩漏路徑或 schema。 */
         const status = error instanceof SafeError || error instanceof z.ZodError ? 400 : 500;
         const message = error instanceof SafeError ? error.message : error instanceof z.ZodError ? '專案操作的參數不正確' : '無法完成專案操作，請稍後再試';
-        response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message }));
+        response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message, ...(error instanceof SafeError && error.code ? { code: error.code } : {}) }));
       }
       return;
     }

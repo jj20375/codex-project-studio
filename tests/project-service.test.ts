@@ -12,7 +12,7 @@ import { buildTestStudio } from './blueprint-test-utils';
 
 /** 範例藍圖資料夾。 */
 const sample = 'blueprints/astro-nestjs';
-/** runner 對功能預覽過期的固定訊息，API 以此判斷要回 409。 */
+/** runner 對功能預覽過期的訊息；API 只看錯誤代碼，不比對這段文字。 */
 const staleMessage = '功能清單已變更，請重新預覽';
 /** 一個有效的 64 位十六進位指紋，用於套用功能。 */
 const digest = 'a'.repeat(64);
@@ -78,7 +78,7 @@ function mockRunner({ context, handler }: { context: TestContext; handler?: Hand
       if (call.method === 'model/list') return Response.json({ data: [{ model: 'm1', displayName: 'M1', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium', isDefault: true }], nextCursor: null });
     } catch (error) {
       const message = error instanceof api.SafeError ? error.message : error instanceof z.ZodError ? '專案操作的參數不正確' : error instanceof Error ? error.message : '失敗';
-      return Response.json({ message }, { status: 400 });
+      return Response.json({ message, ...(error instanceof api.SafeError && error.code ? { code: error.code } : {}) }, { status: 400 });
     }
     throw new Error('未預期的 runner 方法：' + call.method);
   };
@@ -239,17 +239,21 @@ test('功能骨架套用：有進行中、排隊、執行中任務或最新任�
 test('功能骨架套用：runner 回報預覽過期為 409，其他 runner 失敗為 400 並帶 runner 的安全訊息，兩者都釋放鎖', async context => {
   const service = new api.WorkspaceService();
   const session = mockSession({ context });
-  /** 下一次 projectNew 要丟出的訊息。 */
-  let failure = staleMessage;
-  mockRunner({ context, handler: call => { if (call.method === 'runner/projectNew') throw new Error(failure); } });
+  /** 下一次 projectNew 要丟出的錯誤。 */
+  let failure: Error = new api.SafeError(staleMessage, 'stale-digest');
+  mockRunner({ context, handler: call => { if (call.method === 'runner/projectNew') throw failure; } });
   const value = { recipe: 'api-module', name: 'billing', params: {}, digest };
   await assert.rejects(service.projectFeature({ id: session.id, value }), (error: unknown) => error instanceof ConflictException && error.getStatus() === 409 && error.message === staleMessage);
   assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
-  failure = '找不到此功能範本';
-  await assert.rejects(service.projectFeature({ id: session.id, value }), (error: unknown) => error instanceof BadRequestException && error.getStatus() === 400 && error.message === failure);
+  // 訊息與過期訊息相同但沒有代碼：不再比對文字，視為一般失敗（400）
+  failure = new api.SafeError(staleMessage);
+  await assert.rejects(service.projectFeature({ id: session.id, value }), (error: unknown) => error instanceof BadRequestException && error.getStatus() === 400 && error.message === staleMessage);
+  assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
+  failure = new Error('找不到此功能範本');
+  await assert.rejects(service.projectFeature({ id: session.id, value }), (error: unknown) => error instanceof BadRequestException && error.getStatus() === 400 && error.message === failure.message);
   assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
   // 預覽時的 runner 失敗同樣轉為 400
-  await assert.rejects(service.projectFeature({ id: session.id, value: { recipe: 'api-module', name: 'billing', params: {} } }), (error: unknown) => error instanceof BadRequestException && error.message === failure);
+  await assert.rejects(service.projectFeature({ id: session.id, value: { recipe: 'api-module', name: 'billing', params: {} } }), (error: unknown) => error instanceof BadRequestException && error.message === failure.message);
 });
 
 test('功能骨架：輸入先經 zod 驗證，沒有鎖定藍圖的聊天不能使用', async context => {

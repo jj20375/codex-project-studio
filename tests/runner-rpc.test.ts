@@ -116,6 +116,23 @@ test('專案方法：runner 提供的安全訊息原樣通過，成功結果原�
   assert.deepEqual(await runner.rpc({ method: 'runner/projectRecipes' }), { recipes: [] });
 });
 
+test('專案方法：runner 回報的錯誤代碼放在 RunnerError.code，沒有代碼時為 undefined（fetch 路徑）', async context => {
+  mockFetch({ context, respond: () => Response.json({ message: 'x', code: 'stale-digest' }, { status: 400 }) });
+  await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === 'stale-digest' && error.message === 'x');
+  mockFetch({ context, respond: () => Response.json({ message: 'x' }, { status: 400 }) });
+  await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === undefined && error.message === 'x');
+  // 代碼不是字串時不採用
+  mockFetch({ context, respond: () => Response.json({ message: 'x', code: 7 }, { status: 400 }) });
+  await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === undefined);
+});
+
+test('專案方法：runner 回報的錯誤代碼放在 RunnerError.code（長時間傳輸 postLong 路徑）', async context => {
+  mockFetch({ context, respond: () => Response.json({ message: 'x', code: 'stale-digest' }, { status: 400 }) });
+  await assert.rejects(runner.rpc({ method: 'runner/projectNew' }), (error: unknown) => error instanceof runner.RunnerError && error.code === 'stale-digest' && error.message === 'x');
+  mockFetch({ context, respond: () => Response.json({ message: 'x' }, { status: 400 }) });
+  await assert.rejects(runner.rpc({ method: 'runner/projectNew' }), (error: unknown) => error instanceof runner.RunnerError && error.code === undefined && error.message === 'x');
+});
+
 test('非專案方法：行為不變，網路錯誤與逾時維持原本的錯誤', async context => {
   mockFetch({ context, respond: () => { throw new TypeError('fetch failed'); } });
   await assert.rejects(runner.rpc({ method: 'account/read' }), /fetch failed/);
@@ -188,6 +205,8 @@ test('長時間方法的真實傳輸：標頭已回但內文中途停住，同�
 test('長時間方法的真實傳輸：runner 的安全訊息、非 JSON 回應與連線失敗各自對應固定訊息', async () => {
   handle = (_request, response) => { response.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: '功能清單已變更，請重新預覽' })); };
   await rejectsWith({ run: runner.rpc({ method: 'runner/projectNew' }), message: '功能清單已變更，請重新預覽' });
+  handle = (_request, response) => { response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: 'x', code: 'stale-digest' })); };
+  await assert.rejects(runner.rpc({ method: 'runner/projectNew' }), (error: unknown) => error instanceof runner.RunnerError && error.code === 'stale-digest' && error.message === 'x');
   handle = (_request, response) => { response.writeHead(502, { 'Content-Type': 'text/html' }).end('<html>Bad Gateway</html>'); };
   await rejectsWith({ run: runner.rpc({ method: 'runner/verifyBlueprint' }), message: '執行器回應異常' });
   const closed = createServer();

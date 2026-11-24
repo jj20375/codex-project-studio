@@ -141,7 +141,7 @@ export async function runNew({ workspace, sessionId, recipe, name, params, diges
   if (!preview) throw new SafeError('無法產生功能預覽');
   const current = digestOf(preview);
   if (digest === undefined) return { report: preview, digest: current };
-  if (digest !== current) throw new SafeError('功能清單已變更，請重新預覽');
+  if (digest !== current) throw new SafeError('功能清單已變更，請重新預覽', 'stale-digest');
   // 真正的寫入防線：重新預覽仍有錯誤或衝突時一律不寫入，只回報預覽（applied 為 false）
   if (preview.errors.length || preview.conflicts.length) return { report: preview, digest: current };
   const result = await runStudio({ root, args: [...args, '--yes'], timeoutMs: applyTimeoutMs });
