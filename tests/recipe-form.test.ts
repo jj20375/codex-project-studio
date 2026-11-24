@@ -74,9 +74,8 @@ test('問題統計：已核准例外不計入未通過', () => {
   assert.equal(counts.excepted, 1);
 });
 
-test('ruleSkipped：補充說明列出規則代號時視為未執行（不可顯示成通過），沒有提到的規則不受影響', () => {
-  const notes = ['找不到專案的 typescript 套件，已略過重複 UI 檢查（tsx-duplicate-ui）；安裝前端依賴後即可檢查', '檢查 2 個檔案'];
-  assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', notes }), true);
-  assert.equal(ruleSkipped({ rule: 'naming', notes }), false);
-  assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', notes: [] }), false);
+test('ruleSkipped：報告的 skippedRules 列出的規則視為未執行（不可顯示成通過），其他規則不受影響', () => {
+  assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', skippedRules: ['tsx-duplicate-ui'] }), true);
+  assert.equal(ruleSkipped({ rule: 'naming', skippedRules: ['tsx-duplicate-ui'] }), false);
+  assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', skippedRules: [] }), false);
 });

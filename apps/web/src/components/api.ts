@@ -57,6 +57,7 @@ export interface CheckReport {
   /** 無法檢查的檔案及原因，不算失敗。 */ skipped: Array<{ path: string; reason: string }>;
   /** 已無對應問題而應移除的例外。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
   /** 補充說明，例如略過了哪項檢查。 */ notes: string[];
+  /** 因缺少條件而沒有執行的規則；顯示「未執行」，不能當成通過。 */ skippedRules: RuleId[];
   /** 統計數字：檢查檔案數、未通過、已核准例外、略過及未支援依賴檢查的數量。 */
   summary: { files: number; failed: number; excepted: number; skipped: number; unsupportedImports: number };
 }

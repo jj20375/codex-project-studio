@@ -14,7 +14,7 @@ import { finishSync, flagMissingExecBit } from './sync-command';
 import { planSync } from './sync';
 import { emptyUpgradeReport, exitCodeOfUpgrade, exitCodeOfUpgradeCheck, formatUpgradeText, type UpgradeFileChange, type UpgradeReport } from './upgrade-report';
 import { binaryVersion, canonicalJson, compareVersions, diffRecipes, isJsonObject, mergeConventions, sameLock, studioBinaryPath, unsafeKeyErrors, upgradeLock, upgradePathErrors } from './upgrade';
-import { readRecipeTree, readUpgradeSource } from './upgrade-source';
+import { readRecipeTree, readUpgradeSource, sourceDigest } from './upgrade-source';
 import { parseConventions, parseLock, type ConfigError } from './validation';
 import { toolVersion } from './version';
 
@@ -134,6 +134,10 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
   const sourceRead = readUpgradeSource({ from: resolve(io.cwd, options.from as string) });
   if (!sourceRead.value) return fail(sourceRead.errors, { from });
   const source = sourceRead.value;
+  // 來源只讀這一次、之後都用記憶體內的內容：在這裡核對雜湊，就保證寫入的正是呼叫端確認過的那份來源
+  if (options.expectSource !== undefined && sourceDigest(source) !== options.expectSource) {
+    return fail([{ path: '(來源)', message: '來源內容與指定的雜湊不同（預覽後來源被改動？），未寫入任何檔案；請重新預覽' }], { from });
+  }
 
   // 4. 合併規範：以 JSON 原文合併，再驗證合併結果；名稱不同代表不是同一套藍圖。
   const sourceRaw = parseRawJson(source.conventionsText);

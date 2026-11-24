@@ -29,6 +29,18 @@ export function isUpgradeSourcePath(path: string): boolean {
   return path === '.studio/conventions.json' || (path.startsWith('.studio/recipes/') && path.length > '.studio/recipes/'.length);
 }
 
+/** 逐位元組的 sha256；不做換行正規化。 @param text 文字。 @returns 十六進位。 */
+function exactHash(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** 升級來源內容的雜湊，與 studio 的 sourceDigest 算法相同（規範原文與全部範本檔案，依路徑排序，每筆「路徑、NUL、內容 sha256、換行」）；傳給 `--expect-source`，讓 studio 在讀進記憶體後核對，預覽到套用之間來源被改動就拒絕。 @param files 寫進暫存來源的檔案。 @returns sha256 十六進位。 */
+export function expectedSourceDigest(files: ReadonlyArray<{ path: string; text: string }>): string {
+  const conventions = files.find(file => file.path === '.studio/conventions.json');
+  const recipes = files.filter(file => file.path.startsWith('.studio/recipes/')).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return exactHash([conventions, ...recipes].map(file => `${file!.path}\0${exactHash(file!.text)}\n`).join(''));
+}
+
 /** runner/projectUpgrade 的輸入。 */
 export const upgradeInputSchema = z.object({
   sessionId: z.uuid(),
@@ -100,7 +112,7 @@ export async function runUpgrade({ workspace, value }: { workspace: string; valu
     try { await writeFiles({ dir: source, files }); }
     catch { throw new SafeError('無法準備升級來源'); }
     const hide: Array<[string, string]> = [[source, '<來源>'], [root, '<專案>']];
-    const args = ['upgrade', '--from', source, '--json'];
+    const args = ['upgrade', '--from', source, '--expect-source', expectedSourceDigest(files), '--json'];
     const preview = parseUpgradeReport({ result: await runStudio({ root, args, timeoutMs: previewTimeoutMs }), hide });
     if (!preview) throw new SafeError('無法產生升級預覽');
     const current = digestOfUpgrade(preview);
@@ -113,7 +125,8 @@ export async function runUpgrade({ workspace, value }: { workspace: string; valu
     const result = await runStudio({ root, args: [...args, '--yes'], timeoutMs: applyTimeoutMs });
     const applied = parseUpgradeReport({ result, hide });
     if (!applied) throw new SafeError(result.code === -1 ? '無法套用升級：逾時或無法執行，請執行驗收確認專案狀態' : '無法套用升級，請執行驗收確認專案狀態');
-    if (applied.applied && digestOfUpgrade(applied) !== current) throw new SafeError(appliedMismatchMessage);
+    // 已寫入但報告與預覽不一致：不能丟掉結果，否則呼叫端不知道專案已被改動；以錯誤附在報告上回傳，由 API 照常更新藍圖紀錄
+    if (applied.applied && digestOfUpgrade(applied) !== current) return { report: { ...applied, errors: [...applied.errors, { path: '(升級)', message: appliedMismatchMessage }] }, digest: current };
     return { report: applied, digest: current };
   } finally { await rm(source, { recursive: true, force: true }); }
 }

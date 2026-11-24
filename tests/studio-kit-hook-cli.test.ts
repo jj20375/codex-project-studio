@@ -144,8 +144,8 @@ test('claude-stop：只有規範鎖定問題時回 1 並說明需由負責人處
   assert.match(result.stderr, /規範鎖定/);
   assert.match(result.stderr, /需由負責人處理/);
   assert.match(result.stderr, /未阻擋本次結束/);
-  assert.match(result.stderr, /node \.studio\/studio\.mjs lock/, '要告訴負責人該執行哪個指令');
-  assert.match(result.stderr, /studio\.mjs sync --yes/);
+  assert.match(result.stderr, /AI 不要自行修改/, '要明說 AI 不要自行處理');
+  assert.doesNotMatch(result.stderr, /studio\.mjs (lock|sync)/, '訊息不寫出可解除鎖定的指令，避免 AI 照著執行');
 });
 
 test('claude-stop：只有 AI 規則同步問題時回 1', async () => {

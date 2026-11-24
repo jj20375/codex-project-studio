@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
 import { main, parseArgs } from '../packages/studio-kit/src/cli';
+import { readUpgradeSource, sourceDigest } from '../packages/studio-kit/src/upgrade-source';
 import { upgradeWriteErrors } from '../packages/studio-kit/src/upgrade-command';
 import { versionGateExitCode } from '../packages/studio-kit/src/version';
 import { isolatedEnv } from './studio-kit-test-env';
@@ -719,4 +720,33 @@ test('來源沒有 sync、專案有 sync：預覽加註說明既有的 AI 規則
   assert.equal(readJson(join(root, '.studio/conventions.json')).sync, undefined);
   const again = upgrade({ root, from });
   assert.ok(!again.report.notes.some(note => /來源沒有 sync/.test(note)), '專案已沒有 sync，不再重複提示');
+});
+
+test('--expect-source：參數檢查；雜湊相符照常預覽與寫入，不符結束碼 2 且完全不寫入', () => {
+  for (const value of ['abc', 'A'.repeat(64), 'a'.repeat(63)]) {
+    const parsed = parseArgs(['upgrade', '--from', 'x', '--expect-source', value]);
+    assert.ok('error' in parsed && /--expect-source/.test(parsed.error), value);
+  }
+  assert.ok('error' in parseArgs(['upgrade', '--from', 'x', '--expect-source']));
+  assert.ok('error' in parseArgs(['check', '--expect-source', 'a'.repeat(64)]));
+  const ok = parseArgs(['new', 'widget', 'demo', '--expect-source', 'x']);
+  assert.ok(!('error' in ok), 'new 之後的 --expect-source 仍是範本參數');
+
+  const root = project();
+  const from = source({ mutate: evolve });
+  const read = readUpgradeSource({ from });
+  assert.ok(read.value, JSON.stringify(read.errors));
+  const hash = sourceDigest(read.value);
+  const before = treeDigest(root);
+  const matched = upgrade({ root, from, args: ['--expect-source', hash] });
+  assert.equal(matched.status, 0, matched.stdout);
+  assert.deepEqual(treeDigest(root), before, '預覽不寫入');
+
+  const wrong = upgrade({ root, from, args: ['--expect-source', 'b'.repeat(64), '--yes'] });
+  assert.equal(wrong.status, 2, wrong.stdout);
+  assert.equal(wrong.report.applied, false);
+  assert.match(wrong.report.errors[0].message, /來源內容與指定的雜湊不同/);
+  assert.deepEqual(treeDigest(root), before, '雜湊不符時不可寫入任何檔案');
+
+  assert.equal(upgrade({ root, from, args: ['--expect-source', hash, '--yes'] }).status, 0, '雜湊相符時可以套用');
 });

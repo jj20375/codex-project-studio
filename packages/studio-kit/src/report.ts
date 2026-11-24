@@ -33,6 +33,7 @@ export interface CheckReport {
   /** 無法檢查的檔案，最多 300 筆。 */ skipped: Skipped[];
   /** 已無對應問題的例外。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
   /** 補充說明，例如未使用 git 或略過某項檢查。 */ notes: string[];
+  /** 因缺少條件而沒有執行的規則；這些規則沒有問題不代表通過。 */ skippedRules: RuleId[];
   /** 統計數字。 */ summary: EngineResult['summary'];
 }
 
@@ -63,6 +64,7 @@ export function buildReport({ result, commands, mode, toolVersion }: { result: E
     skipped: result.skipped.slice(0, maxSkipped),
     staleExceptions: result.staleExceptions,
     notes: result.notes,
+    skippedRules: result.skippedRules,
     summary: result.summary,
   };
 }

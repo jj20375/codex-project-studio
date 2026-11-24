@@ -126,6 +126,8 @@ test('重複 UI 使用注入的 TypeScript；找不到時略過並留下說明',
   const missing = run({ conventions, files, loadTypeScript: () => null });
   assert.deepEqual(missing.findings, []);
   assert.ok(missing.notes.some(note => note.includes('typescript')));
+  assert.deepEqual(missing.skippedRules, ['tsx-duplicate-ui'], '沒有執行的規則要用結構化欄位回報，畫面不能把它顯示成通過');
+  assert.deepEqual(found.skippedRules, []);
 });
 
 test('檢查沒有執行時，對應的例外不列為過期', () => {

@@ -73,7 +73,7 @@ async function stop({ root, input, io }: { root: string; input: ClaudeHookInput;
   const failedCommands = report.commands.filter(command => command.status !== 'passed').length;
   if (!report.configErrors.length && unresolved.length === ownerOnly.length && failedCommands === 0) {
     const lines = ownerOnly.slice(0, maxFeedback).map(finding => `  ${ruleLabels[finding.rule]}  ${finding.path}  ${finding.message}`);
-    io.stderr(`studio：有 ${ownerOnly.length} 項規範鎖定或 AI 規則同步問題需由負責人處理（AI 無法修正，未阻擋本次結束）：\n${lines.join('\n')}\n請負責人確認規範後執行 node .studio/studio.mjs lock，或執行 node .studio/studio.mjs sync --yes 更新 AI 規則文件。\n`);
+    io.stderr(`studio：有 ${ownerOnly.length} 項規範鎖定或 AI 規則同步問題需由負責人處理（AI 無法修正，未阻擋本次結束）：\n${lines.join('\n')}\n這些問題只有負責人能確認與處理，AI 不要自行修改規範鎖定或 AI 規則文件（處理方式見 README）。\n`);
     return 1;
   }
   const note = ownerOnly.length ? '其中「規範鎖定」與「AI 規則同步」的問題需由負責人處理，AI 不必修正，請告知使用者。\n' : '';

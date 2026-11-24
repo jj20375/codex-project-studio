@@ -1,7 +1,7 @@
 /** @file 保存不可覆蓋的藍圖快照：發布前交由 runner 試建驗證，建案時從明列檔案展開專案並把所選能力的開發準則寫入 conventions.json。 */
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, readdir, unlink, writeFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { catalog, catalogVersion, effectiveCatalog, type Capability } from './capability-catalog';
 import { config } from './config';
@@ -180,9 +180,31 @@ export async function latestBlueprintVersion(id: string): Promise<string | null>
   const versions = names.filter(name => /^\d+\.\d+\.\d+\.json$/.test(name)).map(name => name.slice(0, -5))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
   for (const version of versions) {
-    if (isCurrentFormat(await loadBlueprint({ id, version }))) return version;
+    if (await isCurrentRelease({ id, version })) return version;
   }
   return null;
+}
+
+/** 發布檔是否為目前格式的快取：版本發布後內容不可變，以檔案路徑與（修改時間、大小）為鍵；側邊欄每分鐘輪詢時只需 stat，不必每次完整讀取並解析整份藍圖。 */
+const formatCache = new Map<string, { stamp: string; current: boolean }>();
+
+/** 發布檔是否為目前格式；檔案不見了視為否。 @param input 範本識別碼與版本。 @returns 是否為目前格式。 */
+async function isCurrentRelease({ id, version }: { id: string; version: string }): Promise<boolean> {
+  parse({ schema: identifier, value: id });
+  parse({ schema: blueprintVersionInput, value: version });
+  const file = resolve(releasesDirectory(id), version + '.json');
+  let info;
+  try { info = await stat(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  const stamp = `${info.mtimeMs}:${info.size}`;
+  const hit = formatCache.get(file);
+  if (hit?.stamp === stamp) return hit.current;
+  const current = isCurrentFormat(await loadBlueprint({ id, version }));
+  formatCache.set(file, { stamp, current });
+  return current;
 }
 
 /** 把所選能力的開發準則寫入 conventions.json 的 guidelines，其餘欄位保持不變。 @param input conventions.json 文字與要寫入的準則。 @returns 以換行結尾、縮排兩格的 JSON 文字。 */

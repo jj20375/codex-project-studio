@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { OutdatedProject } from '../apps/web/src/components/api';
-import { outdatedBySession, outdatedForTemplate, publishNotice, updateBadgeTitle } from '../apps/web/src/components/updateHints';
+import { outdatedBySession, outdatedForTemplate, previewKey, publishNotice, updateBadgeTitle } from '../apps/web/src/components/updateHints';
 
 /** 建立測試用的落後專案。 @param patch 要覆蓋的欄位。 @returns 專案。 */
 function project(patch: Partial<OutdatedProject>): OutdatedProject {
@@ -28,4 +28,9 @@ test('updateBadgeTitle 與 publishNotice：文字包含新舊版本與專案數�
   assert.equal(updateBadgeTitle(project({})), '有新版藍圖 2.1.0（目前 2.0.0）');
   assert.match(publishNotice({ version: '2.1.0', count: 3 }), /已發布 2\.1\.0。有 3 個專案可以升級/);
   assert.equal(publishNotice({ version: '2.1.0', count: 0 }), '已發布 2.1.0。目前沒有落後的專案。');
+});
+
+test('previewKey：同一專案對不同目標版本的預覽結果不會互相沿用', () => {
+  assert.equal(previewKey(project({ sessionId: 'a', latest: '2.1.0' })), 'a@2.1.0');
+  assert.notEqual(previewKey(project({ sessionId: 'a', latest: '2.1.0' })), previewKey(project({ sessionId: 'a', latest: '2.2.0' })));
 });

@@ -36,6 +36,7 @@ export interface EngineResult {
   /** 無法檢查的檔案。 */ skipped: Skipped[];
   /** 沒有對應任何問題的例外；--changed 模式一律為空。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
   /** 需要讓使用者知道的說明，例如略過了哪項檢查。 */ notes: string[];
+  /** 因缺少條件而沒有執行的規則（例如找不到 typescript 套件）；畫面據此顯示「未執行」，不能當成通過。 */ skippedRules: RuleId[];
   /** 統計數字。 */ summary: { files: number; failed: number; excepted: number; skipped: number; unsupportedImports: number };
 }
 
@@ -60,7 +61,7 @@ function compareFindings(left: Finding, right: Finding) {
 
 /** 設定錯誤時的空結果。 @param configErrors 設定錯誤。 @returns 不含檢查結果的輸出。 */
 function failed(configErrors: ConfigError[]): EngineResult {
-  return { conventions: null, configErrors, findings: [], skipped: [], staleExceptions: [], notes: [], summary: { files: 0, failed: 0, excepted: 0, skipped: 0, unsupportedImports: 0 } };
+  return { conventions: null, configErrors, findings: [], skipped: [], staleExceptions: [], notes: [], skippedRules: [], summary: { files: 0, failed: 0, excepted: 0, skipped: 0, unsupportedImports: 0 } };
 }
 
 /** 依規範檢查專案。 @param input 規範、lock、檔案清單與注入的讀檔函式。 @returns 檢查結果。 */
@@ -94,6 +95,7 @@ export function checkProject(input: CheckInput): EngineResult {
   const changed = input.changed ? new Set(input.changed) : null;
   const checked = files.filter(path => !path.startsWith(studioDirectory) && (!changed || changed.has(path)));
   const notes: string[] = [];
+  const skippedRules: RuleId[] = [];
   /** 範本檔交給 lock 比對；範本不可被 ignore 排除（與 studio lock 的認定一致），讀不到的範本不放入，會被視為與 lock 不符。 */
   const recipes = new Map<string, string>();
   for (const path of input.files) {
@@ -132,7 +134,10 @@ export function checkProject(input: CheckInput): EngineResult {
         duplicateUiRan = true;
         findings.push(...checkDuplicateUi({ adapter, files: sources, text, typescript, changed }));
       }
-      else notes.push('找不到專案的 typescript 套件，已略過重複 UI 檢查（tsx-duplicate-ui）；安裝前端依賴後即可檢查');
+      else {
+        notes.push('找不到專案的 typescript 套件，已略過重複 UI 檢查（tsx-duplicate-ui）；安裝前端依賴後即可檢查');
+        skippedRules.push('tsx-duplicate-ui');
+      }
     }
   }
 
@@ -157,6 +162,7 @@ export function checkProject(input: CheckInput): EngineResult {
     skipped: [...skipped].map(([path, reason]) => ({ path, reason })).sort((left, right) => (left.path < right.path ? -1 : 1)),
     staleExceptions,
     notes,
+    skippedRules,
     summary: { files: checked.length, failed: resolved.length - excepted, excepted, skipped: skipped.size, unsupportedImports: boundaries.unsupported },
   };
 }

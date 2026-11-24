@@ -444,6 +444,20 @@ test('升級套用失敗：預覽過期（錯誤代碼）為 409，一般失敗�
   assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
 });
 
+test('升級套用：已寫入但報告附有錯誤（例如寫入後核對不一致）時仍更新藍圖紀錄並把錯誤帶回畫面', async context => {
+  const service = new api.WorkspaceService();
+  const errors = [{ path: '(升級)', message: '升級結果與預覽不一致，請執行架構驗收確認專案狀態' }];
+  mockRunner({ context, handler: call => call.method === 'runner/projectUpgrade' ? { report: { applied: true, errors }, digest } : undefined });
+  const { templateId, version, root } = await publishedSample(context);
+  await publishNext({ templateId, root, version: '2.1.0' });
+  const { session, updates } = await upgradeSession({ context, templateId, version });
+  const result = await service.upgradeProject({ id: session.id, value: { version: '2.1.0', digest } });
+  assert.equal(result.report.applied, true);
+  assert.deepEqual(result.report.errors, errors, '錯誤要帶回畫面，不能丟掉');
+  assert.equal(updates.length, 1, '專案已被寫入，藍圖紀錄必須跟著更新');
+  assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
+});
+
 test('升級套用：runner 回報未寫入（applied:false）時不更新快照；寫入後更新快照失敗回 400 提示重新執行，仍通知畫面並釋放鎖', async context => {
   const service = new api.WorkspaceService();
   /** 下一次 runner 回報的 applied。 */
@@ -523,6 +537,12 @@ test('latestBlueprintVersion：取最新的可用版本，舊格式發布檔略�
   await writeFile(join(api.config.DATA_DIR, 'blueprints', templateId, '9.9.9.json'), JSON.stringify({ manifest: { version: '9.9.9', files: ['AGENTS.md'], modules: {}, generators: [], rules: {} }, files: [], published: { items: [] } }));
   assert.equal(await api.latestBlueprintVersion(templateId), '2.10.0', '舊格式的 9.9.9 不能當作最新版本');
   assert.equal(await api.latestBlueprintVersion(randomUUID()), null);
+  // 格式判斷有快取（以修改時間與大小為鍵）：檔案內容改變後必須重新判斷，不能沿用舊結果
+  const old = join(api.config.DATA_DIR, 'blueprints', templateId, '9.9.9.json');
+  await writeFile(old, JSON.stringify({ manifest: { version: '9.9.9', files: ['.studio/conventions.json'], modules: {}, generators: [], rules: {} }, files: [], published: { items: [] }, padding: 'x'.repeat(50) }));
+  assert.equal(await api.latestBlueprintVersion(templateId), '9.9.9', '檔案改成目前格式後要重新判斷');
+  await rm(old);
+  assert.equal(await api.latestBlueprintVersion(templateId), '2.10.0', '檔案不見了就略過');
 });
 
 test('listOutdatedProjects：只列出落後的藍圖專案；範本發布資料讀取失敗只略過該範本', async context => {
@@ -568,6 +588,8 @@ test('withoutManagedBlock：去掉 studio sync 的管理區塊與多出的空行
   assert.equal(api.withoutManagedBlock('# 沒有區塊\n'), '# 沒有區塊\n');
   const unpaired = '<!-- studio:begin x -->\n沒有結束標記\n';
   assert.equal(api.withoutManagedBlock(unpaired), unpaired);
+  const spaced = '```\na\n\n\n\nb\n```\n';
+  assert.equal(api.withoutManagedBlock(`${block}\n\n${spaced}`), spaced, '只整理區塊兩側緊鄰的空行，文件其他地方的連續空行不能被壓縮');
 });
 
 test('版本比較：專案內 AGENTS.md 只多了 studio sync 的管理區塊時不算「工作區已修改」，手寫內容被改才算', async context => {
@@ -586,5 +608,9 @@ test('版本比較：專案內 AGENTS.md 只多了 studio sync 的管理區塊�
   assert.equal(first?.locallyChanged, false, '只有 sync 管理區塊的差異不應標成工作區已修改');
   const file = join(temp, sessionId, 'project/AGENTS.md');
   await writeFile(file, '# 工程師自己改過的手寫內容\n\n' + (await readFile(file, 'utf8')));
+  assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.1.0' }))?.locallyChanged, true);
+  await writeFile(file, (await readFile(file, 'utf8')).replace('# 工程師自己改過的手寫內容\n\n', '').replace(/\n/g, '\r\n'));
+  assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.1.0' }))?.locallyChanged, false, '只有換行字元不同（CRLF）不算工作區已修改');
+  await writeFile(file, '# 沒有區塊的手寫文件\r\n');
   assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.1.0' }))?.locallyChanged, true);
 });

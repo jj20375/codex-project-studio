@@ -35,6 +35,7 @@ export const helpText = `用法：node .studio/studio.mjs <指令> [選項]
   --no-commands    略過規範宣告的外部檢查指令（check）
   --from <path>    來源資料夾，需含 .studio（upgrade）
   --allow-downgrade  允許來源版本不高於專案（upgrade）
+  --expect-source <sha256>  來源內容的雜湊；讀到的內容不同就拒絕，供呼叫端確保預覽與套用用的是同一份來源（upgrade）
   --check          只檢查有沒有待升級的變更、不寫入：0 已是最新、1 有待升級、2 錯誤（upgrade）
   --root <path>    指定專案根目錄
   --debug          工具發生錯誤時輸出堆疊
@@ -79,6 +80,11 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
     /** new 之後的旗標都是範本參數（範本可以有名為 from 的參數），不當成 upgrade 的選項。 */
     else if (arg === '--allow-downgrade' && named !== 'new') options.allowDowngrade = true;
     else if (arg === '--check' && named !== 'new') options.checkOnly = true;
+    else if (arg === '--expect-source' && named !== 'new') {
+      const value = rest.shift();
+      if (!value || !/^[a-f0-9]{64}$/.test(value)) return { error: '--expect-source 需要 64 碼小寫十六進位的雜湊' };
+      options.expectSource = value;
+    }
     else if (arg === '--from' && named !== 'new') {
       const value = rest.shift();
       if (!value || value.startsWith('-')) return { error: '--from 需要指定來源資料夾' };
@@ -103,7 +109,7 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
   if (command !== 'check' && command !== 'new' && command !== 'sync' && command !== 'upgrade' && options.json) return { error: '--json 只能搭配 check、new、sync 或 upgrade 使用' };
   if (command !== 'new' && options.list) return { error: '--list 只能搭配 new 使用' };
   if (command !== 'new' && command !== 'sync' && command !== 'upgrade' && options.yes) return { error: '--yes 只能搭配 new、sync 或 upgrade 使用' };
-  if (command !== 'upgrade' && (options.from !== undefined || options.allowDowngrade)) return { error: '--from、--allow-downgrade 只能搭配 upgrade 使用' };
+  if (command !== 'upgrade' && (options.from !== undefined || options.allowDowngrade || options.expectSource !== undefined)) return { error: '--from、--allow-downgrade、--expect-source 只能搭配 upgrade 使用' };
   if (command === 'upgrade' && options.from === undefined) return { error: 'upgrade 需要 --from <範本資料夾>' };
   if (command !== 'upgrade' && options.checkOnly) return { error: '--check 只能搭配 upgrade 使用' };
   if (options.checkOnly && options.yes) return { error: '--check 只檢查不寫入，不能與 --yes 同時使用' };

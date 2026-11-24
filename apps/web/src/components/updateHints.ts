@@ -11,6 +11,11 @@ export function outdatedForTemplate({ outdated, templateId }: { outdated: Outdat
   return (outdated ?? []).filter(item => item.templateId === templateId);
 }
 
+/** 批次預覽結果的鍵：同一個專案對不同目標版本的預覽結果不能互相沿用。 @param project 落後的專案。 @returns 例如「<聊天識別碼>@2.1.0」。 */
+export function previewKey(project: OutdatedProject): string {
+  return `${project.sessionId}@${project.latest}`;
+}
+
 /** 側邊欄標記的提示文字。 @param project 落後的專案。 @returns 例如「有新版藍圖 2.1.0（目前 2.0.0）」。 */
 export function updateBadgeTitle(project: OutdatedProject): string {
   return `有新版藍圖 ${project.latest}（目前 ${project.current}）`;

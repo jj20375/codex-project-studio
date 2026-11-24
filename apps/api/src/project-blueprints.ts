@@ -87,13 +87,17 @@ export function rulesChanged({ base, target }: { base: ReadonlyMap<string, strin
 /** studio sync 會在這些文件加入管理區塊；比較版本時要先去掉區塊，否則專案內的文件永遠與範本不同。 */
 const managedDocuments: ReadonlySet<string> = new Set(['AGENTS.md', 'CLAUDE.md']);
 
-/** 去掉第一個 studio sync 管理區塊（從開始標記那一行到結束標記那一行，含前後多出的空行）。沒有區塊或標記不成對時原樣回傳。 @param text 文件文字。 @returns 去掉區塊後的文字。 */
+/** 去掉第一個 studio sync 管理區塊（從開始標記那一行到結束標記那一行），只整理區塊兩側緊鄰的空行，文件其他地方的空行與換行不動。沒有區塊或標記不成對時原樣回傳。 @param text 文件文字。 @returns 去掉區塊後的文字。 */
 export function withoutManagedBlock(text: string): string {
   const lines = text.split(/\r?\n/);
   const begin = lines.findIndex(line => /^<!-- studio:begin(?:\s[^>]*)?-->$/.test(line.trim()));
   const end = begin < 0 ? -1 : lines.findIndex((line, index) => index > begin && line.trim() === '<!-- studio:end -->');
   if (begin < 0 || end < 0) return text;
-  return [...lines.slice(0, begin), ...lines.slice(end + 1)].join('\n').replace(/\n{3,}/g, '\n\n');
+  const before = lines.slice(0, begin);
+  const after = lines.slice(end + 1);
+  while (before.length && before[before.length - 1].trim() === '') before.pop();
+  while (after.length && after[0].trim() === '') after.shift();
+  return [before.join('\n'), after.join('\n')].filter(part => part !== '').join('\n\n');
 }
 
 /** 依原版、目標版本與工作區現況列出差異，供工程師合併與審查。 */
@@ -106,8 +110,8 @@ export async function compareProjectBlueprint({ session, version }: { session: S
   const selection = selectionSnapshot({ template, selected: current.selection.capabilities.filter(id => next.published.items.some(item => item.id === id)), published: next.published });
   const rendered = renderBlueprint({ ...current, ...selection, release: next });
   const target = new Map(rendered.files.map(file => [file.path, file.text]));
-  /** 比較前的正規化：AGENTS.md、CLAUDE.md 去掉 studio sync 的管理區塊（它放在文件最前面）與前後空白。 */
-  const comparable = (path: string, text: string | undefined) => text !== undefined && managedDocuments.has(path) ? withoutManagedBlock(text).trim() : text;
+  /** 比較前的正規化：AGENTS.md、CLAUDE.md 先統一成 LF（有沒有區塊都一樣），再去掉 studio sync 的管理區塊（它放在文件最前面）與前後空白。 */
+  const comparable = (path: string, text: string | undefined) => text !== undefined && managedDocuments.has(path) ? withoutManagedBlock(text.replace(/\r\n/g, '\n')).trim() : text;
   const changes = [];
   for (const path of new Set([...base.keys(), ...target.keys()])) {
     if (base.get(path) === target.get(path)) continue;

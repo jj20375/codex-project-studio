@@ -62,6 +62,13 @@ const upgradeSourceName = /^studio-upgrade-[A-Za-z0-9]{6}$/;
 /** 禁止透過 runStudio 使用的旗標：--changed／--staged 會呼叫 git diff（可能執行專案 .git/config 的 filter 驅動）；--allow-downgrade 只給開發者在本機使用，Studio 永遠不降版。 */
 const forbiddenFlags = ['--changed', '--staged', '--allow-downgrade'];
 
+/** 驗證 --expect-source：只能出現一次、只能搭配 upgrade、不可用 = 形式，值必須是 64 碼小寫十六進位。 @param args studio 參數。 */
+function checkExpectSource(args: string[]): void {
+  const positions = args.flatMap((arg, index) => (arg === '--expect-source' || arg.startsWith('--expect-source=') ? [index] : []));
+  if (!positions.length) return;
+  if (positions.length > 1 || args[positions[0]] !== '--expect-source' || args[0] !== 'upgrade' || !/^[a-f0-9]{64}$/.test(args[positions[0] + 1] ?? '')) throw new SafeError('不允許的 studio 參數');
+}
+
 /** 驗證 --from：只能出現一次、只能搭配 upgrade、不可用 --from= 形式，值必須是 realpath(os.tmpdir()) 底下名稱符合 studio-upgrade-XXXXXX 的實際資料夾（存在、不是連結、realpath 等於自身）；避免把主機上任意資料夾當作升級來源。 @param args studio 參數。 */
 async function checkUpgradeSource(args: string[]): Promise<void> {
   const positions = args.flatMap((arg, index) => (arg === '--from' || arg.startsWith('--from=') ? [index] : []));
@@ -88,6 +95,7 @@ async function checkUpgradeSource(args: string[]): Promise<void> {
 export async function runStudio({ root, args, timeoutMs = 60_000 }: { root: string; args: string[]; timeoutMs?: number }): Promise<RunResult> {
   if (args.some(arg => forbiddenFlags.some(flag => arg === flag || arg.startsWith(`${flag}=`)))) throw new SafeError('不允許的 studio 參數');
   await checkUpgradeSource(args);
+  checkExpectSource(args);
   // studio 的參數解析不限 --root 位置（已實測放在子指令與其他旗標之後可用），因此統一附加在最後
   return runSafe({ command: process.execPath, args: [await studioBinary(), ...args, '--root', root], cwd: root, timeoutMs });
 }

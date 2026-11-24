@@ -40,7 +40,7 @@ function CheckSummary({ report }: { /** 要顯示的檢查報告。 */ report: C
       檢查 {report.summary.files} 個檔案，{report.summary.failed} 項未通過、{report.summary.excepted} 項已核准例外</p>
     {report.configErrors.length > 0 && <ul aria-label="規範設定錯誤">{report.configErrors.map(error => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul>}
     {!report.configErrors.length && <ul aria-label="各規則檢查結果">{(Object.keys(ruleLabels) as RuleId[]).map(rule =>
-      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : ruleSkipped({ rule, notes: report.notes }) ? '未執行（見補充說明）' : '通過'}</li>)}
+      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : ruleSkipped({ rule, skippedRules: report.skippedRules ?? [] }) ? '未執行（見補充說明）' : '通過'}</li>)}
     </ul>}
     {excepted > 0 && <p>已核准的例外 {excepted} 項，不計入未通過。</p>}
     {shown.length > 0 && <ul aria-label="問題清單">{shown.map((entry, index) => <li key={index}>
@@ -185,7 +185,8 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
       setError(error instanceof Error ? error.message : '無法完成操作');
       // 確認時失敗（預覽過期、任務進行中等）後，舊預覽已不可靠：清掉，必須重新預覽才能再確認
       if (action === 'create') setPlan(null);
-      if (action === 'upgrade-apply') setUpgradePlan(null);
+      // 套用失敗時專案可能已被寫入（例如寫入後無法更新藍圖紀錄）：重新整理檔案樹，狀態才不會與實際不同
+      if (action === 'upgrade-apply') { setUpgradePlan(null); onFilesChanged(); }
     }
     finally { setBusy(false); }
   }

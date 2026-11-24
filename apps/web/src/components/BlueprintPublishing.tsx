@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import useSWR from 'swr';
 import { api, type BlueprintVersion, type OutdatedProject, type UpgradeResult } from './api';
 import { sessionPath } from './routes';
-import { outdatedForTemplate, publishNotice } from './updateHints';
+import { outdatedForTemplate, previewKey, publishNotice } from './updateHints';
 import { describeSummary, summarizePreview } from './upgradeView';
 
 /** 在既有範本設定畫面發布不可變的架構版本。 */
@@ -22,7 +22,7 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
   const [error, setError] = useState('');
   /** 預覽或發布時避免重複操作。 */
   const [busy, setBusy] = useState(false);
-  /** 批次預覽的結果：每個落後專案一筆，成功為摘要文字，失敗為錯誤訊息；只預覽，不寫入任何專案。 */
+  /** 批次預覽的結果：每個落後專案與目標版本一筆（鍵見 previewKey），成功為摘要文字，失敗為錯誤訊息；只預覽，不寫入任何專案。 */
   const [batch, setBatch] = useState<Record<string, { text: string; failed: boolean }>>({});
   /** 批次預覽進行中的進度，例如 2 / 5；未進行時為空字串。 */
   const [progress, setProgress] = useState('');
@@ -37,9 +37,9 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
         setProgress(`${done + 1} / ${outdated.length}`);
         try {
           const result = await api<UpgradeResult>(`/sessions/${item.sessionId}/blueprint/upgrade`, { method: 'POST', body: JSON.stringify({ version: item.latest }) });
-          setBatch(current => ({ ...current, [item.sessionId]: { text: describeSummary(summarizePreview(result)), failed: result.report.errors.length > 0 } }));
+          setBatch(current => ({ ...current, [previewKey(item)]: { text: describeSummary(summarizePreview(result)), failed: result.report.errors.length > 0 } }));
         } catch (error) {
-          setBatch(current => ({ ...current, [item.sessionId]: { text: error instanceof Error ? error.message : '無法預覽', failed: true } }));
+          setBatch(current => ({ ...current, [previewKey(item)]: { text: error instanceof Error ? error.message : '無法預覽', failed: true } }));
         }
         done += 1;
       }
@@ -74,7 +74,7 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
     {notice && <p role="status">{notice}</p>}
     {outdated.length > 0 && <div><p>可升級的專案（{outdated.length}）</p>
       <ul aria-label="可升級的專案">{outdated.map(item => <li key={item.sessionId}><Link to={sessionPath(item.sessionId)}>{item.title}</Link>　{item.current} → {item.latest}
-        {batch[item.sessionId] && <div className={batch[item.sessionId].failed ? 'form-error form-error-multiline' : 'form-hint'} role={batch[item.sessionId].failed ? 'alert' : 'status'}>{batch[item.sessionId].text}</div>}</li>)}</ul>
+        {batch[previewKey(item)] && <div className={batch[previewKey(item)].failed ? 'form-error form-error-multiline' : 'form-hint'} role={batch[previewKey(item)].failed ? 'alert' : 'status'}>{batch[previewKey(item)].text}</div>}</li>)}</ul>
       <button type="button" className="text-button" disabled={busy} onClick={() => void previewAll()}>{progress ? `預覽中 ${progress}…` : '預覽全部'}</button>
       <p className="form-hint">預覽只列出各專案升級會變更的內容，不會寫入任何專案；要升級請開啟各專案的「架構藍圖」確認。</p></div>}
     <button type="button" className="text-button" disabled={busy} onClick={() => void submit(false)}>預覽待發布藍圖</button>

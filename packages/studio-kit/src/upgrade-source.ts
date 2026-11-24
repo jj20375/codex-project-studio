@@ -1,4 +1,5 @@
 /** @file 讀取 studio upgrade 的來源 .studio 與專案的 .studio/recipes：逐層 lstat、不跟隨符號連結，限制檔名字元、路徑長度、深度、檔案數與大小；只讀取，錯誤訊息只含相對路徑。 */
+import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { maxFileBytes } from './files';
@@ -115,6 +116,17 @@ export interface UpgradeSource {
   /** 來源 conventions.json 原文。 */ conventionsText: string;
   /** 來源範本（專案相對路徑 → 文字）。 */ recipes: Map<string, string>;
   /** 來源 .studio 內未使用的項目。 */ ignored: Skipped[];
+}
+
+/** 逐位元組的 sha256（不做換行正規化）：來源被改成不同換行也要偵測得到。 @param text 文字。 @returns 十六進位。 */
+function exactHash(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** 來源內容的雜湊：規範原文與全部範本檔案，依路徑排序，每筆為「路徑、NUL、內容的 sha256、換行」。呼叫端（runner）以同樣的方法計算期望值，傳給 --expect-source；studio 對已讀進記憶體的內容計算，所以比對通過就代表之後用的正是這份內容，預覽到套用之間來源資料夾被改動也無法繞過。 @param source 已讀取的來源。 @returns sha256 十六進位。 */
+export function sourceDigest({ conventionsText, recipes }: { conventionsText: string; recipes: ReadonlyMap<string, string> }): string {
+  const entries = [[conventionsPath, conventionsText] as const, ...[...recipes].sort(([a], [b]) => byPath(a, b))];
+  return exactHash(entries.map(([path, text]) => `${path}\0${exactHash(text)}\n`).join(''));
 }
 
 /** 讀取升級來源：from 本身可以是使用者指定的連結（以 stat 判斷為資料夾），其下的 .studio、conventions.json 與 recipes 一律不跟隨連結；.studio 以外的內容完全不讀取。 @param input 已解析的來源資料夾絕對路徑。 @returns 來源或錯誤。 */

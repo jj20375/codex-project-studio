@@ -245,13 +245,18 @@ test('暫存清除：找不到 studio.mjs 或專案不存在時都不留下暫�
 });
 
 /** 在 STUDIO_BIN 放一支包住真正 studio.mjs 的腳本：照常執行並記錄每次引數，再依模式竄改預覽後的來源或套用報告。標記腳本以 ESM 撰寫、路徑直接寫在腳本內（runStudio 的環境是最小環境，不能靠環境變數傳遞）。 @param input 模式與記錄檔路徑。 @returns 腳本路徑。 */
-async function wrapStudio({ mode, log }: { mode: 'tamper-source' | 'tamper-report'; log: string }): Promise<string> {
+async function wrapStudio({ mode, log }: { mode: 'tamper-source' | 'tamper-report' | 'tamper-before-apply'; log: string }): Promise<string> {
   const real = await studioBinary();
   const path = join(tmpRoot, `wrap-${mode}.mjs`);
   await writeFile(path, `import { spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+if (${JSON.stringify(mode)} === 'tamper-before-apply' && args.includes('--yes')) {
+  const file = args[args.indexOf('--from') + 1] + '/.studio/conventions.json';
+  const value = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...value, description: '核對之後、studio 讀取之前被竄改' }, null, 2));
+}
 const run = spawnSync(process.execPath, [${JSON.stringify(real)}, ...args], { encoding: 'utf8', env: process.env });
 let out = run.stdout;
 const preview = !args.includes('--yes');
@@ -321,7 +326,7 @@ test('套用前重新核對來源：預覽後來源被改動時以固定訊息�
   assert.deepEqual(await leftovers(), []);
 });
 
-test('寫入後核對報告指紋：套用報告與預覽不一致時以固定訊息回報（已寫入，需驗收確認）', async () => {
+test('寫入後核對報告指紋：套用報告與預覽不一致時保留已寫入的結果並附上錯誤（不丟掉結果，呼叫端才知道專案已被改動）', async () => {
   const { sessionId } = await create();
   const files = await upgradeSource();
   const preview = await upgrade({ sessionId, files });
@@ -329,13 +334,51 @@ test('寫入後核對報告指紋：套用報告與預覽不一致時以固定�
   const saved = process.env.STUDIO_BIN;
   process.env.STUDIO_BIN = await wrapStudio({ mode: 'tamper-report', log });
   try {
-    await assert.rejects(upgrade({ sessionId, files, digest: preview.digest }), (error: unknown) =>
-      error instanceof SafeError && error.message === '升級結果與預覽不一致，請執行架構驗收確認專案狀態');
+    const result = await upgrade({ sessionId, files, digest: preview.digest });
+    assert.equal(result.report.applied, true, '專案已被寫入，結果不能丟掉');
+    assert.ok(result.report.errors.some(error => (error as { message?: string }).message === '升級結果與預覽不一致，請執行架構驗收確認專案狀態'));
     const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]);
     assert.equal(calls.length, 2, '預覽與套用各一次');
     assert.ok(calls[1].includes('--yes'));
   } finally { process.env.STUDIO_BIN = saved; }
   assert.deepEqual(await leftovers(), []);
+});
+
+test('--expect-source：sourceUnchanged 通過之後、studio 讀取之前來源被改動，studio 拒絕且不寫入任何檔案', async () => {
+  const { sessionId, project } = await create();
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  const before = await readFile(join(project, '.studio/conventions.json'), 'utf8');
+  const log = join(tmpRoot, 'tamper-before-apply.log');
+  const saved = process.env.STUDIO_BIN;
+  process.env.STUDIO_BIN = await wrapStudio({ mode: 'tamper-before-apply', log });
+  try {
+    const result = await upgrade({ sessionId, files, digest: preview.digest });
+    assert.equal(result.report.applied, false);
+    assert.ok(result.report.errors.some(error => String((error as { message?: string }).message).includes('來源內容與指定的雜湊不同')), JSON.stringify(result.report.errors));
+    const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]);
+    assert.ok(calls.every(args => args.includes('--expect-source')), '每次執行都帶來源雜湊');
+  } finally { process.env.STUDIO_BIN = saved; }
+  assert.equal(await readFile(join(project, '.studio/conventions.json'), 'utf8'), before, '被竄改的來源不能寫進專案');
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('runStudio 守門：--expect-source 只能出現一次、只能搭配 upgrade、值須為 64 碼小寫十六進位', async () => {
+  const { project } = await create();
+  const valid = await mkdtemp(join(tmpRoot, upgradeSourcePrefix));
+  const hash = 'a'.repeat(64);
+  try {
+    for (const [label, args] of [
+      ['出現兩次', ['upgrade', '--from', valid, '--expect-source', hash, '--expect-source', hash]],
+      ['= 形式', ['upgrade', '--from', valid, `--expect-source=${hash}`]],
+      ['搭配 check', ['check', '--expect-source', hash]],
+      ['沒有值', ['upgrade', '--from', valid, '--expect-source']],
+      ['長度不對', ['upgrade', '--from', valid, '--expect-source', 'abc']],
+      ['大寫', ['upgrade', '--from', valid, '--expect-source', 'A'.repeat(64)]],
+    ] as Array<[string, string[]]>) {
+      await assert.rejects(runStudio({ root: project, args }), (error: unknown) => error instanceof SafeError && error.message === '不允許的 studio 參數', label);
+    }
+  } finally { await rm(valid, { recursive: true, force: true }); }
 });
 
 test('isUpgradeSourcePath：任何 .git 開頭的路徑段（含大小寫變化）都不能進來', () => {
