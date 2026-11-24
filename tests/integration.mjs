@@ -202,6 +202,9 @@ try {
  await bump('.studio/recipes/ui-component/recipe.json',value=>({...value,description:value.description+'（新版）'}));
  const secondDraft=await json(upgradeBase+'/draft');
  await json(upgradeBase,{method:'POST',body:{digest:secondDraft.digest}});
+ const outdatedBefore=await json('/blueprint-updates');
+ assert.ok(outdatedBefore.outdated.some(item=>item.sessionId===upgradeSession.id&&item.current===upgradeSetup.version&&item.latest==='2.1.0'),'發布新版後，落後的專案應出現在 /blueprint-updates');
+ assert.ok(!outdatedBefore.outdated.some(item=>item.sessionId===managed.id&&item.latest!==undefined&&item.templateId!==blueprintTemplate.id),'其他範本的專案不受影響');
  const upgradePreview=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.1.0'}});
  const changed=upgradePreview.report.files.map(file=>file.path);
  for(const path of ['.studio/conventions.json','.studio/recipes/ui-component/recipe.json','.studio/lock.json','AGENTS.md'])assert.ok(changed.includes(path),`升級預覽應包含 ${path}：${JSON.stringify(changed)}`);
@@ -211,6 +214,7 @@ try {
  assert.equal(upgradeApplied.report.applied,true);
  assert.equal(upgradeApplied.report.check.ok,true);
  assert.equal((await json(`/sessions/${upgradeSession.id}`)).session.selection.blueprint.version,'2.1.0');
+ assert.ok(!(await json('/blueprint-updates')).outdated.some(item=>item.sessionId===upgradeSession.id),'升級後不再列為落後');
  assert.equal((await json(upgradeProject+'/audit')).ok,true);
  assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.1.0'}})).status,400,'已是目標版本，不能再升級');
  console.log('PASS：藍圖升級預覽、過期指紋、套用、快照更新與驗收');

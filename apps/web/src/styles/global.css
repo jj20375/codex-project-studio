@@ -56,6 +56,7 @@ button, a, input, textarea, select { outline-offset: 4px; }
 .session-list a > svg { flex-shrink: 0; opacity: .6; }
 .session-list a:hover, .session-list .active { background: var(--wine-soft); color: var(--text); }
 .session-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.session-update { flex-shrink: 0; font-size: 9px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: var(--wine-soft); color: var(--accent); }
 .session-empty { color: var(--faint); font-size: 10px; line-height: 1.9; padding: 5px 12px; }
 .sidebar-bottom { padding-top: 8px; border-top: 1px solid var(--line); }
 .sidebar-bottom > a:first-child { margin-bottom: 16px; }.sidebar-bottom > a > svg:last-child { margin-left: auto; }

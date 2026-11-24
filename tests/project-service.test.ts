@@ -32,7 +32,8 @@ async function load() {
   const runner = await import('../apps/runner/src/project-builder');
   const { SafeError } = await import('../apps/runner/src/studio-runner');
   const upgrade = await import('../apps/runner/src/project-upgrade');
-  return { config, Template, Session, Job, Message, WorkspaceService, transport, ...blueprints, ...projects, runner, SafeError, upgrade };
+  const updates = await import('../apps/api/src/blueprint-updates');
+  return { config, Template, Session, Job, Message, WorkspaceService, transport, ...blueprints, ...projects, runner, SafeError, upgrade, ...updates };
 }
 
 before(async () => {
@@ -490,4 +491,53 @@ test('升級（真實串接）：建案 v1 → 發布 2.1.0 → 預覽與套用�
   assert.equal(updates.length, 1);
   assert.equal((session.selection?.blueprint as { version: string }).version, '2.1.0');
   await assert.rejects(service.upgradeProject({ id: sessionId, value: { version: '2.1.0' } }), (error: unknown) => error instanceof BadRequestException && error.message === '只能升級到比目前更新的藍圖版本');
+});
+
+test('outdatedProjects：只列出版本落後的藍圖專案，數字比較版本，依範本名稱與標題排序，略過沒有快照、沒有最新版本與已是最新的專案', () => {
+  const sessions = [
+    { id: 'a', title: 'B 專案', templateId: 't1', blueprintVersion: '2.9.0' },
+    { id: 'b', title: 'A 專案', templateId: 't1', blueprintVersion: '2.10.0' },
+    { id: 'c', title: '落後的另一範本', templateId: 't2', blueprintVersion: '1.0.0' },
+    { id: 'd', title: '一般聊天', templateId: null, blueprintVersion: null },
+    { id: 'e', title: '範本聊天沒有藍圖', templateId: 't1', blueprintVersion: null },
+    { id: 'f', title: '範本沒有發布版本', templateId: 't3', blueprintVersion: '1.0.0' },
+    { id: 'g', title: '比最新還新', templateId: 't1', blueprintVersion: '3.0.0' },
+  ];
+  const result = api.outdatedProjects({
+    sessions, templateNames: new Map([['t1', 'A 範本'], ['t2', 'B 範本']]),
+    latest: new Map([['t1', '2.10.0'], ['t2', '1.1.0']]),
+  });
+  assert.deepEqual(result.map(item => [item.sessionId, item.current, item.latest, item.templateName]), [
+    ['a', '2.9.0', '2.10.0', 'A 範本'],
+    ['c', '1.0.0', '1.1.0', 'B 範本'],
+  ]);
+});
+
+test('latestBlueprintVersion：取最新的可用版本，舊格式發布檔略過，沒有發布資料時為 null', async context => {
+  mockRunner({ context });
+  const { templateId, version, root } = await publishedSample(context);
+  assert.equal(await api.latestBlueprintVersion(templateId), version);
+  await publishNext({ templateId, root, version: '2.10.0' });
+  await publishNext({ templateId, root, version: '2.9.0' });
+  assert.equal(await api.latestBlueprintVersion(templateId), '2.10.0', '數字比較，2.10.0 比 2.9.0 新');
+  await writeFile(join(api.config.DATA_DIR, 'blueprints', templateId, '9.9.9.json'), JSON.stringify({ manifest: { version: '9.9.9', files: ['AGENTS.md'], modules: {}, generators: [], rules: {} }, files: [], published: { items: [] } }));
+  assert.equal(await api.latestBlueprintVersion(templateId), '2.10.0', '舊格式的 9.9.9 不能當作最新版本');
+  assert.equal(await api.latestBlueprintVersion(randomUUID()), null);
+});
+
+test('listOutdatedProjects：只列出落後的藍圖專案；範本發布資料讀取失敗只略過該範本', async context => {
+  mockRunner({ context });
+  const { templateId, version, root } = await publishedSample(context);
+  await publishNext({ templateId, root, version: '2.1.0' });
+  const otherTemplate = randomUUID();
+  const make = (title: string, template: string | null, blueprintVersion: string | null) => api.Session.build({
+    id: randomUUID(), title, templateId: template,
+    selection: blueprintVersion ? { catalogVersion: '1', templateVersion: 1, capabilities: [], blueprint: { name: 'n', version: blueprintVersion, digest: 'b'.repeat(64) } } : null,
+  });
+  const rows = [make('落後', templateId, version), make('最新', templateId, '2.1.0'), make('一般聊天', null, null), make('沒有發布資料的範本', otherTemplate, '1.0.0')];
+  context.mock.method(api.Session, 'findAll', async () => rows);
+  context.mock.method(api.Template, 'findAll', async () => [api.Template.build({ id: templateId, name: '範例藍圖' }), api.Template.build({ id: otherTemplate, name: '空範本' })]);
+  const result = await api.listOutdatedProjects();
+  assert.equal(result.outdated.length, 1);
+  assert.deepEqual({ ...result.outdated[0] }, { sessionId: rows[0].id, title: '落後', templateId, templateName: '範例藍圖', current: version, latest: '2.1.0' });
 });

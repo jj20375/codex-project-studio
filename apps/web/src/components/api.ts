@@ -92,6 +92,15 @@ export interface FeatureResult {
   /** 預覽或套用報告。 */ report: NewReport;
   /** 綁定預覽內容，確認時回傳以防清單在確認前被改變。 */ digest: string;
 }
+/** 藍圖版本落後、可以升級的專案。 */
+export interface OutdatedProject {
+  /** 專案所屬聊天的識別碼。 */ sessionId: string;
+  /** 聊天標題。 */ title: string;
+  /** 建立專案的範本識別碼。 */ templateId: string;
+  /** 範本名稱；範本已被刪除時為空字串。 */ templateName: string;
+  /** 專案目前鎖定的藍圖版本。 */ current: string;
+  /** 範本最新的已發布版本。 */ latest: string;
+}
 /** studio upgrade 報告中的單一檔案變更。 */
 export interface UpgradeFileChange {
   /** 專案相對路徑。 */ path: string;

@@ -17,6 +17,7 @@ import { capabilitySelection, identifier, parse } from './validation';
 import { blueprintProjectInput, blueprintVersionInput, publishBlueprintInput } from './blueprint-validation';
 import { listBlueprints, loadBlueprint, previewBlueprint, publishBlueprint } from './blueprints';
 import { planProject, projectPlanView } from './project-blueprints';
+import { listOutdatedProjects } from './blueprint-updates';
 import { resolveSelection } from './capability-catalog';
 import { Attachment } from './db';
 import { resolve } from 'node:path';
@@ -99,6 +100,8 @@ export class WorkspaceController {
   @Patch('features/:id') updateFeature(@Param('id') id: string, @Body() body: unknown) { return this.workspace.saveFeature({ id, value: body }); }
   /** 範本清單供管理頁與新聊天使用。 @returns 範本列表。 */
   @Get('templates') templates() { return listTemplates(); }
+  /** 藍圖版本落後的專案，供側邊欄標記與範本管理頁的清單使用。 @returns 可升級的專案。 */
+  @Get('blueprint-updates') blueprintUpdates() { return listOutdatedProjects(); }
   /** 主機原生視窗選擇範本資料夾，只回傳路徑，不建立連接。 @returns 選取的路徑。 */
   @Post('templates/pick') pickTemplate() { return localFiles({ method: 'pickPath', input: {} }); }
   /** 新增範本。 @param body 範本表單。 @returns 範本。 */

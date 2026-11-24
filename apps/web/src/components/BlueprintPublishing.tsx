@@ -1,12 +1,20 @@
-/** @file 管理已發布的藍圖，只有確認預覽的檔案清單後才保存新版本。 */
+/** @file 管理已發布的藍圖，只有確認預覽的檔案清單後才保存新版本；發布後提示有幾個專案可以升級，並列出該範本落後的專案。 */
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import useSWR from 'swr';
-import { api, type BlueprintVersion } from './api';
+import { api, type BlueprintVersion, type OutdatedProject } from './api';
+import { sessionPath } from './routes';
+import { outdatedForTemplate, publishNotice } from './updateHints';
 
 /** 在既有範本設定畫面發布不可變的架構版本。 */
 export default function BlueprintPublishing({ templateId }: { /** 已儲存的範本識別碼。 */ templateId: string }) {
   const path = `/templates/${templateId}/blueprints`;
   const { data: versions, error: loadError, mutate } = useSWR<BlueprintVersion[]>(path, api);
+  const { data: updates, mutate: refreshUpdates } = useSWR<{ outdated: OutdatedProject[] }>('/blueprint-updates', api);
+  /** 此範本建立、藍圖版本落後而可升級的專案。 */
+  const outdated = outdatedForTemplate({ outdated: updates?.outdated, templateId });
+  /** 剛發布完成的提示，說明有幾個專案可以升級；開始新的預覽時清除。 */
+  const [notice, setNotice] = useState('');
   /** 尚待確認的來源快照及檔案。 */
   const [draft, setDraft] = useState<BlueprintVersion | null>(null);
   /** 操作錯誤會保留在同一個區塊供修正。 */
@@ -17,12 +25,15 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
   /** 取得來源清單，或保存使用者已確認的版本。 */
   async function submit(publish: boolean) {
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       if (publish && draft) {
         await api(path, { method: 'POST', body: JSON.stringify({ digest: draft.digest }) });
         setDraft(null);
         await mutate();
+        const refreshed = await refreshUpdates();
+        setNotice(publishNotice({ version: draft.version, count: outdatedForTemplate({ outdated: refreshed?.outdated, templateId }).length }));
       } else {
         setDraft(null);
         setDraft(await api<BlueprintVersion>(path + '/draft'));
@@ -36,6 +47,9 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
     <p className="form-hint">從已儲存的範本資料夾讀取 <code>architecture.blueprint.json</code>。每個版本發布後可重複使用。發布前會在暫存環境試建並執行檢查，失敗時不能發布。</p>
     {versions?.length ? <p>已發布版本 {versions.map(version => version.version).join('、')}</p> : null}
     {loadError && <p role="alert">{loadError.message}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {outdated.length > 0 && <div><p>可升級的專案（{outdated.length}）</p>
+      <ul aria-label="可升級的專案">{outdated.map(item => <li key={item.sessionId}><Link to={sessionPath(item.sessionId)}>{item.title}</Link>　{item.current} → {item.latest}</li>)}</ul></div>}
     <button type="button" className="text-button" disabled={busy} onClick={() => void submit(false)}>預覽待發布藍圖</button>
     {draft && <div>
       <p>版本 {draft.version}，{draft.files.length} 個骨架檔案，{draft.recipes?.length ?? 0} 個功能範本</p>

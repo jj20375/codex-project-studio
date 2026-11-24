@@ -170,6 +170,20 @@ export async function listBlueprints(id: string) {
   return releases.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
 }
 
+/** 最新的可用藍圖版本：只讀發布資料夾的檔名，由新到舊逐一確認格式（舊格式略過），通常只讀取最新的一份；沒有任何可用版本時為 null。 @param id 範本識別碼。 @returns 版本編號或 null。 */
+export async function latestBlueprintVersion(id: string): Promise<string | null> {
+  const names = await readdir(releasesDirectory(id)).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  });
+  const versions = names.filter(name => /^\d+\.\d+\.\d+\.json$/.test(name)).map(name => name.slice(0, -5))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  for (const version of versions) {
+    if (isCurrentFormat(await loadBlueprint({ id, version }))) return version;
+  }
+  return null;
+}
+
 /** 把所選能力的開發準則寫入 conventions.json 的 guidelines，其餘欄位保持不變。 @param input conventions.json 文字與要寫入的準則。 @returns 以換行結尾、縮排兩格的 JSON 文字。 */
 export function injectGuidelines({ text, guidelines }: { text: string; guidelines: Guideline[] }) {
   let value: unknown;
