@@ -35,6 +35,7 @@ export const helpText = `用法：node .studio/studio.mjs <指令> [選項]
   --no-commands    略過規範宣告的外部檢查指令（check）
   --from <path>    來源資料夾，需含 .studio（upgrade）
   --allow-downgrade  允許來源版本不高於專案（upgrade）
+  --check          只檢查有沒有待升級的變更、不寫入：0 已是最新、1 有待升級、2 錯誤（upgrade）
   --root <path>    指定專案根目錄
   --debug          工具發生錯誤時輸出堆疊
   --version        顯示工具版本
@@ -60,7 +61,7 @@ const commandNames = ['check', 'lock', 'new', 'sync', 'upgrade', 'hook', 'versio
 
 /** 解析指令列參數；未知參數或指令回傳錯誤。new 之後的其他參數保留給範本參數解析。 @param argv 不含 node 與腳本路徑的參數。 @returns 參數或錯誤。 */
 export function parseArgs(argv: readonly string[]): CliOptions | { error: string } {
-  const options: CliOptions = { command: 'help', changed: false, staged: false, json: false, commands: true, debug: false, yes: false, list: false, newArgs: [], allowDowngrade: false };
+  const options: CliOptions = { command: 'help', changed: false, staged: false, json: false, commands: true, debug: false, yes: false, list: false, newArgs: [], allowDowngrade: false, checkOnly: false };
   const rest = [...argv];
   let named: string | undefined;
   /** --help、--version 不論出現的位置都優先於子指令，且不受其他旗標組合限制。 */
@@ -77,6 +78,7 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
     else if (arg === '--list') options.list = true;
     /** new 之後的旗標都是範本參數（範本可以有名為 from 的參數），不當成 upgrade 的選項。 */
     else if (arg === '--allow-downgrade' && named !== 'new') options.allowDowngrade = true;
+    else if (arg === '--check' && named !== 'new') options.checkOnly = true;
     else if (arg === '--from' && named !== 'new') {
       const value = rest.shift();
       if (!value || value.startsWith('-')) return { error: '--from 需要指定來源資料夾' };
@@ -103,6 +105,8 @@ export function parseArgs(argv: readonly string[]): CliOptions | { error: string
   if (command !== 'new' && command !== 'sync' && command !== 'upgrade' && options.yes) return { error: '--yes 只能搭配 new、sync 或 upgrade 使用' };
   if (command !== 'upgrade' && (options.from !== undefined || options.allowDowngrade)) return { error: '--from、--allow-downgrade 只能搭配 upgrade 使用' };
   if (command === 'upgrade' && options.from === undefined) return { error: 'upgrade 需要 --from <範本資料夾>' };
+  if (command !== 'upgrade' && options.checkOnly) return { error: '--check 只能搭配 upgrade 使用' };
+  if (options.checkOnly && options.yes) return { error: '--check 只檢查不寫入，不能與 --yes 同時使用' };
   if (command !== 'check' && options.staged) return { error: '--staged 只能搭配 check 使用' };
   if (options.staged && options.changed) return { error: '--staged 與 --changed 不可同時使用' };
   if (command === 'hook' && !(hookNames as readonly string[]).includes(options.hookName ?? '')) return { error: `用法：studio hook ${hookNames.join('|')}` };

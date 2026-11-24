@@ -15,6 +15,7 @@ export interface CliOptions {
   /** new：範本代號、功能名稱與範本參數，依出現順序保留。 */ newArgs: string[];
   /** upgrade：來源資料夾（含 .studio）。 */ from?: string;
   /** upgrade：允許來源版本不高於專案。 */ allowDowngrade: boolean;
+  /** upgrade：只檢查有沒有待升級的變更、不寫入；沒有待升級結束碼 0、有待升級 1、錯誤 2，可放進排程或 CI。 */ checkOnly: boolean;
 }
 
 /** CLI 的輸入輸出，讓測試可以在同一個程序內執行。 */

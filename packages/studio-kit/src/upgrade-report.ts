@@ -45,6 +45,18 @@ export function emptyUpgradeReport({ errors, toolVersion }: { errors: ConfigErro
   };
 }
 
+/** 不是檔案變更的同步項目（補執行權限、設定 core.hooksPath）也算待處理。 @param report 報告。 @returns 狀態為新增或更新、且不在檔案變更清單內的同步項目。 */
+export function pendingSyncChanges(report: UpgradeReport): SyncTargetState[] {
+  const filePaths = new Set(report.files.map(file => file.path));
+  return report.sync.filter(item => (item.status === 'create' || item.status === 'update') && !filePaths.has(item.path));
+}
+
+/** --check 的結束碼：只看有沒有待升級的變更，不寫入也不執行寫入後檢查。 @param report 預覽報告。 @returns 0 已是最新、1 有待升級的變更、2 錯誤。 */
+export function exitCodeOfUpgradeCheck(report: UpgradeReport): 0 | 1 | 2 {
+  if (report.errors.length) return 2;
+  return report.files.length > 0 || pendingSyncChanges(report).length > 0 ? 1 : 0;
+}
+
 /** 決定結束碼。 @param report 報告。 @returns 0 成功、1 已寫入但檢查有未通過項目、2 錯誤。 */
 export function exitCodeOfUpgrade(report: UpgradeReport): 0 | 1 | 2 {
   if (report.errors.length) return 2;
@@ -84,9 +96,7 @@ export function formatUpgradeText({ report, color }: { report: UpgradeReport; co
   for (const item of report.ignored) lines.push(`忽略來源項目：${item.path}（${item.reason}）`);
   for (const note of report.notes) lines.push(`• ${note}`);
   for (const error of report.errors) lines.push(`${red('✗')} 錯誤  ${error.path}`, `${indent}${error.message}`);
-  /** 不是檔案的同步變更（補執行權限、設定 core.hooksPath）也算待處理。 */
-  const filePaths = new Set(report.files.map(file => file.path));
-  const syncPending = report.sync.filter(item => (item.status === 'create' || item.status === 'update') && !filePaths.has(item.path));
+  const syncPending = pendingSyncChanges(report);
   if (report.errors.length && report.applied) lines.push(`結果：檔案已寫入，但有 ${report.errors.length} 個錯誤`);
   else if (report.errors.length) lines.push(`結果：有 ${report.errors.length} 個錯誤，未寫入任何檔案`);
   else if (!report.files.length && !syncPending.length) lines.push(report.applied ? '結果：已是最新，沒有需要寫入的變更' : '結果：已是最新');

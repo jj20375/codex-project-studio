@@ -45,3 +45,27 @@ export function describeRuleChanges(changed: string[]): string {
 export function manualSyncTargets(report: UpgradeReport): Array<{ path: string; reason: string }> {
   return report.sync.filter(item => item.status === 'manual').map(item => ({ path: item.path, reason: item.reason ?? '' }));
 }
+
+/** 單一專案升級預覽的摘要，供批次預覽的清單使用。 */
+export interface PreviewSummary {
+  /** 將變更的檔案數（新增、更新、移除合計）。 */ files: number;
+  /** 有變更的規則欄位中文名稱，沒有為空字串。 */ rules: string;
+  /** 需要手動處理的 AI 規則同步項目數。 */ manual: number;
+  /** 預覽回報的錯誤數；大於 0 時不能升級。 */ errors: number;
+}
+
+/** 把升級預覽整理成摘要。 @param result 預覽結果。 @returns 摘要。 */
+export function summarizePreview(result: UpgradeResult): PreviewSummary {
+  const { report } = result;
+  return { files: report.files.length, rules: describeRuleChanges(report.rules.changed), manual: manualSyncTargets(report).length, errors: report.errors.length };
+}
+
+/** 摘要的顯示文字：有錯誤、已是最新，或將變更的檔案數、規則欄位與需手動處理的項目。 @param summary 預覽摘要。 @returns 一行文字。 */
+export function describeSummary(summary: PreviewSummary): string {
+  if (summary.errors > 0) return `有 ${summary.errors} 個錯誤，目前無法升級`;
+  if (summary.files === 0 && summary.manual === 0) return '已是最新，沒有需要變更的檔案';
+  const parts = [`將變更 ${summary.files} 個檔案`];
+  if (summary.rules) parts.push(`規則變更：${summary.rules}`);
+  if (summary.manual > 0) parts.push(`${summary.manual} 項需手動處理`);
+  return parts.join('；');
+}

@@ -652,3 +652,41 @@ test('升級後 hook 仍可用：core.hooksPath、pre-commit 權限；違規提�
 test('Node 版本不足時 upgrade 結束碼為 2', () => {
   assert.equal(versionGateExitCode({ major: 22, argv: ['upgrade', '--from', 'x'] }), 2);
 });
+
+test('--check：有待升級的變更結束碼 1 且完全不寫入；升級後再檢查為 0；被拒絕（錯誤）為 2；--json 與文字都可用', () => {
+  const root = project();
+  const from = source({ mutate: evolve });
+  const before = treeDigest(root);
+  const pending = upgrade({ root, from, args: ['--check'] });
+  assert.equal(pending.status, 1, pending.stdout);
+  assert.equal(pending.report.applied, false);
+  assert.equal(pending.report.check, null);
+  assert.ok(pending.report.files.length > 0);
+  assert.deepEqual(treeDigest(root), before, '--check 不可寫入任何檔案');
+  assert.match(cli({ cwd: root, args: ['upgrade', '--from', from, '--check'] }).stdout, /尚未寫入/);
+
+  assert.equal(upgrade({ root, from, args: ['--yes'] }).status, 0);
+  const latest = cli({ cwd: root, args: ['upgrade', '--from', from, '--check'] });
+  assert.equal(latest.status, 0, latest.stdout);
+  assert.match(latest.stdout, /結果：已是最新\n/);
+  assert.equal(upgrade({ root, from, args: ['--check'] }).status, 0);
+
+  const refused = upgrade({ root, from: source({ version: '0.9.0' }), args: ['--check'] });
+  assert.equal(refused.status, 2, refused.stdout);
+  assert.ok(refused.report.errors.length > 0);
+});
+
+test('--check 參數：不能與 --yes 同用、只能搭配 upgrade；new 之後的 --check 仍是範本參數', () => {
+  const root = project();
+  const withYes = cli({ cwd: root, args: ['upgrade', '--from', 'x', '--check', '--yes'] });
+  assert.equal(withYes.status, 2);
+  assert.match(withYes.stderr, /--check 只檢查不寫入，不能與 --yes 同時使用/);
+  const other = cli({ cwd: root, args: ['check', '--check'] });
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /--check 只能搭配 upgrade 使用/);
+  assert.equal(cli({ cwd: root, args: ['sync', '--check'] }).status, 2);
+  const parsed = parseArgs(['new', 'widget', 'demo', '--check']);
+  assert.ok(!('error' in parsed));
+  if (!('error' in parsed)) assert.deepEqual(parsed.newArgs, ['widget', 'demo', '--check']);
+  assert.match(cli({ cwd: root, args: ['help'] }).stdout, /--check\s+只檢查有沒有待升級的變更/);
+});

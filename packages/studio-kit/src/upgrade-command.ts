@@ -12,7 +12,7 @@ import { loadAllRecipes } from './recipes';
 import { buildReport } from './report';
 import { finishSync, flagMissingExecBit } from './sync-command';
 import { planSync } from './sync';
-import { emptyUpgradeReport, exitCodeOfUpgrade, formatUpgradeText, type UpgradeFileChange, type UpgradeReport } from './upgrade-report';
+import { emptyUpgradeReport, exitCodeOfUpgrade, exitCodeOfUpgradeCheck, formatUpgradeText, type UpgradeFileChange, type UpgradeReport } from './upgrade-report';
 import { binaryVersion, canonicalJson, compareVersions, diffRecipes, isJsonObject, mergeConventions, sameLock, studioBinaryPath, unsafeKeyErrors, upgradeLock, upgradePathErrors } from './upgrade';
 import { readRecipeTree, readUpgradeSource } from './upgrade-source';
 import { parseConventions, parseLock, type ConfigError } from './validation';
@@ -280,7 +280,7 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
 export function runUpgrade({ root, options, io }: { root: string; options: CliOptions; io: CliIo }): number {
   const emit = (report: UpgradeReport) => {
     io.stdout(options.json ? `${JSON.stringify(report, null, 2)}\n` : formatUpgradeText({ report, color: io.color }));
-    return exitCodeOfUpgrade(report);
+    return options.checkOnly ? exitCodeOfUpgradeCheck(report) : exitCodeOfUpgrade(report);
   };
   /** 已寫入磁碟的報告；非 null 代表例外發生在寫入之後。 */
   let written: UpgradeReport | null = null;

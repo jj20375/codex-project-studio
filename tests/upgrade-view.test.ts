@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { UpgradeFileChange, UpgradeReport, UpgradeResult } from '../apps/web/src/components/api';
-import { canConfirmUpgrade, compareVersions, describeRuleChanges, groupFileChanges, manualSyncTargets, upgradeTargets } from '../apps/web/src/components/upgradeView';
+import { canConfirmUpgrade, compareVersions, describeRuleChanges, describeSummary, groupFileChanges, manualSyncTargets, summarizePreview, upgradeTargets } from '../apps/web/src/components/upgradeView';
 
 /** 建立測試用的升級結果。 @param patch 要覆蓋的報告欄位。 @returns 升級結果。 */
 function result(patch: Partial<UpgradeReport> = {}): UpgradeResult {
@@ -58,4 +58,14 @@ test('manualSyncTargets：只回需要手動處理的項目，沒有原因時為
     { target: 'claudeHooks', path: '.claude/settings.json', status: 'unchanged' },
   ] }).report;
   assert.deepEqual(manualSyncTargets(report), [{ path: 'CLAUDE.md', reason: '是符號連結' }, { path: '.git/hooks', reason: '' }]);
+});
+
+test('summarizePreview 與 describeSummary：錯誤、已是最新、將變更的檔案數、規則欄位與需手動處理項目', () => {
+  const files: UpgradeFileChange[] = [{ path: 'a', action: 'update', kind: 'conventions', sha256: null }, { path: 'b', action: 'create', kind: 'recipe', sha256: null }];
+  const withChanges = summarizePreview(result({ files, rules: { changed: ['naming', 'headers'], guidelines: 'project', preserved: { exceptions: [], variables: [], ignore: [] }, addedVariables: [] }, sync: [{ target: 'claude', path: 'CLAUDE.md', status: 'manual', reason: 'x' }] }));
+  assert.deepEqual(withChanges, { files: 2, rules: '命名、檔頭', manual: 1, errors: 0 });
+  assert.equal(describeSummary(withChanges), '將變更 2 個檔案；規則變更：命名、檔頭；1 項需手動處理');
+  assert.equal(describeSummary(summarizePreview(result())), '已是最新，沒有需要變更的檔案');
+  assert.equal(describeSummary(summarizePreview(result({ files, errors: [{ path: 'x', message: 'm' }, { path: 'y', message: 'n' }] }))), '有 2 個錯誤，目前無法升級');
+  assert.equal(describeSummary({ files: 1, rules: '', manual: 0, errors: 0 }), '將變更 1 個檔案');
 });
