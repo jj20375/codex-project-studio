@@ -53,6 +53,8 @@ const longMethods: Array<{ method: string; atLeastSeconds: number }> = [
   { method: 'runner/verifyBlueprint', atLeastSeconds: 390 },
   // new --list 60 + 預覽 60 + --yes 120
   { method: 'runner/projectNew', atLeastSeconds: 240 },
+  // 升級預覽 120 + 套用 180（含完整檢查）
+  { method: 'runner/projectUpgrade', atLeastSeconds: 300 },
 ];
 
 test('rpc 逾時：建案、試建與新增功能的逾時涵蓋 runner 最壞耗時，其餘方法維持 65 秒', async context => {
@@ -73,7 +75,7 @@ test('rpc 逾時：建案、試建與新增功能的逾時涵蓋 runner 最壞�
 });
 
 /** 五個專案方法。 */
-const projectMethods = ['runner/createProject', 'runner/verifyBlueprint', 'runner/projectNew', 'runner/projectCheck', 'runner/projectRecipes'];
+const projectMethods = ['runner/createProject', 'runner/verifyBlueprint', 'runner/projectNew', 'runner/projectUpgrade', 'runner/projectCheck', 'runner/projectRecipes'];
 
 /** 斷言 promise 失敗且訊息精確等於預期，且不含英文網路錯誤原文。 @param input 工作與預期訊息。 */
 async function rejectsWith({ run, message }: { run: Promise<unknown>; message: string }) {
@@ -93,7 +95,7 @@ test('專案方法：連線失敗顯示固定訊息，不露出 fetch failed', a
 test('專案方法：逾時顯示固定訊息；建案與新增功能提醒操作可能已完成並請執行架構驗收', async context => {
   mockFetch({ context, respond: () => { throw new DOMException('The operation was aborted due to timeout', 'TimeoutError'); } });
   const writing = '執行器處理逾時，操作可能仍在背景完成，請稍後執行架構驗收確認專案狀態';
-  for (const method of ['runner/createProject', 'runner/projectNew']) await rejectsWith({ run: runner.rpc({ method }), message: writing });
+  for (const method of ['runner/createProject', 'runner/projectNew', 'runner/projectUpgrade']) await rejectsWith({ run: runner.rpc({ method }), message: writing });
   for (const method of ['runner/verifyBlueprint', 'runner/projectCheck', 'runner/projectRecipes']) {
     await rejectsWith({ run: runner.rpc({ method }), message: '執行器處理逾時，請稍後再試' });
   }
@@ -147,7 +149,7 @@ test('傳輸層分流：長時間方法不用 fetch（預設 300 秒標頭逾時
   context.mock.method(globalThis, 'fetch', async () => { used.push('fetch'); return Response.json({ ok: true }); });
   context.mock.method(runner.transport, 'postLong', async () => { used.push('long'); return Response.json({ ok: true }); });
   for (const { method } of longMethods) await runner.rpc({ method });
-  assert.deepEqual(used, ['long', 'long', 'long']);
+  assert.deepEqual(used, Array(longMethods.length).fill('long'));
   used.length = 0;
   for (const method of ['runner/projectCheck', 'runner/projectRecipes', 'account/read', 'turn/start', 'runner/preview', 'runner/localFile']) await runner.rpc({ method });
   assert.deepEqual(used, Array(6).fill('fetch'));

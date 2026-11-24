@@ -12,16 +12,21 @@ import { usageDelta } from './usage';
 import { rpc, subscribe, RunnerError } from './runner';
 import { localFiles, localFilesTool } from './local-files';
 import { isQuotaError, quotaRetryAt, type Limits } from './quota';
-import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier, cleanupInput, blueprintFeatureInput } from './validation';
+import { parse, sessionInput, createSessionInput, jobInput, featureInput, scheduleInput, identifier, cleanupInput, blueprintFeatureInput, blueprintUpgradeInput } from './validation';
 import { findTemplate, selectionSnapshot } from './templates';
 import { capabilitiesById } from './capability-catalog';
 import { templateInstructions } from './template-instructions';
 import { exportProject } from './project-export';
 import { blueprintVersionInput } from './blueprint-validation';
-import { compareProjectBlueprint, managedProjectInstructions, planProject } from './project-blueprints';
+import { compareProjectBlueprint, managedProjectInstructions, planProject, planProjectUpgrade } from './project-blueprints';
 
 /** runner 回報預覽過期的錯誤代碼。 */
 const staleDigestCode = 'stale-digest';
+/** runner/projectUpgrade 的回應；只取 API 需要判斷的欄位，其餘原樣轉交畫面。 */
+interface UpgradeResult {
+  /** studio upgrade 報告。 */ report: { applied: boolean; [key: string]: unknown };
+  /** 預覽指紋。 */ digest: string;
+}
 
 /** 僅使用與此應用相關的官方協定欄位，未知的新增欄位可向前相容。 */
 interface Turn {
@@ -169,6 +174,39 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
       /** 預覽過期代表清單與使用者確認的不同，需重新預覽，與一般失敗區分。 */
       if (error instanceof RunnerError && error.code === staleDigestCode) throw new ConflictException(message);
       throw new BadRequestException(message);
+    } finally { this.ticking = false; this.projectOperations.delete(id); }
+  }
+  /** 預覽或套用藍圖升級：沒有 digest 只預覽、不加鎖；套用時與功能骨架相同的互斥與任務檢查，runner 回報已寫入後把聊天的藍圖快照改成目標版本。 @param input 聊天識別碼與未驗證的請求內容。 @returns runner 報告、指紋與能力增減。 */
+  async upgradeProject({ id, value }: { id: string; value: unknown }) {
+    const { version, digest } = parse({ schema: blueprintUpgradeInput, value });
+    const session = await this.blueprintSession(id);
+    const plan = await planProjectUpgrade({ session, version });
+    /** 能力增減只供畫面說明；內容差異已反映在 runner 的變更清單與指紋。 */
+    const capabilities = { addedCapabilities: plan.addedCapabilities, removedCapabilities: plan.removedCapabilities };
+    if (!digest) {
+      try { return { ...await rpc<UpgradeResult>({ method: 'runner/projectUpgrade', params: { sessionId: id, files: plan.files } }), ...capabilities }; }
+      catch (error) { throw new BadRequestException(error instanceof Error ? error.message : '無法預覽藍圖升級'); }
+    }
+    if (this.ticking || this.projectOperations.has(id)) throw new ConflictException('任務或專案操作正在進行，請稍後再試');
+    this.ticking = true;
+    this.projectOperations.add(id);
+    try {
+      const latest = await Job.findOne({ where: { sessionId: id }, order: [['createdAt', 'DESC']] });
+      const pending = await Job.count({ where: { sessionId: id, state: { [Op.in]: ['queued', 'dispatching', 'running', 'waiting_quota'] } } });
+      if (pending || latest?.state === 'cancelled') throw new ConflictException('請在任務停止後再升級藍圖');
+      let result: UpgradeResult;
+      try { result = await rpc<UpgradeResult>({ method: 'runner/projectUpgrade', params: { sessionId: id, files: plan.files, digest } }); }
+      catch (error) {
+        /** 預覽過期代表清單與使用者確認的不同，需重新預覽，與一般失敗區分。 */
+        if (error instanceof RunnerError && error.code === staleDigestCode) throw new ConflictException(error.message);
+        throw new BadRequestException(error instanceof Error ? error.message : '無法升級藍圖');
+      }
+      if (result.report.applied) {
+        try { await session.update({ selection: plan.selection }); }
+        catch { throw new BadRequestException('專案已升級，但無法更新聊天的藍圖紀錄；請重新整理後再執行一次升級，不會重複寫入'); }
+        finally { this.emit({ type: 'refresh', sessionId: id }); }
+      }
+      return { ...result, ...capabilities };
     } finally { this.ticking = false; this.projectOperations.delete(id); }
   }
   /** 由 runner 在專案內執行 studio check，回傳可核對的驗收報告。 @param id 聊天識別碼。 @returns 驗收報告。 */

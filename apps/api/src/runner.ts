@@ -7,11 +7,13 @@ const defaultTimeoutMs = 65_000;
 /** 各專案方法的逾時（毫秒）：必須大於 runner 內部步驟逾時的總和，否則 API 先放棄、釋放鎖與刪除 session，runner 卻仍在寫入。
  * runner/createProject、runner/verifyBlueprint：git init 30 秒 + lock、sync、check 各 120 秒 = 390 秒，另加範本檢查（≤ 60 秒）並留餘裕，取 480 秒。
  * runner/projectNew：new --list 60 秒 + 預覽 60 秒 + 套用（--yes）120 秒 = 240 秒，加餘裕取 300 秒。
+ * runner/projectUpgrade：預覽 120 秒 + 套用 180 秒（含完整檢查）= 300 秒，加餘裕取 360 秒。
  * 其餘方法維持 65 秒（含 runner/projectCheck、runner/projectRecipes，各為單次 studio 執行，上限 60 秒）。 */
 const methodTimeoutMs: Readonly<Record<string, number>> = {
   'runner/createProject': 480_000,
   'runner/verifyBlueprint': 480_000,
   'runner/projectNew': 300_000,
+  'runner/projectUpgrade': 360_000,
 };
 /** 長時間方法送出的請求內容，與 fetch 的 init 同形。 */
 export interface LongRequestInit {
@@ -69,9 +71,9 @@ export class RunnerError extends Error {
 export const transport: { postLong(input: { url: string; init: LongRequestInit }): Promise<LongResponse> } = { postLong: postWithoutHttpTimeout };
 
 /** 需要把網路、逾時與解析失敗轉成固定繁中訊息的專案方法。 */
-const projectMethods: ReadonlySet<string> = new Set(['runner/createProject', 'runner/verifyBlueprint', 'runner/projectNew', 'runner/projectCheck', 'runner/projectRecipes']);
+const projectMethods: ReadonlySet<string> = new Set(['runner/createProject', 'runner/verifyBlueprint', 'runner/projectNew', 'runner/projectUpgrade', 'runner/projectCheck', 'runner/projectRecipes']);
 /** 逾時後操作可能仍在 runner 內完成（會寫入專案）的方法，訊息要提醒使用者驗收確認。 */
-const writingMethods: ReadonlySet<string> = new Set(['runner/createProject', 'runner/projectNew']);
+const writingMethods: ReadonlySet<string> = new Set(['runner/createProject', 'runner/projectNew', 'runner/projectUpgrade']);
 
 /** 取得方法的逾時時間，供呼叫與測試共用同一份對照。 @param method runner 方法名稱。 @returns 毫秒。 */
 export function rpcTimeoutMs(method: string): number {

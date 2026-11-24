@@ -1,4 +1,4 @@
-/** @file 將固定的藍圖版本、能力與聊天連結，供建案展開、版本比較及後續任務指示使用；只讀取工作區專案，不修改。 */
+/** @file 將固定的藍圖版本、能力與聊天連結，供建案展開、版本比較及後續任務指示使用，並為升級展開目標版本的規範與功能範本；只讀取工作區專案，不修改。 */
 import { BadRequestException } from '@nestjs/common';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -24,6 +24,36 @@ export async function planProject({ templateId, version, name, selected }: {
 export function projectPlanView(plan: Awaited<ReturnType<typeof planProject>>) {
   const { rendered } = plan;
   return { digest: rendered.digest, files: rendered.files.map(file => file.path), modules: rendered.modules };
+}
+
+/** 比較 X.Y.Z 版本，呼叫端須先驗證格式；各段以數字比較，不會把 1.10.0 當成比 1.9.0 小。 @param input 左右兩個版本。 @returns 負數、0 或正數。 */
+export function compareVersions({ left, right }: { left: string; right: string }): number {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let index = 0; index < 3; index++) if (a[index] !== b[index]) return a[index] - b[index];
+  return 0;
+}
+
+/** 升級來源只送規範與功能範本，任何 .git 開頭的路徑段都不送；與 runner 的 isUpgradeSourcePath 相同（API 不依賴 runner 套件，故重複定義）。 @param path 專案相對路徑。 @returns 是否屬於升級來源。 */
+export function isUpgradeSourcePath(path: string): boolean {
+  if (path.split('/').some(segment => segment.toLowerCase().startsWith('.git'))) return false;
+  return path === '.studio/conventions.json' || (path.startsWith('.studio/recipes/') && path.length > '.studio/recipes/'.length);
+}
+
+/** 依聊天快照與目標版本展開升級來源：目標版本須比快照新；沿用「比較版本」的能力篩選（目標版本未提供的能力移除），以原專案代號展開並注入開發準則，只取 .studio 的規範與功能範本。 @param input 聊天與目標版本。 @returns 送給 runner 的檔案、套用成功後寫回的選擇快照與能力差異。 */
+export async function planProjectUpgrade({ session, version }: { session: Session; version: string }) {
+  const current = await sessionBlueprint(session);
+  if (compareVersions({ left: version, right: current.selection.blueprint!.version }) <= 0) throw new BadRequestException('只能升級到比目前更新的藍圖版本');
+  const next = await loadBlueprint({ id: current.templateId, version });
+  const template = await findTemplate(current.templateId);
+  const selection = selectionSnapshot({ template, selected: current.selection.capabilities.filter(id => next.published.items.some(item => item.id === id)), published: next.published });
+  const rendered = renderBlueprint({ ...current, ...selection, release: next });
+  return {
+    files: rendered.files.filter(file => isUpgradeSourcePath(file.path)),
+    selection: { ...selection, blueprint: { name: current.name, version: next.manifest.version, digest: next.digest } } satisfies SessionSelection,
+    addedCapabilities: selection.capabilities.filter(id => !current.selection.capabilities.includes(id)),
+    removedCapabilities: current.selection.capabilities.filter(id => !selection.capabilities.includes(id)),
+  };
 }
 
 /** 使用聊天內的建案快照，忽略之後對主機範本及能力設定的修改。 */

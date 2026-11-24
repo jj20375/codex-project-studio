@@ -136,6 +136,10 @@ export class WorkspaceController {
   @Post('sessions/:id/blueprint/features') projectFeature(@Param('id') id: string, @Body() body: unknown) {
     return this.workspace.projectFeature({ id, value: body });
   }
+  /** 預覽或確認升級到藍圖新版。 */
+  @Post('sessions/:id/blueprint/upgrade') upgradeProject(@Param('id') id: string, @Body() body: unknown) {
+    return this.workspace.upgradeProject({ id, value: body });
+  }
   /** 取得最新工作區的靜態驗收結果。 */
   @Get('sessions/:id/blueprint/audit') projectAudit(@Param('id') id: string) { return this.workspace.auditProject(id); }
   /** 比較另一個已發布版本與此聊天的工作區。 */
