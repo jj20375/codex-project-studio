@@ -84,6 +84,18 @@ export function rulesChanged({ base, target }: { base: ReadonlyMap<string, strin
   return [...new Set([...base.keys(), ...target.keys()])].some(path => path.startsWith('.studio/recipes/') && base.get(path) !== target.get(path));
 }
 
+/** studio sync 會在這些文件加入管理區塊；比較版本時要先去掉區塊，否則專案內的文件永遠與範本不同。 */
+const managedDocuments: ReadonlySet<string> = new Set(['AGENTS.md', 'CLAUDE.md']);
+
+/** 去掉第一個 studio sync 管理區塊（從開始標記那一行到結束標記那一行，含前後多出的空行）。沒有區塊或標記不成對時原樣回傳。 @param text 文件文字。 @returns 去掉區塊後的文字。 */
+export function withoutManagedBlock(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const begin = lines.findIndex(line => /^<!-- studio:begin(?:\s[^>]*)?-->$/.test(line.trim()));
+  const end = begin < 0 ? -1 : lines.findIndex((line, index) => index > begin && line.trim() === '<!-- studio:end -->');
+  if (begin < 0 || end < 0) return text;
+  return [...lines.slice(0, begin), ...lines.slice(end + 1)].join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
 /** 依原版、目標版本與工作區現況列出差異，供工程師合併與審查。 */
 export async function compareProjectBlueprint({ session, version }: { session: Session; version: string }) {
   const current = await sessionBlueprint(session);
@@ -94,6 +106,8 @@ export async function compareProjectBlueprint({ session, version }: { session: S
   const selection = selectionSnapshot({ template, selected: current.selection.capabilities.filter(id => next.published.items.some(item => item.id === id)), published: next.published });
   const rendered = renderBlueprint({ ...current, ...selection, release: next });
   const target = new Map(rendered.files.map(file => [file.path, file.text]));
+  /** 比較前的正規化：AGENTS.md、CLAUDE.md 去掉 studio sync 的管理區塊（它放在文件最前面）與前後空白。 */
+  const comparable = (path: string, text: string | undefined) => text !== undefined && managedDocuments.has(path) ? withoutManagedBlock(text).trim() : text;
   const changes = [];
   for (const path of new Set([...base.keys(), ...target.keys()])) {
     if (base.get(path) === target.get(path)) continue;
@@ -103,7 +117,7 @@ export async function compareProjectBlueprint({ session, version }: { session: S
     });
     let matches = !info && !base.has(path);
     if (info) {
-      try { matches = await readProjectFile({ root, path }) === base.get(path); }
+      try { matches = comparable(path, await readProjectFile({ root, path })) === comparable(path, base.get(path)); }
       catch { matches = false; }
     }
     const kind = !base.has(path) ? 'added' : !target.has(path) ? 'removed' : 'changed';

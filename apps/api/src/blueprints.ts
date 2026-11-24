@@ -108,7 +108,8 @@ export async function verifyRelease(release: BlueprintRelease) {
   const files = paths.map(path => {
     const text = source.get(path);
     if (text === undefined) throw new BadRequestException('藍圖缺少宣告的來源檔，請重新預覽');
-    return { path, text };
+    // 試建時以固定的示範代號取代 {{projectName}}，與建案時的展開一致；否則內容含此佔位符的規範（例如 name）會誤判為不合法
+    return { path, text: text.replaceAll('{{projectName}}', 'sample-project') };
   });
   try {
     return await rpc<{ recipes: Array<{ id: string; name: string; description: string }> }>({ method: 'runner/verifyBlueprint', params: { files } });

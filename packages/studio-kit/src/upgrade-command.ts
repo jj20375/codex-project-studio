@@ -232,6 +232,11 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
   const remove = recipes.remove;
   const pathErrors = upgradeWriteErrors({ paths: [...create, ...edits, ...remove].map(item => item.path) });
   if (pathErrors.length) return fail(pathErrors, { from, to });
+  // 預覽就要擋下經過符號連結的寫入目標（例如 .claude 是連結）：否則預覽顯示「新增」、確認套用時才被 applyPlan 拒絕
+  const stateOf = parentState({ root });
+  const linkedErrors = [...create, ...edits, ...remove].map(item => item.path).filter(path => stateOf(path) === 'linked')
+    .map(path => ({ path, message: `${linkedParentReason}，無法寫入；請先處理該連結再升級` }));
+  if (linkedErrors.length) return fail(linkedErrors, { from, to });
   const kindOf = (path: string): UpgradeFileChange['kind'] => path === studioBinaryPath ? 'studio' : path === conventionsPath ? 'conventions' : path === lockPath ? 'lock' : path.startsWith(recipesDirectory) ? 'recipe' : 'sync';
   const files: UpgradeFileChange[] = [
     ...create.map(file => ({ path: file.path, action: 'create' as const, kind: kindOf(file.path), sha256: hashText(file.text) })),
@@ -239,6 +244,7 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
     ...remove.map(item => ({ path: item.path, action: 'remove' as const, kind: 'recipe' as const, sha256: null })),
   ].sort((a, b) => byPath(a.path, b.path));
   const notes = [...merged.notes, ...lockNotes];
+  if (projectParsed.value.sync !== undefined && conventions.sync === undefined) notes.push('來源沒有 sync：專案既有的 AI 規則文件、hook 與 core.hooksPath 會保留，但不再由 studio 管理與檢查');
   if (source.recipes.size === 0 && projectRecipes.files.size > 0) notes.push(`來源沒有 .studio/recipes，專案的 ${projectRecipes.files.size} 個範本檔案都會移除`);
   const report: UpgradeReport = {
     from, to, studio: { from: currentBinary === null ? null : binaryVersion(currentBinary), to: toolVersion }, files,

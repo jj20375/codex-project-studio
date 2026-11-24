@@ -123,6 +123,9 @@ test('專案方法：runner 回報的錯誤代碼放在 RunnerError.code，沒�
   await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === 'stale-digest' && error.message === 'x');
   mockFetch({ context, respond: () => Response.json({ message: 'x' }, { status: 400 }) });
   await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === undefined && error.message === 'x');
+  // 不在已知清單內的代碼（即使是字串）一律忽略
+  mockFetch({ context, respond: () => Response.json({ message: 'x', code: 'drop-everything' }, { status: 400 }) });
+  await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === undefined && error.message === 'x');
   // 代碼不是字串時不採用
   mockFetch({ context, respond: () => Response.json({ message: 'x', code: 7 }, { status: 400 }) });
   await assert.rejects(runner.rpc({ method: 'runner/projectCheck' }), (error: unknown) => error instanceof runner.RunnerError && error.code === undefined);

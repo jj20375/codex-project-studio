@@ -541,3 +541,50 @@ test('listOutdatedProjects：只列出落後的藍圖專案；範本發布資料
   assert.equal(result.outdated.length, 1);
   assert.deepEqual({ ...result.outdated[0] }, { sessionId: rows[0].id, title: '落後', templateId, templateName: '範例藍圖', current: version, latest: '2.1.0' });
 });
+
+test('發布前試建：規範的 name 使用 {{projectName}} 時也能通過（試建以示範代號展開，與建案一致）', async context => {
+  mockRunner({ context });
+  const templateId = randomUUID();
+  const root = join(temp, 'source-' + templateId);
+  await cp(sample, root, { recursive: true });
+  const conventionsFile = join(root, '.studio/conventions.json');
+  await writeFile(conventionsFile, JSON.stringify({ ...JSON.parse(await readFile(conventionsFile, 'utf8')), name: '{{projectName}}' }, null, 2));
+  const template = api.Template.build({ id: templateId, name: '佔位符藍圖', root, excludes: [], capabilities: {}, version: 1 });
+  context.mock.method(api.Template, 'findByPk', async () => template);
+  const preview = await api.previewBlueprint(templateId);
+  assert.ok(preview.recipes.length > 0, '試建應通過並列出功能範本');
+  const draft = await api.readBlueprintDraft(templateId);
+  await api.publishBlueprint({ id: templateId, digest: draft.digest });
+  const plan = await api.planProject({ templateId, version: draft.manifest.version, name: 'demo-portal', selected: ['public-site'] });
+  const conventions = JSON.parse(plan.rendered.files.find(file => file.path === '.studio/conventions.json')!.text) as { name: string };
+  assert.equal(conventions.name, 'demo-portal', '建案時才換成真正的專案代號');
+});
+
+test('withoutManagedBlock：去掉 studio sync 的管理區塊與多出的空行；沒有區塊或標記不成對時原樣回傳', () => {
+  const block = '<!-- studio:begin 由 studio sync 產生，請勿手動修改 -->\n## 專案規範\n- 規則\n<!-- studio:end -->';
+  assert.equal(api.withoutManagedBlock(`# 手寫\n\n${block}\n`).trimEnd(), '# 手寫');
+  assert.equal(api.withoutManagedBlock(`前\n\n${block}\n\n後\n`), '前\n\n後\n');
+  assert.equal(api.withoutManagedBlock(`${block}\n\n# 手寫在區塊後面\n`).trim(), '# 手寫在區塊後面', 'studio sync 把區塊放在文件最前面');
+  assert.equal(api.withoutManagedBlock('# 沒有區塊\n'), '# 沒有區塊\n');
+  const unpaired = '<!-- studio:begin x -->\n沒有結束標記\n';
+  assert.equal(api.withoutManagedBlock(unpaired), unpaired);
+});
+
+test('版本比較：專案內 AGENTS.md 只多了 studio sync 的管理區塊時不算「工作區已修改」，手寫內容被改才算', async context => {
+  mockRunner({ context });
+  const { templateId, version, root } = await publishedSample(context);
+  const plan = await api.planProject({ templateId, version, name: 'demo-portal', selected: ['public-site'] });
+  const sessionId = randomUUID();
+  await api.runner.createProject({ workspace: temp, value: { sessionId, files: plan.rendered.files } });
+  await publishNext({ templateId, root, version: '2.1.0', mutate: async dir => {
+    await writeFile(join(dir, 'AGENTS.md'), (await readFile(join(dir, 'AGENTS.md'), 'utf8')) + '\n- 新版補充的專案慣例\n');
+  } });
+  const { session } = await upgradeSession({ context, templateId, version, id: sessionId });
+  const agents = (result: Awaited<ReturnType<typeof api.compareProjectBlueprint>>) => result.changes.find(change => change.path === 'AGENTS.md');
+  const first = agents(await api.compareProjectBlueprint({ session, version: '2.1.0' }));
+  assert.equal(first?.kind, 'changed');
+  assert.equal(first?.locallyChanged, false, '只有 sync 管理區塊的差異不應標成工作區已修改');
+  const file = join(temp, sessionId, 'project/AGENTS.md');
+  await writeFile(file, '# 工程師自己改過的手寫內容\n\n' + (await readFile(file, 'utf8')));
+  assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.1.0' }))?.locallyChanged, true);
+});

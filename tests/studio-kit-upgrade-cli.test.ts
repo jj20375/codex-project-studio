@@ -690,3 +690,33 @@ test('--check 參數：不能與 --yes 同用、只能搭配 upgrade；new 之�
   if (!('error' in parsed)) assert.deepEqual(parsed.newArgs, ['widget', 'demo', '--check']);
   assert.match(cli({ cwd: root, args: ['help'] }).stdout, /--check\s+只檢查有沒有待升級的變更/);
 });
+
+test('同步目標在符號連結資料夾底下：預覽就拒絕（結束碼 2、列出該路徑），不再預覽顯示新增、確認才失敗；專案沒有任何變更', () => {
+  const root = project();
+  const outside = temp();
+  rmSync(join(root, '.claude'), { recursive: true, force: true });
+  symlinkSync(outside, join(root, '.claude'), 'dir');
+  const from = source({ mutate: evolve });
+  const before = treeDigest(root);
+  const preview = upgrade({ root, from });
+  assert.equal(preview.status, 2, preview.stdout);
+  assert.ok(preview.report.errors.some(error => error.path === '.claude/settings.json' && /上層資料夾是符號連結/.test(error.message)), JSON.stringify(preview.report.errors));
+  assert.equal(preview.report.applied, false);
+  assert.deepEqual(treeDigest(root), before);
+  const apply = upgrade({ root, from, args: ['--yes'] });
+  assert.equal(apply.status, 2);
+  assert.deepEqual(readdirSync(outside), [], '連結目標資料夾不可被寫入');
+  assert.deepEqual(treeDigest(root), before);
+});
+
+test('來源沒有 sync、專案有 sync：預覽加註說明既有的 AI 規則同步檔案保留但不再管理，且不刪除它們', () => {
+  const root = project();
+  const from = source({ mutate: dir => editConventions({ dir, mutate: value => { delete value.sync; } }) });
+  const result = upgrade({ root, from, args: ['--yes'] });
+  assert.equal(result.status, 0, result.stdout);
+  assert.ok(result.report.notes.some(note => /來源沒有 sync：專案既有的 AI 規則文件、hook 與 core\.hooksPath 會保留，但不再由 studio 管理與檢查/.test(note)), JSON.stringify(result.report.notes));
+  assert.ok(existsSync(join(root, 'AGENTS.md')) && existsSync(join(root, '.studio/hooks/pre-commit')), '既有的同步檔案不可被刪除');
+  assert.equal(readJson(join(root, '.studio/conventions.json')).sync, undefined);
+  const again = upgrade({ root, from });
+  assert.ok(!again.report.notes.some(note => /來源沒有 sync/.test(note)), '專案已沒有 sync，不再重複提示');
+});

@@ -71,10 +71,12 @@ export interface RecipeEntry {
 }
 
 /** 整理 studio 輸出：取 stdout 或 stderr，把專案絕對路徑換成佔位文字，截到上限。 @param input 結果與專案資料夾。 @returns 可回報給使用者的文字。 */
-async function summarize({ result, dir }: { result: RunResult; dir: string }): Promise<string> {
+export async function summarize({ result, dir }: { result: RunResult; dir: string }): Promise<string> {
   let text = result.stdout.trim() || result.stderr.trim();
   // macOS 的暫存資料夾為連結，studio 可能印出真實路徑，兩種寫法都要換掉
   for (const path of new Set([dir, await realpath(dir).catch(() => dir)])) text = text.replaceAll(path, '<專案>');
+  // 逾時、無法啟動或輸出過大時沒有任何輸出，訊息不能留下空白
+  if (!text) return result.code === -1 ? '逾時或無法執行' : `沒有輸出（結束碼 ${result.code}）`;
   return text.slice(0, maxOutputChars);
 }
 

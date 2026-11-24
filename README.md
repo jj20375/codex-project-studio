@@ -126,7 +126,7 @@ npm run dev:web
 
 開發腳本會從專案根目錄 `.env` 載入設定；預設資料保存在 `.runtime/`。
 
-runner 建立專案、驗收與產生功能骨架都需要 `studio.mjs`（由 `packages/studio-kit` 打包）。開發時先執行上面的 `npm run build -w packages/studio-kit`，並在 `.env` 取消註解 `STUDIO_BIN=../../packages/studio-kit/dist/studio.mjs`（路徑相對 `apps/runner`）。`scripts/configure.mjs` 只在 `.env` 不存在時才由 `.env.example` 產生，已有 `.env` 的開發者要自行補上這行。尚未建置或未設定時，runner 會回報「找不到 studio.mjs，請先建置 studio-kit 並設定 STUDIO_BIN」。Docker 映像已內建，無須設定。Docker 與本機開發的 Codex 狀態是分開的，不會自動複製你主機現有 Codex 登入。
+runner 建立專案、驗收與產生功能骨架都需要 `studio.mjs`（由 `packages/studio-kit` 打包）。開發時先執行上面的 `npm run build -w packages/studio-kit`，並在 `.env` 取消註解 `STUDIO_BIN=../../packages/studio-kit/dist/studio.mjs`（路徑相對 `apps/runner`）。`scripts/configure.mjs` 只在 `.env` 不存在時才由 `.env.example` 產生，已有 `.env` 的開發者要自行補上這行。尚未建置或未設定時，建案、發布前試建與功能骨架會回報「找不到 studio.mjs，請先建置 studio-kit 並設定 STUDIO_BIN」；架構驗收為避免洩漏內部資訊，只顯示「無法完成架構驗收…」，請以其他操作的訊息或 runner 的紀錄判斷。Docker 映像已內建，無須設定。Docker 與本機開發的 Codex 狀態是分開的，不會自動複製你主機現有 Codex 登入。
 
 前端開發伺服器使用 `.env` 的 `WEB_PORT`，例如 `4325` 對應 `http://localhost:4325`；`WEB_ORIGIN` 必須填相同的網址，修改後重新啟動前端與 API。連接埠已被使用時，前端會提示錯誤，請釋放該埠或更換設定。
 

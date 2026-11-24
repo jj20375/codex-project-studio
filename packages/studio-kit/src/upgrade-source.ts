@@ -46,7 +46,9 @@ function readPlain({ base, path, label, budget }: { base: string; path: string; 
   let buffer;
   try { buffer = readFileSync(join(base, path)); } catch { return { path, message: `${label}的此檔案無法讀取` }; }
   if (buffer.includes(0)) return { path, message: `${label}的此檔案含有二進位內容` };
-  return { text: buffer.toString('utf8') };
+  // 不是合法 UTF-8 的檔案不能悄悄換成 U+FFFD：寫進專案的內容會與來源不同，鎖定與檢查讀到的也不一致；保留 BOM，與原本相同
+  try { return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer) }; }
+  catch { return { path, message: `${label}的此檔案不是有效的 UTF-8 文字` }; }
 }
 
 /** 讀取 base 底下的 .studio/recipes/**，不跟隨符號連結；資料夾不存在時回傳空清單。檔名須通過 isUpgradeSegment（拒絕 .git 開頭如 .gitignore、結尾點等），同層不可有只差大小寫的重複。檔案數與合計大小在讀取每個檔案前先以 lstat 的大小檢查，超過上限就立即停止，不會把整棵樹讀進記憶體；錯誤最多回報 maxTreeErrors 筆。 @param input 根目錄（來源資料夾或專案根目錄）與訊息名稱。 @returns 檔案與錯誤。 */

@@ -1,7 +1,7 @@
 /** @file 驗證功能範本表單的參數組成、必填判斷與驗收統計；純函式測試，不連線。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildParams, countFindings, currentFields, initialFields, isFeatureNameValid, missingParams, resolveRecipe } from '../apps/web/src/components/recipeForm';
+import { buildParams, countFindings, currentFields, initialFields, isFeatureNameValid, missingParams, resolveRecipe, ruleSkipped } from '../apps/web/src/components/recipeForm';
 import type { RecipeEntry } from '../apps/web/src/components/api';
 
 const recipe: RecipeEntry = {
@@ -72,4 +72,11 @@ test('問題統計：已核准例外不計入未通過', () => {
   ]);
   assert.deepEqual(counts.failed, { naming: 1, headers: 1 });
   assert.equal(counts.excepted, 1);
+});
+
+test('ruleSkipped：補充說明列出規則代號時視為未執行（不可顯示成通過），沒有提到的規則不受影響', () => {
+  const notes = ['找不到專案的 typescript 套件，已略過重複 UI 檢查（tsx-duplicate-ui）；安裝前端依賴後即可檢查', '檢查 2 個檔案'];
+  assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', notes }), true);
+  assert.equal(ruleSkipped({ rule: 'naming', notes }), false);
+  assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', notes: [] }), false);
 });

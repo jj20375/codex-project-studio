@@ -64,3 +64,8 @@ export function countFindings(findings: CheckReport['findings']): { failed: Part
   }
   return { failed, excepted };
 }
+
+/** 規則因缺少條件而沒有執行時，studio 會在補充說明列出該規則代號（例如缺少 typescript 套件而略過重複 UI 檢查）；這種規則不能顯示成「通過」。 @param input 規則代號與報告的補充說明。 @returns 是否被略過。 */
+export function ruleSkipped({ rule, notes }: { rule: RuleId; notes: string[] }): boolean {
+  return notes.some(note => note.includes(`（${rule}）`));
+}

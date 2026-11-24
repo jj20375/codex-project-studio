@@ -34,8 +34,10 @@ export async function studioBinary(): Promise<string> {
 }
 
 /** 子程序專用的環境變數：只含執行所需項目，不含 RUNNER_SECRET、Codex 憑證與 NODE_PATH（Node 解析模組時會參考它）；git 設定一律由此覆寫，不信任專案內 .git/config。 @param input 暫存 HOME。 @returns 環境變數。 */
-export function studioEnv({ home }: { home: string }): NodeJS.ProcessEnv {
+export function studioEnv({ home, ceiling }: { home: string; ceiling?: string }): NodeJS.ProcessEnv {
   return {
+    // git 不可往上找到工作區之外的儲存庫（例如專案的 .git 被刪除後，在開發環境會找到上層的工作室儲存庫）
+    ...(ceiling === undefined ? {} : { GIT_CEILING_DIRECTORIES: ceiling }),
     PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: home, NO_COLOR: '1',
     // 空字串視為未設定：studio 對空字串會失敗關閉，不能把它原樣傳下去
     STUDIO_TRUSTED_TYPESCRIPT_DIR: process.env.STUDIO_TRUSTED_TYPESCRIPT_DIR || process.cwd(),
@@ -48,7 +50,7 @@ export function studioEnv({ home }: { home: string }): NodeJS.ProcessEnv {
 export async function runSafe({ command, args, cwd, timeoutMs }: { command: string; args: string[]; cwd: string; timeoutMs: number }): Promise<RunResult> {
   const home = await mkdtemp(resolve(tmpdir(), 'studio-home-'));
   try {
-    return await new Promise<RunResult>(done => execFile(command, args, { cwd, env: studioEnv({ home }), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
+    return await new Promise<RunResult>(done => execFile(command, args, { cwd, env: studioEnv({ home, ceiling: dirname(resolve(cwd)) }), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' },
       (error, stdout, stderr) => done({ code: error ? (typeof error.code === 'number' ? error.code : -1) : 0, stdout: String(stdout), stderr: String(stderr) })));
   } finally { await rm(home, { recursive: true, force: true }); }
 }

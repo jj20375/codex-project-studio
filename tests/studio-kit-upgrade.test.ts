@@ -488,3 +488,18 @@ test('upgradeLock：固定檔路徑為 __proto__ 時不污染原型', () => {
   assert.deepEqual(result.newlyLocked, ['__proto__']);
   assert.ok(Object.hasOwn(result.lock.fixed, '__proto__'));
 });
+
+test('readRecipeTree：不是有效 UTF-8 的檔案被拒絕（不悄悄換成 U+FFFD）；有 BOM 的合法文字保留 BOM', () => {
+  const bad = makeSource();
+  put({ root: bad, path: '.studio/recipes/latin1.txt', text: Buffer.from([0xff, 0xfe, 0x41]) });
+  const result = readRecipeTree({ base: bad, label: '來源' });
+  assert.deepEqual(result.errors.map(error => error.path), ['.studio/recipes/latin1.txt']);
+  assert.match(result.errors[0].message, /不是有效的 UTF-8 文字/);
+  assert.equal(result.files.has('.studio/recipes/latin1.txt'), false);
+
+  const bom = makeSource();
+  put({ root: bom, path: '.studio/recipes/bom.txt', text: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('內容')]) });
+  const ok = readRecipeTree({ base: bom, label: '來源' });
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.files.get('.studio/recipes/bom.txt'), '﻿內容');
+});

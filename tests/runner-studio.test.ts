@@ -1,13 +1,13 @@
 /** @file 驗證 runner 以受限環境執行映像內的 studio.mjs：建案、試建、檔案清單 schema，以及專案內假的 typescript、惡意 .git/config、被改寫的 studio.mjs 都不會被執行；測試只操作暫存資料夾。 */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createInputSchema, createProject, verifyBlueprint } from '../apps/runner/src/project-builder';
+import { createInputSchema, createProject, summarize, verifyBlueprint } from '../apps/runner/src/project-builder';
 import { checkProject, runNew } from '../apps/runner/src/project-studio';
 import { parseJson, runSafe, runStudio, SafeError, studioBinary, studioEnv } from '../apps/runner/src/studio-runner';
 import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
@@ -310,4 +310,33 @@ test('astro-nestjs 藍圖：ui-component 範本建立元件，之後驗收仍通
   assert.equal(applied.report.check?.ok, true);
   assert.ok(existsSync(join(project, 'apps/web/src/components/StatCard.tsx')));
   assert.equal((await check(sessionId)).ok, true);
+});
+
+test('安全：git 不會往上找到工作區之外的儲存庫（GIT_CEILING_DIRECTORIES 設為工作目錄的上一層）', async () => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'ceiling-')));
+  try {
+    const project = join(parent, 'outer', 'project');
+    await mkdir(project, { recursive: true });
+    const init = await runSafe({ command: 'git', args: ['init', '-q'], cwd: parent, timeoutMs: 30_000 });
+    assert.equal(init.code, 0, init.stderr);
+    // 沒有任何限制時，專案資料夾沒有自己的 .git，git 會往上找到 parent 的儲存庫
+    const unrestricted = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: project, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+    assert.equal(unrestricted.stdout.trim(), parent);
+    // runSafe 把 ceiling 設為專案的上一層（outer），git 不可再往上找
+    const restricted = await runSafe({ command: 'git', args: ['rev-parse', '--show-toplevel'], cwd: project, timeoutMs: 30_000 });
+    assert.notEqual(restricted.code, 0, restricted.stdout);
+    assert.equal(restricted.stdout.trim(), '');
+    assert.equal(studioEnv({ home: 'x', ceiling: '/c' }).GIT_CEILING_DIRECTORIES, '/c');
+    assert.ok(!('GIT_CEILING_DIRECTORIES' in studioEnv({ home: 'x' })));
+  } finally { await rm(parent, { recursive: true, force: true }); }
+});
+
+test('建置失敗訊息：逾時或沒有輸出時不留空白；專案絕對路徑換成佔位文字；輸出過長會截斷', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'summarize-')));
+  try {
+    assert.equal(await summarize({ result: { code: -1, stdout: '', stderr: '' }, dir }), '逾時或無法執行');
+    assert.equal(await summarize({ result: { code: 3, stdout: '  \n', stderr: '' }, dir }), '沒有輸出（結束碼 3）');
+    assert.equal(await summarize({ result: { code: 2, stdout: '', stderr: `錯誤在 ${dir}/a.ts` }, dir }), '錯誤在 <專案>/a.ts');
+    assert.ok((await summarize({ result: { code: 2, stdout: 'x'.repeat(5000), stderr: '' }, dir })).length <= 1200);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

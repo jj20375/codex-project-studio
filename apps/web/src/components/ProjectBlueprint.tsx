@@ -1,10 +1,10 @@
 /** @file 執行專案的 studio 規範驗收、依專案功能範本預覽並產生功能、查看架構版本差異，並升級到藍圖新版；寫入檔案前一定先給使用者確認清單。 */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { X } from 'lucide-react';
 import { api, type BlueprintPlan, type BlueprintVersion, type CheckReport, type ConfigIssue, type FeatureResult, type NewReport, type RecipeEntry, type RuleId, type UpgradeResult } from './api';
 import { canConfirmUpgrade, describeRuleChanges, fileKindLabels, groupFileChanges, manualSyncTargets, upgradeTargets } from './upgradeView';
-import { buildParams, countFindings, currentFields, hasPlaceholderDefault, isFeatureNameValid, missingParams, resolveRecipe, type FieldValues } from './recipeForm';
+import { buildParams, countFindings, currentFields, hasPlaceholderDefault, isFeatureNameValid, missingParams, resolveRecipe, ruleSkipped, type FieldValues } from './recipeForm';
 
 interface Comparison {
   /** 與鎖定版本相比，套版檔案的新增、修改與移除。 */
@@ -40,15 +40,15 @@ function CheckSummary({ report }: { /** 要顯示的檢查報告。 */ report: C
       檢查 {report.summary.files} 個檔案，{report.summary.failed} 項未通過、{report.summary.excepted} 項已核准例外</p>
     {report.configErrors.length > 0 && <ul aria-label="規範設定錯誤">{report.configErrors.map(error => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul>}
     {!report.configErrors.length && <ul aria-label="各規則檢查結果">{(Object.keys(ruleLabels) as RuleId[]).map(rule =>
-      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : '通過'}</li>)}
+      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : ruleSkipped({ rule, notes: report.notes }) ? '未執行（見補充說明）' : '通過'}</li>)}
     </ul>}
     {excepted > 0 && <p>已核准的例外 {excepted} 項，不計入未通過。</p>}
     {shown.length > 0 && <ul aria-label="問題清單">{shown.map((entry, index) => <li key={index}>
-      <code>{entry.path}{entry.line ? `:${entry.line}` : ''}</code> {ruleLabels[entry.rule]}：{entry.message}
+      <code>{entry.path}{entry.line ? `:${entry.line}` : ''}</code> {ruleLabels[entry.rule] ?? entry.rule}：{entry.message}
       {entry.exception && <>（核准例外，{entry.exception.approvedBy}，{entry.exception.reason}）</>}
     </li>)}</ul>}
     {report.findings.length > shown.length && <p>顯示前 {shown.length} 項，共 {report.findings.length} 項</p>}
-    {report.staleExceptions.length > 0 && <p>已無對應問題的例外 {report.staleExceptions.map(entry => `${entry.path}（${ruleLabels[entry.rule]}）`).join('、')}，請從 exceptions 移除。</p>}
+    {report.staleExceptions.length > 0 && <p>已無對應問題的例外 {report.staleExceptions.map(entry => `${entry.path}（${ruleLabels[entry.rule] ?? entry.rule}）`).join('、')}，請從規範的例外清單移除。</p>}
     {report.skipped.length > 0 && <p>無法檢查 {report.skipped.length} 個檔案，{report.skipped.map(entry => `${entry.path}（${entry.reason}）`).join('、')}</p>}
     {report.notes.length > 0 && <ul aria-label="補充說明">{report.notes.map(note => <li key={note}>{note}</li>)}</ul>}
   </div>;
@@ -130,6 +130,8 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
   /** 工作區與目標版本比較結果。 */ const [comparison, setComparison] = useState<Comparison | null>(null);
   /** 處理請求期間停用所有動作。 */ const [busy, setBusy] = useState(false);
   /** 顯示請求失敗原因。 */ const [error, setError] = useState('');
+  /** 錯誤橫幅；對話框很長時，發生錯誤要捲到可見位置，避免使用者看不到失敗。 */ const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (error) errorRef.current?.scrollIntoView({ block: 'nearest' }); }, [error]);
   /** 顯示功能骨架成功建立的結果。 */ const [message, setMessage] = useState('');
   const recipe = resolveRecipe({ recipes: recipeList?.recipes, choice });
   const fields = recipe ? currentFields({ recipe, edited }) : {};
@@ -179,7 +181,12 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
           onFilesChanged();
         } else setPlan(result);
       }
-    } catch (error) { setError(error instanceof Error ? error.message : '無法完成操作'); }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '無法完成操作');
+      // 確認時失敗（預覽過期、任務進行中等）後，舊預覽已不可靠：清掉，必須重新預覽才能再確認
+      if (action === 'create') setPlan(null);
+      if (action === 'upgrade-apply') setUpgradePlan(null);
+    }
     finally { setBusy(false); }
   }
 
@@ -187,7 +194,7 @@ export default function ProjectBlueprint({ sessionId, templateId, version, close
     <header><h2 id="blueprint-title">架構藍圖 {version}</h2>
       <button type="button" className="icon-button" aria-label="關閉架構藍圖" disabled={busy} onClick={close}><X size={18} /></button>
     </header>
-    {(error || versionsError || recipesError) && <p role="alert" className="form-error form-error-multiline">{error || versionsError?.message || recipesError?.message}</p>}
+    {(error || versionsError || recipesError) && <p ref={errorRef} role="alert" className="form-error form-error-multiline">{error || versionsError?.message || recipesError?.message}</p>}
     {message && <p role="status">{message}</p>}
     <fieldset className="capability-group"><legend>架構驗收</legend>
       <button type="button" className="text-button" disabled={busy} onClick={() => void run('audit')}>檢查目前專案</button>

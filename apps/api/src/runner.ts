@@ -57,6 +57,9 @@ function postWithoutHttpTimeout({ url, init }: { url: string; init: LongRequestI
   });
 }
 
+/** runner 會回報的機器可讀代碼；不在清單內的代碼一律忽略，避免任何回應內容被當成控制訊號。 */
+const knownCodes: ReadonlySet<string> = new Set(['stale-digest']);
+
 /** runner 回報的失敗；message 為 runner 的安全訊息（可直接顯示），code 為機器可讀代碼（例如 stale-digest）。 */
 export class RunnerError extends Error {
   /** runner 提供的代碼；沒有時為 undefined。 */ readonly code: string | undefined;
@@ -116,7 +119,7 @@ export async function rpc<T = Record<string, unknown>>(request: { method: string
     try { data = await response.json() as T & { message?: string; code?: unknown }; }
     catch (error) { throw projectFailure({ method: request.method, kind: isTimeout(error) ? 'timeout' : 'invalid' }); }
   }
-  if (!response.ok) throw new RunnerError({ message: data.message ?? 'Codex 執行器無法連線', code: typeof data.code === 'string' ? data.code : undefined });
+  if (!response.ok) throw new RunnerError({ message: data.message ?? 'Codex 執行器無法連線', code: typeof data.code === 'string' && knownCodes.has(data.code) ? data.code : undefined });
   return data;
 }
 /** 訂閱 runner 的原生事件；中斷會交由上層延遲重連。 @param input 事件處理與取消訊號。 @returns 串流完成。 */
