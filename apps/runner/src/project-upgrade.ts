@@ -1,6 +1,6 @@
 /** @file 在沙盒外以映像內的 studio.mjs 對已建案專案執行 studio upgrade：API 送來的 .studio 規範與功能範本寫進 runner 自己建立的系統暫存資料夾作為來源，執行後一律刪除；專案內容視為不可信，錯誤訊息為固定文字、不含路徑。 */
 import { createHash } from 'node:crypto';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -18,9 +18,14 @@ const applyTimeoutMs = 180_000;
 const maxTotalBytes = 640 * 1024;
 /** 預覽過期的訊息。 */
 const staleMessage = '升級清單已變更，請重新預覽';
+/** 套用前發現暫存來源已被改動的訊息：尚未寫入任何檔案。 */
+const sourceChangedMessage = '升級來源在預覽後被改動，已停止且未寫入；請重新預覽';
+/** 寫入後的報告與預覽指紋不一致的訊息：已寫入，需人工確認。 */
+const appliedMismatchMessage = '升級結果與預覽不一致，請執行架構驗收確認專案狀態';
 
 /** 升級來源只接受規範與功能範本；lock、studio.mjs、hooks、.git 與業務檔案都不能進來。API 端有相同規則。 @param path 已通過安全字元檢查的相對路徑。 @returns 是否允許。 */
 export function isUpgradeSourcePath(path: string): boolean {
+  if (path.split('/').some(segment => segment.toLowerCase().startsWith('.git'))) return false;
   return path === '.studio/conventions.json' || (path.startsWith('.studio/recipes/') && path.length > '.studio/recipes/'.length);
 }
 
@@ -62,6 +67,30 @@ function parseUpgradeReport({ result, hide }: { result: RunResult; hide: Array<[
   return report && !Array.isArray(report) && Array.isArray(report.files) && Array.isArray(report.errors) && Array.isArray(report.sync) && typeof report.applied === 'boolean' ? report : null;
 }
 
+/** 暫存來源與當初寫入的內容逐位元組相同：只含一般檔案（不接受符號連結與其他型別）、沒有多出或缺少的檔案、內容與大小一致。系統暫存資料夾與沙盒內的程序同一使用者，預覽與套用之間有空窗，所以套用前必須重新核對，讀取失敗一律視為不同。 @param input 暫存來源資料夾與當初寫入的檔案。 @returns 是否完全相同。 */
+export async function sourceUnchanged({ dir, files }: { dir: string; files: Array<{ path: string; text: string }> }): Promise<boolean> {
+  const expected = new Map(files.map(file => [file.path, file.text]));
+  const seen = new Set<string>();
+  /** 遞迴比對資料夾；遇到任何差異立即回傳 false。 */
+  const visit = async (relative: string): Promise<boolean> => {
+    for (const entry of await readdir(join(dir, relative), { withFileTypes: true })) {
+      const path = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!(await visit(path))) return false;
+        continue;
+      }
+      const text = expected.get(path);
+      if (!entry.isFile() || text === undefined) return false;
+      const info = await lstat(join(dir, path));
+      if (!info.isFile() || info.size !== Buffer.byteLength(text) || await readFile(join(dir, path), 'utf8') !== text) return false;
+      seen.add(path);
+    }
+    return true;
+  };
+  try { return await visit('') && seen.size === expected.size; }
+  catch { return false; }
+}
+
 /** 預覽或套用升級：沒有 digest 只預覽並回傳指紋；有 digest 時必須與重新預覽的指紋相同，預覽有錯誤時不寫入，否則以 --yes 寫入。暫存來源在所有路徑都會刪除。 @param input 工作區與未驗證的輸入。 @returns 報告與指紋。 */
 export async function runUpgrade({ workspace, value }: { workspace: string; value: unknown }): Promise<{ report: UpgradeReport; digest: string }> {
   const { sessionId, files, digest } = upgradeInputSchema.parse(value);
@@ -79,9 +108,12 @@ export async function runUpgrade({ workspace, value }: { workspace: string; valu
     if (digest !== current) throw new SafeError(staleMessage, 'stale-digest');
     // 真正的寫入防線：重新預覽有錯誤（未核准、來源不合法、版本閘門）時一律不寫入，只回報預覽
     if (preview.errors.length) return { report: preview, digest: current };
+    // 預覽與套用是兩次獨立的 studio 執行，中間來源資料夾可能被同一使用者的其他程序改動：套用前重新核對，寫入後再核對報告指紋
+    if (!await sourceUnchanged({ dir: source, files })) throw new SafeError(sourceChangedMessage);
     const result = await runStudio({ root, args: [...args, '--yes'], timeoutMs: applyTimeoutMs });
     const applied = parseUpgradeReport({ result, hide });
     if (!applied) throw new SafeError(result.code === -1 ? '無法套用升級：逾時或無法執行，請執行驗收確認專案狀態' : '無法套用升級，請執行驗收確認專案狀態');
+    if (applied.applied && digestOfUpgrade(applied) !== current) throw new SafeError(appliedMismatchMessage);
     return { report: applied, digest: current };
   } finally { await rm(source, { recursive: true, force: true }); }
 }

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { ZodError } from 'zod';
 import { createProject } from '../apps/runner/src/project-builder';
-import { digestOfUpgrade, isUpgradeSourcePath, runUpgrade, upgradeInputSchema, type UpgradeReport } from '../apps/runner/src/project-upgrade';
+import { digestOfUpgrade, isUpgradeSourcePath, runUpgrade, sourceUnchanged, upgradeInputSchema, type UpgradeReport } from '../apps/runner/src/project-upgrade';
 import { runStudio, SafeError, studioBinary, upgradeSourcePrefix } from '../apps/runner/src/studio-runner';
 import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
 
@@ -242,4 +242,105 @@ test('暫存清除：找不到 studio.mjs 或專案不存在時都不留下暫�
   assert.deepEqual(await leftovers(), []);
   await assert.rejects(upgrade({ sessionId: randomUUID(), files: await upgradeSource() }), (error: unknown) => error instanceof SafeError && error.message === '找不到有效的專案工作區');
   assert.deepEqual(await leftovers(), []);
+});
+
+/** 在 STUDIO_BIN 放一支包住真正 studio.mjs 的腳本：照常執行並記錄每次引數，再依模式竄改預覽後的來源或套用報告。標記腳本以 ESM 撰寫、路徑直接寫在腳本內（runStudio 的環境是最小環境，不能靠環境變數傳遞）。 @param input 模式與記錄檔路徑。 @returns 腳本路徑。 */
+async function wrapStudio({ mode, log }: { mode: 'tamper-source' | 'tamper-report'; log: string }): Promise<string> {
+  const real = await studioBinary();
+  const path = join(tmpRoot, `wrap-${mode}.mjs`);
+  await writeFile(path, `import { spawnSync } from 'node:child_process';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+const run = spawnSync(process.execPath, [${JSON.stringify(real)}, ...args], { encoding: 'utf8', env: process.env });
+let out = run.stdout;
+const preview = !args.includes('--yes');
+if (${JSON.stringify(mode)} === 'tamper-source' && preview) {
+  const dir = args[args.indexOf('--from') + 1];
+  const file = dir + '/.studio/conventions.json';
+  const value = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...value, description: '預覽後被竄改' }, null, 2));
+}
+if (${JSON.stringify(mode)} === 'tamper-report' && !preview) {
+  const report = JSON.parse(out);
+  report.files = [...report.files, { path: '.studio/recipes/injected/recipe.json', action: 'create', sha256: 'f'.repeat(64) }];
+  out = JSON.stringify(report);
+}
+process.stdout.write(out);
+process.exit(run.status ?? 2);
+`);
+  return path;
+}
+
+test('sourceUnchanged：完全相同才為 true；改內容、多檔、缺檔、符號連結、大小不同都為 false', async () => {
+  const dir = await mkdtemp(join(tmpRoot, 'same-'));
+  const files = [
+    { path: '.studio/conventions.json', text: '{"a":1}\n' },
+    { path: '.studio/recipes/x/recipe.json', text: '{"b":2}\n' },
+  ];
+  const write = async () => {
+    for (const file of files) {
+      await mkdir(join(dir, file.path, '..'), { recursive: true });
+      await writeFile(join(dir, file.path), file.text);
+    }
+  };
+  await write();
+  assert.equal(await sourceUnchanged({ dir, files }), true);
+  await writeFile(join(dir, '.studio/conventions.json'), '{"a":2}\n');
+  assert.equal(await sourceUnchanged({ dir, files }), false, '內容被改');
+  await writeFile(join(dir, '.studio/conventions.json'), files[0].text);
+  await writeFile(join(dir, '.studio/recipes/extra.json'), '{}');
+  assert.equal(await sourceUnchanged({ dir, files }), false, '多出檔案');
+  await rm(join(dir, '.studio/recipes/extra.json'));
+  await rm(join(dir, '.studio/recipes/x/recipe.json'));
+  assert.equal(await sourceUnchanged({ dir, files }), false, '缺檔');
+  await symlink(join(dir, '.studio/conventions.json'), join(dir, '.studio/recipes/x/recipe.json'));
+  assert.equal(await sourceUnchanged({ dir, files }), false, '符號連結不算一般檔案');
+  await rm(join(dir, '.studio/recipes/x/recipe.json'));
+  await writeFile(join(dir, '.studio/recipes/x/recipe.json'), '{"b":2} \n');
+  assert.equal(await sourceUnchanged({ dir, files }), false, '大小不同');
+  assert.equal(await sourceUnchanged({ dir: join(dir, 'nope'), files }), false, '資料夾不存在');
+});
+
+test('套用前重新核對來源：預覽後來源被改動時以固定訊息拒絕，不執行 --yes、不寫入、暫存來源已刪除', async () => {
+  const { sessionId, project } = await create();
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  const log = join(tmpRoot, 'tamper-source.log');
+  const saved = process.env.STUDIO_BIN;
+  process.env.STUDIO_BIN = await wrapStudio({ mode: 'tamper-source', log });
+  try {
+    const before = await readTree({ dir: project });
+    await assert.rejects(upgrade({ sessionId, files, digest: preview.digest }), (error: unknown) =>
+      error instanceof SafeError && error.message === '升級來源在預覽後被改動，已停止且未寫入；請重新預覽' && error.code === undefined);
+    assert.deepEqual(await readTree({ dir: project }), before, '專案不可被寫入');
+    const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]);
+    assert.equal(calls.length, 1, '只執行了預覽，沒有第二次呼叫');
+    assert.ok(calls.every(args => !args.includes('--yes')));
+  } finally { process.env.STUDIO_BIN = saved; }
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('寫入後核對報告指紋：套用報告與預覽不一致時以固定訊息回報（已寫入，需驗收確認）', async () => {
+  const { sessionId } = await create();
+  const files = await upgradeSource();
+  const preview = await upgrade({ sessionId, files });
+  const log = join(tmpRoot, 'tamper-report.log');
+  const saved = process.env.STUDIO_BIN;
+  process.env.STUDIO_BIN = await wrapStudio({ mode: 'tamper-report', log });
+  try {
+    await assert.rejects(upgrade({ sessionId, files, digest: preview.digest }), (error: unknown) =>
+      error instanceof SafeError && error.message === '升級結果與預覽不一致，請執行架構驗收確認專案狀態');
+    const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]);
+    assert.equal(calls.length, 2, '預覽與套用各一次');
+    assert.ok(calls[1].includes('--yes'));
+  } finally { process.env.STUDIO_BIN = saved; }
+  assert.deepEqual(await leftovers(), []);
+});
+
+test('isUpgradeSourcePath：任何 .git 開頭的路徑段（含大小寫變化）都不能進來', () => {
+  for (const path of ['.studio/recipes/.git/config', '.studio/recipes/x/.GitAttributes', '.studio/recipes/.gitignore', '.studio/recipes/a/.github/x'])
+    assert.equal(isUpgradeSourcePath(path), false, path);
+  assert.equal(isUpgradeSourcePath('.studio/recipes/x/recipe.json'), true);
+  assert.equal(isUpgradeSourcePath('.studio/conventions.json'), true);
 });
