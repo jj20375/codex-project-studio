@@ -1,0 +1,18 @@
+---
+/** @file 首頁：示範 Astro 頁面載入 Vue 元件，並透過同源 /api 取得後端狀態。 */
+import StatusCard from '../components/StatusCard.vue';
+---
+
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{projectName}}</title>
+  </head>
+  <body>
+    <main>
+      <h1>{{projectName}}</h1>
+      <StatusCard client:load />
+    </main>
+  </body>
+</html>

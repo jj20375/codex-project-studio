@@ -10,9 +10,12 @@ import { syncFindings, type SyncTargetInfo } from './sync';
 import { checkContent, checkHeaders } from './text-rules';
 import type { Finding, ReadResult, Skipped, TextOf, TypeScriptApi } from './types';
 import { parseConventions, parseLock, type ConfigError, type Conventions, type Lock, type RuleId } from './validation';
+import { checkVueDuplicateUi } from './vue-duplicate-ui';
 
 /** 輸出時的規則順序，與設計文件的執行順序一致，讓同一次執行輸出穩定。 */
-export const ruleOrder: readonly RuleId[] = ['lock', 'sync', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui'];
+export const ruleOrder: readonly RuleId[] = ['lock', 'sync', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui', 'vue-duplicate-ui'];
+/** 只在規範的 adapters 有設定時才執行的選配規則。 */
+export const adapterRules = ['tsx-duplicate-ui', 'vue-duplicate-ui'] as const satisfies readonly RuleId[];
 /** 工具自己的資料夾，不受檔案層級規則檢查。 */
 const studioDirectory = '.studio/';
 
@@ -37,6 +40,7 @@ export interface EngineResult {
   /** 沒有對應任何問題的例外；--changed 模式一律為空。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
   /** 需要讓使用者知道的說明，例如略過了哪項檢查。 */ notes: string[];
   /** 因缺少條件而沒有執行的規則（例如找不到 typescript 套件）；畫面據此顯示「未執行」，不能當成通過。 */ skippedRules: RuleId[];
+  /** 規範沒有設定、本來就不適用的選配規則；畫面不列出，避免顯示成「通過」。 */ inactiveRules: RuleId[];
   /** 統計數字。 */ summary: { files: number; failed: number; excepted: number; skipped: number; unsupportedImports: number };
 }
 
@@ -61,7 +65,7 @@ function compareFindings(left: Finding, right: Finding) {
 
 /** 設定錯誤時的空結果。 @param configErrors 設定錯誤。 @returns 不含檢查結果的輸出。 */
 function failed(configErrors: ConfigError[]): EngineResult {
-  return { conventions: null, configErrors, findings: [], skipped: [], staleExceptions: [], notes: [], skippedRules: [], summary: { files: 0, failed: 0, excepted: 0, skipped: 0, unsupportedImports: 0 } };
+  return { conventions: null, configErrors, findings: [], skipped: [], staleExceptions: [], notes: [], skippedRules: [], inactiveRules: [], summary: { files: 0, failed: 0, excepted: 0, skipped: 0, unsupportedImports: 0 } };
 }
 
 /** 依規範檢查專案。 @param input 規範、lock、檔案清單與注入的讀檔函式。 @returns 檢查結果。 */
@@ -140,6 +144,8 @@ export function checkProject(input: CheckInput): EngineResult {
       }
     }
   }
+  const vueAdapter = conventions.adapters['vue-duplicate-ui'];
+  if (vueAdapter) findings.push(...checkVueDuplicateUi({ adapter: vueAdapter, files: files.filter(path => !path.startsWith(studioDirectory)), text, changed }));
 
   const used = new Set<number>();
   const resolved = findings.map(finding => {
@@ -151,7 +157,7 @@ export function checkProject(input: CheckInput): EngineResult {
   }).sort(compareFindings);
   /** 檢查沒有真的執行的例外（檔案被略過、重複 UI 檢查未執行）不判定為過期，避免誤導使用者刪除有效的核准例外。 */
   const staleExceptions = changed ? [] : conventions.exceptions
-    .filter((entry, index) => !used.has(index) && !skipped.has(entry.path) && (entry.rule !== 'tsx-duplicate-ui' || duplicateUiRan))
+    .filter((entry, index) => !used.has(index) && !skipped.has(entry.path) && (entry.rule !== 'tsx-duplicate-ui' || duplicateUiRan) && (entry.rule !== 'vue-duplicate-ui' || vueAdapter !== undefined))
     .map(({ rule, path }) => ({ rule, path }));
   const excepted = resolved.filter(finding => finding.exception).length;
 
@@ -163,6 +169,7 @@ export function checkProject(input: CheckInput): EngineResult {
     staleExceptions,
     notes,
     skippedRules,
+    inactiveRules: adapterRules.filter(rule => !conventions.adapters[rule]),
     summary: { files: checked.length, failed: resolved.length - excepted, excepted, skipped: skipped.size, unsupportedImports: boundaries.unsupported },
   };
 }

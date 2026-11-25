@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "ui-component",
+  "name": "Vue 共用元件",
+  "description": "建立沿用 BaseCard 外框的 Vue 元件，頁面只傳入標題與內容",
+  "params": {
+    "shared": { "type": "boolean", "default": false, "description": "跨頁共用時放到 components/ui/" }
+  },
+  "files": [
+    { "template": "Component.vue.tpl", "target": "apps/web/src/components/{{name.pascal}}.vue", "when": "!shared" },
+    { "template": "SharedComponent.vue.tpl", "target": "apps/web/src/components/ui/{{name.pascal}}.vue", "when": "shared" }
+  ],
+  "next": [
+    "把重複出現的 {{name.kebab}} 區塊改用 <{{name.pascal}}> 元件，所有使用處一起改",
+    "外觀差異用 props 或 variant 表達，不要複製一份元件再改樣式"
+  ]
+}

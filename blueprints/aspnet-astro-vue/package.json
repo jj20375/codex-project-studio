@@ -1,0 +1,21 @@
+{
+  "name": "{{projectName}}",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "check": "node .studio/studio.mjs check",
+    "build": "dotnet build App.slnx --nologo && npm run build --workspace apps/web",
+    "test": "dotnet test --solution App.slnx",
+    "dev:api": "node scripts/run-with-env.mjs -- dotnet watch --project apps/api/Api run --no-launch-profile",
+    "dev:web": "npm run dev --workspace apps/web",
+    "db:up": "docker compose up -d db",
+    "migrations:add": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef migrations add --project apps/api/Api --output-dir Migrations",
+    "migrations:apply": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef database update --project apps/api/Api"
+  }
+}

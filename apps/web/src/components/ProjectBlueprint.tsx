@@ -4,7 +4,7 @@ import useSWR from 'swr';
 import { X } from 'lucide-react';
 import { api, type BlueprintPlan, type BlueprintVersion, type CheckReport, type ConfigIssue, type FeatureResult, type NewReport, type RecipeEntry, type RuleId, type UpgradeResult } from './api';
 import { canConfirmUpgrade, describeRuleChanges, fileKindLabels, groupFileChanges, manualSyncTargets, upgradeTargets } from './upgradeView';
-import { buildParams, countFindings, currentFields, hasPlaceholderDefault, isFeatureNameValid, missingParams, resolveRecipe, ruleSkipped, type FieldValues } from './recipeForm';
+import { buildParams, countFindings, currentFields, hasPlaceholderDefault, isFeatureNameValid, missingParams, resolveRecipe, ruleSkipped, visibleRules, type FieldValues } from './recipeForm';
 
 interface Comparison {
   /** 與鎖定版本相比，套版檔案的新增、修改與移除。 */
@@ -18,7 +18,7 @@ interface Comparison {
 /** 規則的中文名稱，順序即畫面顯示順序；與 studio 報告的 ruleLabels 一致。 */
 const ruleLabels: Record<RuleId, string> = {
   lock: '規範鎖定', sync: 'AI 規則同步', required: '必要項目', naming: '命名', headers: '檔頭',
-  content: '禁止寫法', boundaries: '依賴邊界', fixed: '固定檔', 'tsx-duplicate-ui': '重複 UI',
+  content: '禁止寫法', boundaries: '依賴邊界', fixed: '固定檔', 'tsx-duplicate-ui': '重複 UI', 'vue-duplicate-ui': '重複 UI（Vue）',
 };
 /** studio 不會自動檢查、一定要由人確認的驗收項目，每次驗收都顯示。 */
 const manualChecks = [
@@ -39,7 +39,7 @@ function CheckSummary({ report }: { /** 要顯示的檢查報告。 */ report: C
     <p role="status">{report.ok ? '規範檢查通過' : report.configErrors.length ? '規範設定有錯誤，未執行檢查' : '規範檢查未通過'}，
       檢查 {report.summary.files} 個檔案，{report.summary.failed} 項未通過、{report.summary.excepted} 項已核准例外</p>
     {report.configErrors.length > 0 && <ul aria-label="規範設定錯誤">{report.configErrors.map(error => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul>}
-    {!report.configErrors.length && <ul aria-label="各規則檢查結果">{(Object.keys(ruleLabels) as RuleId[]).map(rule =>
+    {!report.configErrors.length && <ul aria-label="各規則檢查結果">{visibleRules({ rules: Object.keys(ruleLabels) as RuleId[], inactiveRules: report.inactiveRules ?? [] }).map(rule =>
       <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : ruleSkipped({ rule, skippedRules: report.skippedRules ?? [] }) ? '未執行（見補充說明）' : '通過'}</li>)}
     </ul>}
     {excepted > 0 && <p>已核准的例外 {excepted} 項，不計入未通過。</p>}

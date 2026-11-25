@@ -101,6 +101,12 @@ function checkConventions({ text, version }: { text: string | undefined; version
   if ((value as { version?: unknown }).version !== version) throw new BadRequestException('conventions.json 的 version 必須等於藍圖版本');
 }
 
+/** 把藍圖內容的專案代號佔位符換成實際值：{{projectName}} 為 kebab-case 代號，{{projectName.pascal}} 為 PascalCase（供 C# 命名空間等需要識別字的地方）。建案、升級與試建共用，確保三者展開結果一致。 @param input 檔案內容與已驗證的 kebab-case 專案代號。 @returns 展開後的內容。 */
+export function expandProjectName({ text, name }: { text: string; name: string }): string {
+  const pascal = name.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+  return text.replaceAll('{{projectName.pascal}}', pascal).replaceAll('{{projectName}}', name);
+}
+
 /** 發布前試建：把基礎骨架與所有模組的來源檔交給 runner 在暫存資料夾完整建置（含 studio 驗證與範本檢查），任何失敗都不可發布。 @param release 藍圖草稿或已發布內容。 @returns 試建得到的功能範本。 */
 export async function verifyRelease(release: BlueprintRelease) {
   const source = new Map(release.files.map(file => [file.path, file.text]));
@@ -108,8 +114,8 @@ export async function verifyRelease(release: BlueprintRelease) {
   const files = paths.map(path => {
     const text = source.get(path);
     if (text === undefined) throw new BadRequestException('藍圖缺少宣告的來源檔，請重新預覽');
-    // 試建時以固定的示範代號取代 {{projectName}}，與建案時的展開一致；否則內容含此佔位符的規範（例如 name）會誤判為不合法
-    return { path, text: text.replaceAll('{{projectName}}', 'sample-project') };
+    // 試建時以固定的示範代號展開專案代號佔位符，與建案時的展開一致；否則內容含此佔位符的規範（例如 name）會誤判為不合法
+    return { path, text: expandProjectName({ text, name: 'sample-project' }) };
   });
   try {
     return await rpc<{ recipes: Array<{ id: string; name: string; description: string }> }>({ method: 'runner/verifyBlueprint', params: { files } });
@@ -230,7 +236,7 @@ export function renderBlueprint({ release, name, capabilities }: {
   const guidelines = release.published.items.filter(item => capabilities.includes(item.id))
     .map(({ id, name, rules, verification }) => ({ id, name, rules, verification }));
   const files = paths.map(path => {
-    const text = source.get(path)!.replaceAll('{{projectName}}', name);
+    const text = expandProjectName({ text: source.get(path)!, name });
     return { path, text: path === conventionsPath ? injectGuidelines({ text, guidelines }) : text };
   });
   enforceSize(files);

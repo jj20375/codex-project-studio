@@ -1,0 +1,34 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace {{projectName.pascal}}.Api.Infrastructure.Persistence;
+
+/// <summary>
+/// 註冊 MariaDB 連線；連線字串只來自環境變數或 .env（ConnectionStrings__Default），不寫在設定檔。
+/// </summary>
+public static class DatabaseRegistration
+{
+    /// <summary>
+    /// 以設定中的連線字串與 MariaDB 版本註冊 <see cref="AppDbContext"/>。
+    /// </summary>
+    /// <param name="services">服務集合。</param>
+    /// <param name="configuration">應用程式設定。</param>
+    /// <returns>同一個服務集合，方便串接。</returns>
+    /// <exception cref="InvalidOperationException">缺少連線字串或版本格式錯誤時，於啟動時立即失敗，避免執行到一半才發現。</exception>
+    public static IServiceCollection AddDatabase(this IServiceCollection services, IConfiguration configuration)
+    {
+        var connectionString = configuration.GetConnectionString("Default");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("缺少資料庫連線字串：請在 .env 設定 ConnectionStrings__Default（範例見 .env.example）");
+        }
+
+        if (!Version.TryParse(configuration["Database:ServerVersion"], out var version))
+        {
+            throw new InvalidOperationException("Database:ServerVersion 必須是版本號，例如 11.4.0");
+        }
+
+        // 指定版本而不自動偵測，啟動與產生 migration 時不需要先連上資料庫
+        services.AddDbContext<AppDbContext>(options => options.UseMySql(connectionString, new MariaDbServerVersion(version)));
+        return services;
+    }
+}

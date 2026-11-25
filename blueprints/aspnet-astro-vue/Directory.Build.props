@@ -1,0 +1,14 @@
+<Project>
+  <!-- 全部 C# 專案共用的編譯設定；本檔為規範固定檔，修改需由負責人重新執行 studio lock。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- 缺少 XML 文件註解的警告交給 studio 規範與審查處理，避免測試與 migration 等產生檔被擋下。 -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+</Project>

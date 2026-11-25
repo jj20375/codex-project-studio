@@ -44,6 +44,13 @@ before(async () => {
 });
 after(async () => { await rm(temp, { recursive: true, force: true }); });
 
+test('專案代號展開：{{projectName}} 為 kebab-case，{{projectName.pascal}} 為可當 C# 命名空間的 PascalCase；功能範本的 {{name.*}} 不受影響', () => {
+  const text = 'namespace {{projectName.pascal}}.Api; // {{projectName}} {{name.pascal}}';
+  assert.equal(api.expandProjectName({ text, name: 'restaurant-pos' }), 'namespace RestaurantPos.Api; // restaurant-pos {{name.pascal}}');
+  assert.equal(api.expandProjectName({ text: '{{projectName.pascal}}', name: 'pos2-x9' }), 'Pos2X9');
+  assert.equal(api.expandProjectName({ text: '{{projectName.pascal}}', name: 'shop' }), 'Shop');
+});
+
 /** 一個測試用的範本：複製來的藍圖資料夾、範本模型，以及已掛上 mock 的 fetch。 */
 interface Fixture {
   /** 範本識別碼。 */ templateId: string;

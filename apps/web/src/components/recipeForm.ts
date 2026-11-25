@@ -69,3 +69,8 @@ export function countFindings(findings: CheckReport['findings']): { failed: Part
 export function ruleSkipped({ rule, skippedRules }: { rule: RuleId; skippedRules: RuleId[] }): boolean {
   return skippedRules.includes(rule);
 }
+
+/** 要在檢查結果列出的規則：依畫面順序，排除規範沒有設定的選配規則（例如 Vue 專案的 TSX 重複 UI），避免把沒有執行的規則顯示成「通過」。 @param input 畫面順序的全部規則與報告的 inactiveRules。 @returns 要顯示的規則。 */
+export function visibleRules({ rules, inactiveRules }: { rules: readonly RuleId[]; inactiveRules: readonly RuleId[] }): RuleId[] {
+  return rules.filter(rule => !inactiveRules.includes(rule));
+}

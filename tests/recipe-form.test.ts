@@ -1,7 +1,7 @@
 /** @file 驗證功能範本表單的參數組成、必填判斷與驗收統計；純函式測試，不連線。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildParams, countFindings, currentFields, initialFields, isFeatureNameValid, missingParams, resolveRecipe, ruleSkipped } from '../apps/web/src/components/recipeForm';
+import { buildParams, countFindings, currentFields, initialFields, isFeatureNameValid, missingParams, resolveRecipe, ruleSkipped, visibleRules } from '../apps/web/src/components/recipeForm';
 import type { RecipeEntry } from '../apps/web/src/components/api';
 
 const recipe: RecipeEntry = {
@@ -78,4 +78,10 @@ test('ruleSkipped：報告的 skippedRules 列出的規則視為未執行（不�
   assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', skippedRules: ['tsx-duplicate-ui'] }), true);
   assert.equal(ruleSkipped({ rule: 'naming', skippedRules: ['tsx-duplicate-ui'] }), false);
   assert.equal(ruleSkipped({ rule: 'tsx-duplicate-ui', skippedRules: [] }), false);
+});
+
+test('visibleRules：規範沒設定的選配規則不列出（Vue 專案不顯示 TSX 重複 UI），順序不變；舊報告沒有 inactiveRules 時全部列出', () => {
+  const rules = ['lock', 'naming', 'tsx-duplicate-ui', 'vue-duplicate-ui'] as const;
+  assert.deepEqual(visibleRules({ rules, inactiveRules: ['tsx-duplicate-ui'] }), ['lock', 'naming', 'vue-duplicate-ui']);
+  assert.deepEqual(visibleRules({ rules, inactiveRules: [] }), [...rules]);
 });

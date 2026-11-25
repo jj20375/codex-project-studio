@@ -34,6 +34,7 @@ export interface CheckReport {
   /** 已無對應問題的例外。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
   /** 補充說明，例如未使用 git 或略過某項檢查。 */ notes: string[];
   /** 因缺少條件而沒有執行的規則；這些規則沒有問題不代表通過。 */ skippedRules: RuleId[];
+  /** 規範沒有設定、本來就不適用的選配規則。 */ inactiveRules: RuleId[];
   /** 統計數字。 */ summary: EngineResult['summary'];
 }
 
@@ -48,6 +49,7 @@ export const ruleLabels: Record<RuleId, string> = {
   boundaries: '依賴邊界',
   fixed: '固定檔',
   'tsx-duplicate-ui': '重複 UI',
+  'vue-duplicate-ui': '重複 UI（Vue）',
 };
 
 /** 組成報告。 @param input 引擎結果、指令結果、模式與工具版本。 @returns 報告。 */
@@ -65,6 +67,7 @@ export function buildReport({ result, commands, mode, toolVersion }: { result: E
     staleExceptions: result.staleExceptions,
     notes: result.notes,
     skippedRules: result.skippedRules,
+    inactiveRules: result.inactiveRules,
     summary: result.summary,
   };
 }

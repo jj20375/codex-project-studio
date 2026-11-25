@@ -181,6 +181,8 @@ test('逾時的子程序回傳 code -1', async () => {
 
 /** astro-nestjs 藍圖資料夾。 */
 const blueprint = 'blueprints/astro-nestjs';
+/** ASP.NET Core + Astro Vue 範例藍圖的來源資料夾。 */
+const aspnetBlueprint = 'blueprints/aspnet-astro-vue';
 
 /** studio check --json 報告中本測試使用的欄位。 */
 interface CheckReport {
@@ -189,15 +191,15 @@ interface CheckReport {
 }
 
 /** 依 manifest 的 files 與 modules 讀出藍圖檔案（與發布流程相同的挑選方式），並替換 {{projectName}}。 @returns 檔案清單（不含 manifest 本身）。 */
-async function blueprintFiles(): Promise<TreeFile[]> {
-  const manifest = JSON.parse(await readFile(join(blueprint, 'architecture.blueprint.json'), 'utf8')) as { version: string; files: string[]; modules: Record<string, { files: string[] }> };
+async function blueprintFiles(source = blueprint): Promise<TreeFile[]> {
+  const manifest = JSON.parse(await readFile(join(source, 'architecture.blueprint.json'), 'utf8')) as { version: string; files: string[]; modules: Record<string, { files: string[] }> };
   const paths = [...manifest.files, ...Object.values(manifest.modules).flatMap(module => module.files)];
-  return Promise.all(paths.map(async path => ({ path, text: (await readFile(join(blueprint, path), 'utf8')).replaceAll('{{projectName}}', 'sample-project') })));
+  return Promise.all(paths.map(async path => ({ path, text: (await readFile(join(source, path), 'utf8')).replaceAll('{{projectName.pascal}}', 'SampleProject').replaceAll('{{projectName}}', 'sample-project') })));
 }
 
-/** 以藍圖建案。 @returns session 識別碼與專案路徑。 */
-async function createBlueprintProject() {
-  const { project, session } = await create({ files: await blueprintFiles() });
+/** 以藍圖建案。 @param source 藍圖來源資料夾，預設為 astro-nestjs。 @returns session 識別碼與專案路徑。 */
+async function createBlueprintProject(source = blueprint) {
+  const { project, session } = await create({ files: await blueprintFiles(source) });
   return { project, sessionId: basename(session) };
 }
 
@@ -309,6 +311,76 @@ test('astro-nestjs 藍圖：ui-component 範本建立元件，之後驗收仍通
   assert.equal(applied.report.applied, true);
   assert.equal(applied.report.check?.ok, true);
   assert.ok(existsSync(join(project, 'apps/web/src/components/StatCard.tsx')));
+  assert.equal((await check(sessionId)).ok, true);
+});
+
+test('aspnet-astro-vue 藍圖：試建成功並提供兩個範本，C# 命名空間以專案代號展開，建案後驗收通過', async () => {
+  const files = await blueprintFiles(aspnetBlueprint);
+  assert.ok(!files.some(file => file.text.includes('{{projectName')), '專案代號佔位符都要展開');
+  const program = files.find(file => file.path === 'apps/api/Api/Infrastructure/ModuleRegistration.cs');
+  assert.match(program?.text ?? '', /namespace SampleProject\.Api\.Infrastructure;/);
+  const { recipes } = await verifyBlueprint({ value: { files } });
+  assert.deepEqual(recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
+  const { sessionId } = await createBlueprintProject(aspnetBlueprint);
+  const report = await check(sessionId);
+  assert.deepEqual(report.findings, []);
+  assert.equal(report.ok, true);
+});
+
+test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Vue 重複 UI、檔頭與命名違規各自被抓到，合法引用不誤報', async () => {
+  const { project, sessionId } = await createBlueprintProject(aspnetBlueprint);
+  const row = '<div class="flex gap-2 p-4 rounded"><span>{{ a }}</span><b>x</b><i>y</i></div>';
+  await put({ project, files: {
+    // controller 直接使用 Repository 命名空間（第 3 行）與 EF Core（第 4 行）；引用 Mvc 合法
+    'apps/api/Api/Modules/Status/LeakyController.cs': '/// <summary>違規示範。</summary>\nusing Microsoft.AspNetCore.Mvc;\nusing SampleProject.Api.Modules.Status.Data;\nusing Microsoft.EntityFrameworkCore;\n\nnamespace SampleProject.Api.Modules.Status;\n',
+    // service 引用 HTTP 型別（第 2 行），並以 double 存金額（第 6 行）；引用自己的 Data 命名空間合法
+    'apps/api/Api/Modules/Status/PriceService.cs': '/// <summary>違規示範。</summary>\nusing Microsoft.AspNetCore.Mvc;\nusing SampleProject.Api.Modules.Status.Data;\n\nnamespace SampleProject.Api.Modules.Status;\npublic sealed class PriceService { private double totalPrice; }\n',
+    'apps/api/Api/Modules/Status/NoDoc.cs': 'namespace SampleProject.Api.Modules.Status;\npublic sealed class NoDoc;\n',
+    'apps/api/Api/Modules/Status/bad_name.cs': '/// <summary>違規示範。</summary>\nnamespace SampleProject.Api.Modules.Status;\n',
+    'apps/web/src/components/Rows.vue': `<!-- @file 違規示範：重複區塊。 -->\n<template>\n  <div>${row}${row}${row}</div>\n</template>\n`,
+    'apps/web/src/components/NoHeader.vue': '<template><p>x</p></template>\n',
+  } });
+  const report = await check(sessionId);
+  assert.equal(report.ok, false);
+  const found = [...new Set(report.findings.map(finding => `${finding.rule}:${finding.path}:${finding.line ?? ''}`))].sort();
+  assert.deepEqual(found, [
+    'boundaries:apps/api/Api/Modules/Status/LeakyController.cs:3',
+    'boundaries:apps/api/Api/Modules/Status/LeakyController.cs:4',
+    'boundaries:apps/api/Api/Modules/Status/PriceService.cs:2',
+    'content:apps/api/Api/Modules/Status/PriceService.cs:6',
+    'headers:apps/api/Api/Modules/Status/NoDoc.cs:1',
+    'headers:apps/web/src/components/NoHeader.vue:1',
+    'naming:apps/api/Api/Modules/Status/bad_name.cs:',
+    'vue-duplicate-ui:apps/web/src/components/Rows.vue:3',
+  ].sort());
+});
+
+test('aspnet-astro-vue 藍圖：api-module 範本建立七個檔案並註冊到 DI 與 AppDbContext，ui-component 依 shared 決定位置，之後驗收仍通過', async () => {
+  const { project, sessionId } = await createBlueprintProject(aspnetBlueprint);
+  const input = { workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'order-items', params: {} };
+  const preview = await runNew(input);
+  assert.deepEqual(preview.report.create.sort(), [
+    'apps/api/Api.Tests/Modules/OrderItems/OrderItemsServiceTests.cs',
+    'apps/api/Api/Modules/OrderItems/Data/IOrderItemsRepository.cs',
+    'apps/api/Api/Modules/OrderItems/Data/OrderItemsEntity.cs',
+    'apps/api/Api/Modules/OrderItems/Data/OrderItemsRepository.cs',
+    'apps/api/Api/Modules/OrderItems/OrderItemsContracts.cs',
+    'apps/api/Api/Modules/OrderItems/OrderItemsController.cs',
+    'apps/api/Api/Modules/OrderItems/OrderItemsService.cs',
+  ]);
+  assert.equal(preview.report.modify.length, 2);
+  const applied = await runNew({ ...input, digest: preview.digest });
+  assert.equal(applied.report.applied, true);
+  assert.equal(applied.report.check?.ok, true);
+  const registration = await readFile(join(project, 'apps/api/Api/Infrastructure/ModuleRegistration.cs'), 'utf8');
+  assert.match(registration, /services\.AddScoped<Modules\.OrderItems\.Data\.IOrderItemsRepository, Modules\.OrderItems\.Data\.OrderItemsRepository>\(\);/);
+  const context = await readFile(join(project, 'apps/api/Api/Infrastructure/Persistence/AppDbContext.cs'), 'utf8');
+  assert.match(context, /public DbSet<Modules\.OrderItems\.Data\.OrderItemsEntity> OrderItems => Set<Modules\.OrderItems\.Data\.OrderItemsEntity>\(\);/);
+  assert.match(await readFile(join(project, 'apps/api/Api/Modules/OrderItems/OrderItemsController.cs'), 'utf8'), /namespace SampleProject\.Api\.Modules\.OrderItems;[\s\S]*\[Route\("api\/order-items"\)\]/);
+  const shared = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'product-card', params: { shared: true } };
+  const component = await runNew(shared);
+  assert.deepEqual(component.report.create, ['apps/web/src/components/ui/ProductCard.vue']);
+  assert.equal((await runNew({ ...shared, digest: component.digest })).report.check?.ok, true);
   assert.equal((await check(sessionId)).ok, true);
 });
 

@@ -230,7 +230,7 @@ docker compose up -d --build
 
 團隊可從同一份範本發布固定版本。專案使用所選版本的骨架、能力規範與可選模組，建立時由 runner 內建的 studio 鎖定來源版本（`.studio/lock.json`），匯出後仍可追溯。
 
-1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。
+1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。後端用 .NET 時可改選 [ASP.NET Core 10 + Astro Vue 範例](blueprints/aspnet-astro-vue/architecture.blueprint.json)（`blueprints/aspnet-astro-vue`）：EF Core 搭配 MariaDB、Controller／Service／Repository 分層（以 C# `using` 檢查依賴邊界）、xUnit 測試，以及 ASP.NET 模組（Controller、Service、契約、Entity、Repository、測試，自動註冊到 DI 與 `AppDbContext`）與 Vue 元件兩個功能範本；規範的外部指令會執行 `dotnet build`、`dotnet test`、`dotnet format` 與前端型別檢查（Studio 驗收不執行外部指令，只在開發者本機與 `npm run check` 執行）。
 2. 儲存範本及能力設定，在「架構藍圖」點「預覽待發布藍圖」。系統會先**試建**一次（見下），通過後確認檔案與模組清單再發布。新增內容時提高宣告中的版本編號，再發布新版本。
 3. 從新聊天選該範本及架構版本，輸入專案代號並勾選能力。確認檔案清單後，由 runner 在 Docker 工作區建立 `project/`。同一版本的來源內容與預設選項以發布當下的資料為準。
 4. 從聊天右上角開啟「架構藍圖」，執行驗收、預覽並新增功能骨架、升級到藍圖新版，或比較其他已發布版本。
@@ -245,12 +245,12 @@ docker compose up -d --build
 | 欄位 | 用途 |
 | --- | --- |
 | `version` | `X.Y.Z`，發布後同一版本不可覆蓋 |
-| `files` | 基礎骨架的相對路徑，必須含 `.studio/conventions.json`（其 `version` 須等於藍圖版本）。內容中的 `{{projectName}}` 會換成專案代號 |
+| `files` | 基礎骨架的相對路徑，必須含 `.studio/conventions.json`（其 `version` 須等於藍圖版本）。內容中的 `{{projectName}}` 會換成專案代號（kebab-case），`{{projectName.pascal}}` 換成 PascalCase（例如 `restaurant-pos` → `RestaurantPos`，供 C# 命名空間使用） |
 | `modules` | 以能力代號為鍵，每項填 `version` 與 `files`。選中能力才加入檔案。模組應帶齊自身契約、測試與設定，且檔案路徑不得彼此重複 |
 
 規範與功能範本放在範本自己的 `.studio/` 資料夾，隨 `files` 一起發布：
 
-- `.studio/conventions.json`：分層（`layers`）、禁止的匯入關係（`boundaries`）、必要資料夾與檔案（`required`）、命名、檔頭與行內容規則（`naming`、`headers`、`content`）、需與鎖定版一致的檔案（`fixed`），以及 `tsx-duplicate-ui` 重複 UI 檢查。
+- `.studio/conventions.json`：分層（`layers`）、禁止的匯入關係（`boundaries`）、必要資料夾與檔案（`required`）、命名、檔頭與行內容規則（`naming`、`headers`、`content`）、需與鎖定版一致的檔案（`fixed`），以及重複 UI 檢查：`tsx-duplicate-ui`（React 的 `.tsx`，需要 `typescript`）與 `vue-duplicate-ui`（Vue 單檔元件的 `<template>`，內建解析，不需要任何套件）。
 - `.studio/recipes/<id>/`：功能範本。`recipe.json` 宣告參數、要新增的檔案（`*.tpl`）與要插入既有檔案標記處的程式碼，支援 `{{name.kebab}}`、`{{name.pascal}}` 等名稱變體，拒絕覆寫既有檔案。
 
 #### 試建、建案與驗收流程
@@ -309,6 +309,7 @@ runner 在容器內（沙盒外）執行 studio，而專案資料夾是 Codex �
 - 匯出宣告、interface 欄位、`useState` 的 JSDoc，以及多參數函式改用具名物件參數，**不再由機器檢查**；它們仍寫在開發規範中，需靠審查確認。
 - `any` 只比對每行是否出現 `: any` 文字：`as any`、`Array<any>`、`Promise<any[]>`、泛型預設值等寫法不會被抓到；註解或字串裡的 `: any` 反而會被誤判。（`x: any[]` 會被抓到。）
 - `required.files` 只檢查 `conventions.json` 列出的檔案存在，比舊版「manifest 所有檔案都必須存在」窄。
-- 重複 UI 由 `tsx-duplicate-ui` 檢查，只看 `.tsx` 的結構重複，門檻由 `minRepeats` 設定。
+- 重複 UI 由 `tsx-duplicate-ui`（`.tsx`）與 `vue-duplicate-ui`（`.vue` 的 `<template>`）檢查，只看結構重複，門檻由 `minRepeats` 設定；規範沒有設定的那一種不會出現在驗收結果中。Vue 檢查不展開 `v-for`、`v-if` 與元件內容，`.astro` 檔不檢查。
+- C# 的依賴邊界依 `using` 判斷命名空間：以完整命名空間直接書寫型別（不寫 `using`）不會被抓到。
 
 已發布藍圖保存在 API 的 `DATA_DIR/blueprints`，Docker 部署由 `api_data` volume 持久保存。備份時請一起保存 API volume 與資料庫。更新版本前需重建服務並重新啟動主機檔案服務，藍圖來源由主機檔案服務提供。

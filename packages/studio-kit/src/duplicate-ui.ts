@@ -1,4 +1,4 @@
-/** @file 選配 tsx-duplicate-ui 檢查：找出重複出現的 JSX 結構並提示抽成元件；純函式，TypeScript 模組由呼叫端注入，工具本身不打包 TypeScript。 */
+/** @file 選配 tsx-duplicate-ui 檢查：找出重複出現的 JSX 結構並提示抽成元件；分組與回報邏輯也供 vue-duplicate-ui 共用。純函式，TypeScript 模組由呼叫端注入，工具本身不打包 TypeScript。 */
 import type * as TS from 'typescript';
 import { globMatcher } from './glob';
 import type { Finding, TextOf, TypeScriptApi } from './types';
@@ -32,12 +32,51 @@ interface Shape {
   /** 結構內的所有 JSX 元素數。 */ elements: number;
   /** 結構內是否有帶長 className 的 HTML 元素。 */ styled: boolean;
 }
-/** 一個可能重複的結構及其位置。 */
-interface Candidate extends UiOccurrence {
-  /** 同 Shape.key。 */ key: string;
+/** 一個可能重複的結構及其位置；TSX 與 Vue 檢查共用。 */
+export interface UiCandidate extends UiOccurrence {
+  /** 結構指紋，相同代表結構相同。 */ key: string;
   /** 起始字元位置，用來判斷是否包在已回報的結構內。 */ start: number;
   /** 結束字元位置。 */ end: number;
-  /** 同 Shape.elements。 */ elements: number;
+  /** 結構內的元素數。 */ elements: number;
+}
+
+/** 達到門檻才算一段值得抽成元件的結構：HTML 元素夠多，或帶有一長串 class。 @param input HTML 元素數與是否帶長 class。 @returns 是否列為候選。 */
+export function isUiCandidate({ intrinsic, styled }: { intrinsic: number; styled: boolean }): boolean {
+  return intrinsic >= minIntrinsic || styled;
+}
+
+/** class 字串是否長到可視為一組可重用的樣式。 @param classes 已拆開的 class。 @returns 是否算帶樣式。 */
+export function isStyledClassList(classes: readonly string[]): boolean {
+  return classes.length >= minClassTokens;
+}
+
+/** 把候選結構依指紋分組，只回報出現次數達門檻的最外層重複；包在已回報結構內的子結構不再重複回報。 @param input 候選結構與門檻次數。 @returns 依區塊大小由大到小排列的重複組。 */
+export function groupDuplicates({ candidates, minRepeats }: { candidates: readonly UiCandidate[]; minRepeats: number }): UiDuplicate[] {
+  const groups = new Map<string, UiCandidate[]>();
+  for (const candidate of candidates) groups.set(candidate.key, [...(groups.get(candidate.key) ?? []), candidate]);
+  /** 已回報的範圍；較小的結構若落在其中，代表抽出外層元件時會一併處理。 */
+  const covered: UiCandidate[] = [];
+  const result: UiDuplicate[] = [];
+  const ordered = [...groups.values()].filter(group => group.length >= minRepeats).sort((left, right) => right[0].elements - left[0].elements);
+  for (const group of ordered) {
+    const open = group.filter(item => !covered.some(range => range.path === item.path && range.start <= item.start && item.end <= range.end));
+    if (open.length < minRepeats) continue;
+    covered.push(...open);
+    const occurrences = open.map(({ path, line }) => ({ path, line })).sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : left.line - right.line));
+    result.push({ occurrences, elements: open[0].elements });
+  }
+  return result;
+}
+
+/** 把重複組轉成規範問題，附上其他位置；變動模式只保留至少有一個位置在變動檔案中的重複組。 @param input 重複組、規則代號與變動清單。 @returns 規範問題。 */
+export function duplicateFindings({ duplicates, rule, changed }: { duplicates: readonly UiDuplicate[]; rule: 'tsx-duplicate-ui' | 'vue-duplicate-ui'; changed: ReadonlySet<string> | null }): Finding[] {
+  return duplicates
+    .filter(group => !changed || group.occurrences.some(item => changed.has(item.path)))
+    .map(({ occurrences }): Finding => {
+      const [first, ...others] = occurrences;
+      const listed = others.slice(0, 5).map(item => `${item.path}:${item.line}`).join('、') + (others.length > 5 ? ' 等' : '');
+      return { rule, path: first.path, line: first.line, message: `相同的 UI 結構出現 ${occurrences.length} 次（另見 ${listed}），請抽成元件或改用陣列 map 渲染` };
+    });
 }
 
 /** 找出出現次數達門檻的相同結構；只回報最外層的重複，包在已回報結構內的子結構不再重複回報。 @param input 原始檔、門檻次數與 TypeScript 模組。 @returns 依區塊大小由大到小排列的重複組。 */
@@ -63,7 +102,7 @@ export function findDuplicateUi({ sources, minRepeats, typescript: ts }: { sourc
       if (!ts.isJsxAttribute(attribute)) return '...';
       const classes = staticClasses(attribute);
       if (!classes) return attribute.name.getText();
-      if (intrinsic && classes.length >= minClassTokens) styled = true;
+      if (intrinsic && isStyledClassList(classes)) styled = true;
       return `${attribute.name.getText()}="${classes.join(' ')}"`;
     }).sort();
     const children = ts.isJsxSelfClosingElement(node) ? [] : node.children.flatMap((child): Array<string | Shape> => {
@@ -80,35 +119,22 @@ export function findDuplicateUi({ sources, minRepeats, typescript: ts }: { sourc
     };
   };
 
-  /** 依結構指紋分組的候選位置。 */
-  const groups = new Map<string, Candidate[]>();
+  const candidates: UiCandidate[] = [];
   for (const { path, text } of sources) {
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const visit = (node: TS.Node) => {
       if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
         const shape = describe(node);
-        if (shape.intrinsic >= minIntrinsic || shape.styled) {
+        if (isUiCandidate(shape)) {
           const start = node.getStart(source);
-          const candidate = { key: shape.key, path, line: source.getLineAndCharacterOfPosition(start).line + 1, start, end: node.getEnd(), elements: shape.elements };
-          groups.set(shape.key, [...(groups.get(shape.key) ?? []), candidate]);
+          candidates.push({ key: shape.key, path, line: source.getLineAndCharacterOfPosition(start).line + 1, start, end: node.getEnd(), elements: shape.elements });
         }
       }
       ts.forEachChild(node, visit);
     };
     ts.forEachChild(source, visit);
   }
-  /** 已回報的範圍；較小的結構若落在其中，代表抽出外層元件時會一併處理。 */
-  const covered: Candidate[] = [];
-  const result: UiDuplicate[] = [];
-  const ordered = [...groups.values()].filter(group => group.length >= minRepeats).sort((left, right) => right[0].elements - left[0].elements);
-  for (const group of ordered) {
-    const open = group.filter(item => !covered.some(range => range.path === item.path && range.start <= item.start && item.end <= range.end));
-    if (open.length < minRepeats) continue;
-    covered.push(...open);
-    const occurrences = open.map(({ path, line }) => ({ path, line })).sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : left.line - right.line));
-    result.push({ occurrences, elements: open[0].elements });
-  }
-  return result;
+  return groupDuplicates({ candidates, minRepeats });
 }
 
 /** 依 adapter 設定分析符合的 JSX/TSX 檔案並轉成規範問題；變動模式只回報至少有一個位置在變動檔案中的重複組。 @param input 設定、候選檔案、讀檔函式、TypeScript 模組與變動清單。 @returns 重複 UI 問題。 */
@@ -120,11 +146,5 @@ export function checkDuplicateUi({ adapter, files, text, typescript, changed }: 
     const source = text(path);
     return source === undefined ? [] : [{ path, text: source }];
   });
-  return findDuplicateUi({ sources, minRepeats: adapter.minRepeats, typescript })
-    .filter(group => !changed || group.occurrences.some(item => changed.has(item.path)))
-    .map(({ occurrences }): Finding => {
-      const [first, ...others] = occurrences;
-      const listed = others.slice(0, 5).map(item => `${item.path}:${item.line}`).join('、') + (others.length > 5 ? ' 等' : '');
-      return { rule: 'tsx-duplicate-ui', path: first.path, line: first.line, message: `相同的 UI 結構出現 ${occurrences.length} 次（另見 ${listed}），請抽成元件或改用陣列 map 渲染` };
-    });
+  return duplicateFindings({ duplicates: findDuplicateUi({ sources, minRepeats: adapter.minRepeats, typescript }), rule: 'tsx-duplicate-ui', changed });
 }
