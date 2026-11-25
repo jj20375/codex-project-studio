@@ -7,7 +7,8 @@
 - `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配 MariaDB（Pomelo）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架。
 - `apps/api/Api.Tests/`：xUnit 測試，目錄結構對應 `Modules/`。
 - `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律走同源 `/api`，開發時由 Vite proxy 轉送。
-- `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫）。業務規則不放這裡。
+- `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫、登入與權限）。業務規則不放這裡。
+- `Modules/Accounts/`：員工帳號、登入與帳號管理。
 
 ## 後端分層
 
@@ -21,6 +22,16 @@
 - 金額一律以 `decimal` 儲存並由後端計算，前端計算只作顯示。
 - 非同步一律 `await`，並把 `CancellationToken` 往下傳；不可 `.Wait()` 或 `.GetAwaiter().GetResult()`。
 - 時間使用注入的 `TimeProvider`，不直接呼叫 `DateTime.Now`，以便測試。
+
+## 登入與權限
+
+- 員工以電子郵件與密碼登入，登入狀態存在 HttpOnly、SameSite=Strict 的 Cookie；前端不保存權杖，也不把登入資訊放進 localStorage。
+- 所有 API 預設要求登入；每個 Controller 都要明確標記 `[Authorize]`、`[Authorize(Policy = Permissions.X)]` 或公開端點的 `[AllowAnonymous]`（規範檢查會擋下沒有標記的 Controller）。公開端點要在註解說明為什麼公開。
+- 權限以「能做什麼」命名（例如 `orders.manage`），定義在 `Infrastructure/Auth/Permissions.cs` 並加入 `Permissions.All`；角色擁有哪些權限只在 `Infrastructure/Auth/AppRoles.cs` 設定。Controller 依權限限制，不直接寫角色名稱。
+- 前端依 `/api/auth/me` 回傳的 `permissions` 決定顯示哪些功能，但這只是畫面；真正的檢查一律在後端。
+- 帳號停用、改角色或改密碼時要更換 `SecurityStamp`，讓既有登入立即失效。
+- 不記錄密碼、雜湊或 Cookie 內容；登入失敗訊息不區分「帳號不存在」與「密碼錯誤」。
+- 第一個管理員以 `npm run users:create-admin -- <電子郵件>` 建立，密碼在終端機輸入，不放進參數或 `.env`。
 
 ## 前端
 

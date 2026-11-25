@@ -1,6 +1,6 @@
 # {{projectName}}
 
-ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨架附一個狀態模組，示範 Controller、Service、Repository 分層、Vue 元件與前端 API 封裝。
+ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨架附員工登入與權限（Cookie 登入、角色對應權限政策、登入鎖定與限流），以及一個狀態模組，示範 Controller、Service、Repository 分層、Vue 元件與前端 API 封裝。
 
 ## 需要的工具
 
@@ -13,7 +13,18 @@ ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨�
 1. 複製 `.env.example` 為 `.env`，填入資料庫帳號密碼與連線字串。
 2. 執行 `npm ci` 安裝前端依賴。
 3. 需要本機資料庫時執行 `npm run db:up`。
-4. 在兩個終端分別執行 `npm run dev:api`（http://127.0.0.1:5080）與 `npm run dev:web`，開啟 Astro 顯示的網址。前端開發伺服器會把 `/api` 轉送到本機 API。
+4. 第一次執行時建立資料表：`npm run migrations:add -- InitialCreate`，再執行 `npm run migrations:apply`。
+5. 建立第一個管理員：`npm run users:create-admin -- admin@example.com 系統管理員`，依提示輸入兩次密碼（至少 12 字，不會顯示在畫面上）。
+6. 在兩個終端分別執行 `npm run dev:api`（http://127.0.0.1:5080）與 `npm run dev:web`，開啟 Astro 顯示的網址，從右上角「員工登入」登入。前端開發伺服器會把 `/api` 轉送到本機 API。
+
+## 登入與權限
+
+- 所有 API 預設要求登入，公開端點須標記 `[AllowAnonymous]`（例如 `/api/status`）。
+- 角色與權限在 `apps/api/Api/Infrastructure/Auth/`：`Permissions.cs` 定義權限並註冊成同名政策，`AppRoles.cs` 設定各角色擁有的權限。內建 `admin`（全部權限）與 `staff`（預設無管理權限）。
+- 新增權限的步驟：在 `Permissions` 加常數並放進 `Permissions.All` → 在 `AppRoles.PermissionsByRole` 指定哪些角色擁有 → Controller 標記 `[Authorize(Policy = Permissions.新權限)]`。
+- 帳號 API：`POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me`；擁有 `users.manage` 的角色可用 `GET/POST /api/users` 與 `PUT /api/users/{id}/active` 管理帳號。
+- 連續登入失敗 5 次鎖定 15 分鐘；同一 IP 每分鐘最多 10 次登入請求。部署在反向代理後面時，需設定 ForwardedHeaders 才能取得真實 IP。
+- 容器部署須以 `DataProtection__KeysPath` 指定持久化的金鑰資料夾，否則重啟後所有人都要重新登入。
 
 ## 常用指令
 
@@ -22,5 +33,6 @@ ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨�
 - `node .studio/studio.mjs new api-module <功能代號>`：產生新的後端模組（Controller、Service、契約、Entity、Repository、測試），並註冊到 DI 與 `AppDbContext`。
 - `node .studio/studio.mjs new ui-component <元件代號>`：產生 Vue 元件。
 - `npm run migrations:add -- <名稱>`、`npm run migrations:apply`：產生與套用 EF Core migration（會先載入 `.env`）。
+- `npm run users:create-admin -- <電子郵件> [顯示名稱]`：建立管理員帳號。
 
 部署時在反向代理提供同源的 `/api` 路由，API 以 `ASPNETCORE_URLS` 指定監聽位址，連線字串以環境變數 `ConnectionStrings__Default` 提供。

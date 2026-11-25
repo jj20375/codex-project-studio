@@ -1,0 +1,12 @@
+---
+/** @file 員工登入頁；登入成功後回首頁。帳號由管理員建立，第一個管理員以 npm run users:create-admin 建立。 */
+import BaseLayout from '../layouts/BaseLayout.astro';
+import LoginForm from '../components/LoginForm.vue';
+---
+
+<BaseLayout title="員工登入">
+  <main>
+    <h1>{{projectName}}</h1>
+    <LoginForm client:load />
+  </main>
+</BaseLayout>

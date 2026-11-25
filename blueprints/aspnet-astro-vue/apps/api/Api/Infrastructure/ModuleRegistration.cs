@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Identity;
+
 namespace {{projectName.pascal}}.Api.Infrastructure;
 
 /// <summary>
@@ -13,6 +15,11 @@ public static class ModuleRegistration
     /// <returns>同一個服務集合，方便串接。</returns>
     public static IServiceCollection AddModules(this IServiceCollection services)
     {
+        services.AddSingleton<IPasswordHasher<Modules.Accounts.Data.UserEntity>, PasswordHasher<Modules.Accounts.Data.UserEntity>>();
+        services.AddScoped<Modules.Accounts.Data.IUserRepository, Modules.Accounts.Data.UserRepository>();
+        services.AddScoped<Modules.Accounts.AccountsService>();
+        // 登入 Cookie 的有效性檢查由帳號模組實作，基礎設施只依賴介面
+        services.AddScoped<Auth.IUserSessionValidator>(provider => provider.GetRequiredService<Modules.Accounts.AccountsService>());
         services.AddScoped<Modules.Status.Data.IStatusRepository, Modules.Status.Data.StatusRepository>();
         services.AddScoped<Modules.Status.StatusService>();
         // studio:module-services

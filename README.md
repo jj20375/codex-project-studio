@@ -230,7 +230,7 @@ docker compose up -d --build
 
 團隊可從同一份範本發布固定版本。專案使用所選版本的骨架、能力規範與可選模組，建立時由 runner 內建的 studio 鎖定來源版本（`.studio/lock.json`），匯出後仍可追溯。
 
-1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。後端用 .NET 時可改選 [ASP.NET Core 10 + Astro Vue 範例](blueprints/aspnet-astro-vue/architecture.blueprint.json)（`blueprints/aspnet-astro-vue`）：EF Core 搭配 MariaDB、Controller／Service／Repository 分層（以 C# `using` 檢查依賴邊界）、xUnit 測試，以及 ASP.NET 模組（Controller、Service、契約、Entity、Repository、測試，自動註冊到 DI 與 `AppDbContext`）與 Vue 元件兩個功能範本；規範的外部指令會執行 `dotnet build`、`dotnet test`、`dotnet format` 與前端型別檢查（Studio 驗收不執行外部指令，只在開發者本機與 `npm run check` 執行）。
+1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。後端用 .NET 時可改選 [ASP.NET Core 10 + Astro Vue 範例](blueprints/aspnet-astro-vue/architecture.blueprint.json)（`blueprints/aspnet-astro-vue`）：EF Core 搭配 MariaDB、Controller／Service／Repository 分層（以 C# `using` 檢查依賴邊界）、員工登入與權限（HttpOnly Cookie、角色對應權限政策、所有 API 預設要求登入且 Controller 須明確標記權限、登入鎖定與限流、`npm run users:create-admin` 建立第一個管理員）、xUnit 測試，以及 ASP.NET 模組（Controller、Service、契約、Entity、Repository、測試，自動註冊到 DI 與 `AppDbContext`）與 Vue 元件兩個功能範本；規範的外部指令會執行 `dotnet build`、`dotnet test`、`dotnet format` 與前端型別檢查（Studio 驗收不執行外部指令，只在開發者本機與 `npm run check` 執行）。
 2. 儲存範本及能力設定，在「架構藍圖」點「預覽待發布藍圖」。系統會先**試建**一次（見下），通過後確認檔案與模組清單再發布。新增內容時提高宣告中的版本編號，再發布新版本。
 3. 從新聊天選該範本及架構版本，輸入專案代號並勾選能力。確認檔案清單後，由 runner 在 Docker 工作區建立 `project/`。同一版本的來源內容與預設選項以發布當下的資料為準。
 4. 從聊天右上角開啟「架構藍圖」，執行驗收、預覽並新增功能骨架、升級到藍圖新版，或比較其他已發布版本。

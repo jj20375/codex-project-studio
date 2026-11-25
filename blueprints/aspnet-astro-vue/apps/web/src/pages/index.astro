@@ -1,18 +1,14 @@
 ---
-/** @file 首頁：示範 Astro 頁面載入 Vue 元件，並透過同源 /api 取得後端狀態。 */
+/** @file 首頁：示範 Astro 頁面載入 Vue 元件，並透過同源 /api 取得登入狀態與後端狀態。 */
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SessionBar from '../components/SessionBar.vue';
 import StatusCard from '../components/StatusCard.vue';
 ---
 
-<html lang="zh-Hant">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{{projectName}}</title>
-  </head>
-  <body>
-    <main>
-      <h1>{{projectName}}</h1>
-      <StatusCard client:load />
-    </main>
-  </body>
-</html>
+<BaseLayout>
+  <main>
+    <SessionBar client:load />
+    <h1>{{projectName}}</h1>
+    <StatusCard client:load />
+  </main>
+</BaseLayout>

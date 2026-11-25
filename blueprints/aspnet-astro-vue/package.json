@@ -16,6 +16,7 @@
     "dev:web": "npm run dev --workspace apps/web",
     "db:up": "docker compose up -d db",
     "migrations:add": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef migrations add --project apps/api/Api --output-dir Migrations",
-    "migrations:apply": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef database update --project apps/api/Api"
+    "migrations:apply": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef database update --project apps/api/Api",
+    "users:create-admin": "node scripts/run-with-env.mjs -- dotnet run --project apps/api/Api --no-launch-profile -- create-admin"
   }
 }

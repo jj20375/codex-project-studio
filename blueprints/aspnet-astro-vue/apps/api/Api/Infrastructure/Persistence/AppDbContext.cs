@@ -9,6 +9,9 @@ namespace {{projectName.pascal}}.Api.Infrastructure.Persistence;
 /// <param name="options">由 DI 提供的連線與提供者設定。</param>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
+    /// <summary>員工帳號資料表。</summary>
+    public DbSet<Modules.Accounts.Data.UserEntity> Users => Set<Modules.Accounts.Data.UserEntity>();
+
     // studio:db-sets
 
     /// <inheritdoc />

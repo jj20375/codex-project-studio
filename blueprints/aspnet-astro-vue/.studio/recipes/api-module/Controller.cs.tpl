@@ -1,13 +1,16 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace {{projectName.pascal}}.Api.Modules.{{name.pascal}};
 
 /// <summary>
 /// {{name.pascal}} 的 HTTP 入口：只處理路由、輸入驗證與回應格式，業務規則交給 <see cref="{{name.pascal}}Service"/>。
+/// 預設只要求登入；需要限定角色時改成 [Authorize(Policy = Permissions.X)]，並在 Infrastructure/Auth 新增權限與角色對應。
 /// </summary>
 /// <param name="service">{{name.pascal}} 業務邏輯。</param>
 [ApiController]
 [Route("api/{{param.route}}")]
+[Authorize]
 public sealed class {{name.pascal}}Controller({{name.pascal}}Service service) : ControllerBase
 {
     /// <summary>

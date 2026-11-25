@@ -319,6 +319,11 @@ test('aspnet-astro-vue 藍圖：試建成功並提供兩個範本，C# 命名空
   assert.ok(!files.some(file => file.text.includes('{{projectName')), '專案代號佔位符都要展開');
   const program = files.find(file => file.path === 'apps/api/Api/Infrastructure/ModuleRegistration.cs');
   assert.match(program?.text ?? '', /namespace SampleProject\.Api\.Infrastructure;/);
+  // 權限骨架：預設要求登入，公開端點明確標記
+  const text = (path: string) => files.find(file => file.path === path)?.text ?? '';
+  assert.match(text('apps/api/Api/Infrastructure/Auth/AuthRegistration.cs'), /SetFallbackPolicy\(new AuthorizationPolicyBuilder\(\)\.RequireAuthenticatedUser\(\)/);
+  assert.match(text('apps/api/Api/Modules/Status/StatusController.cs'), /\[AllowAnonymous\]/);
+  assert.match(text('apps/api/Api/Modules/Accounts/UsersController.cs'), /\[Authorize\(Policy = Permissions\.UsersManage\)\]/);
   const { recipes } = await verifyBlueprint({ value: { files } });
   assert.deepEqual(recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
   const { sessionId } = await createBlueprintProject(aspnetBlueprint);
@@ -327,14 +332,16 @@ test('aspnet-astro-vue 藍圖：試建成功並提供兩個範本，C# 命名空
   assert.equal(report.ok, true);
 });
 
-test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Vue 重複 UI、檔頭與命名違規各自被抓到，合法引用不誤報', async () => {
+test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Controller 權限標記、Vue 重複 UI、檔頭與命名違規各自被抓到，合法引用不誤報', async () => {
   const { project, sessionId } = await createBlueprintProject(aspnetBlueprint);
   const row = '<div class="flex gap-2 p-4 rounded"><span>{{ a }}</span><b>x</b><i>y</i></div>';
   await put({ project, files: {
-    // controller 直接使用 Repository 命名空間（第 3 行）與 EF Core（第 4 行）；引用 Mvc 合法
+    // controller 直接使用 Repository 命名空間（第 3 行）與 EF Core（第 4 行），也沒有宣告 [Authorize] 或 [AllowAnonymous]；引用 Mvc 合法
     'apps/api/Api/Modules/Status/LeakyController.cs': '/// <summary>違規示範。</summary>\nusing Microsoft.AspNetCore.Mvc;\nusing SampleProject.Api.Modules.Status.Data;\nusing Microsoft.EntityFrameworkCore;\n\nnamespace SampleProject.Api.Modules.Status;\n',
     // service 引用 HTTP 型別（第 2 行），並以 double 存金額（第 6 行）；引用自己的 Data 命名空間合法
     'apps/api/Api/Modules/Status/PriceService.cs': '/// <summary>違規示範。</summary>\nusing Microsoft.AspNetCore.Mvc;\nusing SampleProject.Api.Modules.Status.Data;\n\nnamespace SampleProject.Api.Modules.Status;\npublic sealed class PriceService { private double totalPrice; }\n',
+    // service 碰登入 Cookie（第 2 行）；登入狀態只能由 Controller 寫入
+    'apps/api/Api/Modules/Status/SessionService.cs': '/// <summary>違規示範。</summary>\nusing Microsoft.AspNetCore.Authentication.Cookies;\n\nnamespace SampleProject.Api.Modules.Status;\n',
     'apps/api/Api/Modules/Status/NoDoc.cs': 'namespace SampleProject.Api.Modules.Status;\npublic sealed class NoDoc;\n',
     'apps/api/Api/Modules/Status/bad_name.cs': '/// <summary>違規示範。</summary>\nnamespace SampleProject.Api.Modules.Status;\n',
     'apps/web/src/components/Rows.vue': `<!-- @file 違規示範：重複區塊。 -->\n<template>\n  <div>${row}${row}${row}</div>\n</template>\n`,
@@ -347,7 +354,9 @@ test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Vue 重複 UI、檔�
     'boundaries:apps/api/Api/Modules/Status/LeakyController.cs:3',
     'boundaries:apps/api/Api/Modules/Status/LeakyController.cs:4',
     'boundaries:apps/api/Api/Modules/Status/PriceService.cs:2',
+    'boundaries:apps/api/Api/Modules/Status/SessionService.cs:2',
     'content:apps/api/Api/Modules/Status/PriceService.cs:6',
+    'headers:apps/api/Api/Modules/Status/LeakyController.cs:1',
     'headers:apps/api/Api/Modules/Status/NoDoc.cs:1',
     'headers:apps/web/src/components/NoHeader.vue:1',
     'naming:apps/api/Api/Modules/Status/bad_name.cs:',
@@ -376,7 +385,7 @@ test('aspnet-astro-vue 藍圖：api-module 範本建立七個檔案並註冊到 
   assert.match(registration, /services\.AddScoped<Modules\.OrderItems\.Data\.IOrderItemsRepository, Modules\.OrderItems\.Data\.OrderItemsRepository>\(\);/);
   const context = await readFile(join(project, 'apps/api/Api/Infrastructure/Persistence/AppDbContext.cs'), 'utf8');
   assert.match(context, /public DbSet<Modules\.OrderItems\.Data\.OrderItemsEntity> OrderItems => Set<Modules\.OrderItems\.Data\.OrderItemsEntity>\(\);/);
-  assert.match(await readFile(join(project, 'apps/api/Api/Modules/OrderItems/OrderItemsController.cs'), 'utf8'), /namespace SampleProject\.Api\.Modules\.OrderItems;[\s\S]*\[Route\("api\/order-items"\)\]/);
+  assert.match(await readFile(join(project, 'apps/api/Api/Modules/OrderItems/OrderItemsController.cs'), 'utf8'), /namespace SampleProject\.Api\.Modules\.OrderItems;[\s\S]*\[Route\("api\/order-items"\)\]\n\[Authorize\]/);
   const shared = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'product-card', params: { shared: true } };
   const component = await runNew(shared);
   assert.deepEqual(component.report.create, ['apps/web/src/components/ui/ProductCard.vue']);
