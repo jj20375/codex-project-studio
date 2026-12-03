@@ -99,12 +99,31 @@ const exceptionSchema = z.strictObject({
   approvedBy: z.string().min(1).max(80),
 });
 
+/** 資料庫的表名與欄位名：snake_case，與能力目錄的命名規範一致。 */
+const snakeName = z.string().max(64).regex(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/, { error: '資料表與欄位名稱須為 snake_case' });
+/** 標準資料表的一個欄位；型別與程式語言無關，由各藍圖的檢查對應到自己的型別。 */
+const dataColumnSchema = z.strictObject({
+  name: snakeName,
+  type: z.enum(['bigint', 'int', 'string', 'bool', 'datetime', 'date', 'time', 'decimal', 'uuid', 'json']),
+  nullable: z.boolean().optional(),
+  comment: z.string().min(1).max(240),
+});
+/** 能力附帶的標準資料表；extend 代表為其他能力的表補欄位。 */
+const dataTableSchema = z.strictObject({
+  name: snakeName,
+  comment: z.string().min(1).max(120),
+  extend: z.boolean().optional(),
+  columns: z.array(dataColumnSchema).min(1).max(64),
+  unique: z.array(z.array(snakeName).min(1).max(8)).max(16).optional(),
+});
+
 /** 一項開發準則：由藍圖依所選能力寫入，sync 會輸出到 AGENTS.md「開發準則」段落。 */
 const guidelineSchema = z.strictObject({
   id: slug,
   name: z.string().min(1).max(80),
   rules: z.array(z.string().min(1).max(600)).max(20).default([]),
   verification: z.array(z.string().min(1).max(240)).max(10).default([]),
+  dataModel: z.array(dataTableSchema).max(32).optional(),
 });
 
 /** conventions.json 的完整格式；欄位語意見設計文件第 2 節。 */

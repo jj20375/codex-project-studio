@@ -1,13 +1,13 @@
+using System.Text;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.DataProtection;
+using Microsoft.IdentityModel.Tokens;
 
 namespace {{projectName.pascal}}.Api.Infrastructure.Auth;
 
 /// <summary>
-/// 註冊員工登入（Cookie）、權限政策與登入限流。
+/// 註冊登入（access token 驗證）、權限政策、限流與 CORS。
 /// 預設所有端點都要登入，公開端點必須明確標記 <c>[AllowAnonymous]</c>，避免新端點忘了加權限就對外開放。
 /// </summary>
 public static class AuthRegistration
@@ -15,36 +15,52 @@ public static class AuthRegistration
     /// <summary>登入端點使用的限流政策名稱。</summary>
     public const string LoginRateLimit = "login";
 
+    /// <summary>換發 refresh token 的端點使用的限流政策名稱。</summary>
+    public const string RefreshRateLimit = "refresh";
+
     /// <summary>
-    /// 註冊驗證、授權與登入限流。
+    /// 註冊驗證、授權、限流與 CORS。
     /// </summary>
     /// <param name="services">服務集合。</param>
-    /// <param name="configuration">應用程式設定；<c>DataProtection:KeysPath</c> 指定金鑰資料夾。</param>
+    /// <param name="configuration">應用程式設定；<c>Auth</c> 區段見 <see cref="AuthSettings"/>。</param>
     /// <returns>同一個服務集合，方便串接。</returns>
+    /// <exception cref="InvalidOperationException">登入設定缺少或不合法時，於啟動時立即失敗。</exception>
     public static IServiceCollection AddAppAuth(this IServiceCollection services, IConfiguration configuration)
     {
-        // Cookie 以 Data Protection 金鑰加密；容器部署須把金鑰放在持久化的位置，否則重啟後所有人都會被登出
-        var dataProtection = services.AddDataProtection();
-        var keysPath = configuration["DataProtection:KeysPath"];
-        if (!string.IsNullOrWhiteSpace(keysPath))
-        {
-            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keysPath));
-        }
+        var settings = AuthSettings.FromConfiguration(configuration);
+        services.AddSingleton(settings);
+        services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
 
-        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-            .AddCookie(options =>
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<AuthSettings, TimeProvider>((options, authSettings, timeProvider) =>
             {
-                options.Cookie.Name = "app_auth";
-                options.Cookie.HttpOnly = true;
-                // Strict 讓其他網站發出的請求不帶 Cookie，同源的前端不受影響，藉此擋下跨站請求偽造
-                options.Cookie.SameSite = SameSiteMode.Strict;
-                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-                options.ExpireTimeSpan = TimeSpan.FromHours(8);
-                options.SlidingExpiration = true;
-                // API 不做頁面轉址：未登入回 401、權限不足回 403，由前端決定怎麼顯示
-                options.Events.OnRedirectToLogin = context => WriteStatus(context, StatusCodes.Status401Unauthorized);
-                options.Events.OnRedirectToAccessDenied = context => WriteStatus(context, StatusCodes.Status403Forbidden);
-                options.Events.OnValidatePrincipal = ValidatePrincipalAsync;
+                // 宣告名稱用短名稱，不讓 .NET 把 sub、role 自動對應成長名稱
+                options.MapInboundClaims = false;
+                options.TimeProvider = timeProvider;
+                options.TokenValidationParameters = new TokenValidationParameters
+                {
+                    ValidateIssuer = true,
+                    ValidIssuer = authSettings.Issuer,
+                    ValidateAudience = true,
+                    ValidAudience = authSettings.Audience,
+                    ValidateIssuerSigningKey = true,
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(authSettings.AccessTokenKey)),
+                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+                    ValidateLifetime = true,
+                    RequireExpirationTime = true,
+                    // token 本來就短效，不再額外寬限
+                    ClockSkew = TimeSpan.Zero,
+                    // 用注入的時間來源判斷有效期間（測試可以快轉時間），行為與預設的有效期間驗證相同
+                    LifetimeValidator = (notBefore, expires, _, _) =>
+                    {
+                        var now = timeProvider.GetUtcNow().UtcDateTime;
+                        return (notBefore is null || notBefore <= now) && expires is { } end && end > now;
+                    },
+                    NameClaimType = AuthClaims.NameClaim,
+                    RoleClaimType = AuthClaims.RoleClaim,
+                };
+                options.Events = new JwtBearerEvents { OnTokenValidated = ValidateSessionAsync };
             });
 
         services.AddAuthorizationBuilder()
@@ -57,10 +73,41 @@ public static class AuthRegistration
             // 依來源 IP 限制嘗試次數，搭配帳號鎖定一起防止暴力猜密碼；部署在反向代理後面時須設定 ForwardedHeaders 才拿得到真實 IP
             options.AddPolicy(LoginRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = settings.LoginPermitLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            options.AddPolicy(RefreshRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = settings.RefreshPermitLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
         });
 
+        if (settings.AllowedOrigins.Count > 0)
+        {
+            // 前端與 API 在不同子網域時才需要；只允許設定列出的來源，不使用萬用字元（帶憑證的請求也不允許萬用字元）
+            services.AddCors(options => options.AddDefaultPolicy(policy => policy
+                .WithOrigins([.. settings.AllowedOrigins])
+                .AllowCredentials()
+                .WithHeaders("Content-Type", "Authorization", RefreshRequestGuard.RequiredHeader)
+                .WithMethods("GET", "POST", "PUT")));
+        }
+
         return services;
+    }
+
+    /// <summary>
+    /// 依正確的順序啟用 CORS（有設定允許來源時）、驗證、授權與限流。
+    /// </summary>
+    /// <param name="app">應用程式。</param>
+    /// <returns>同一個應用程式，方便串接。</returns>
+    public static WebApplication UseAppAuth(this WebApplication app)
+    {
+        if (app.Services.GetRequiredService<AuthSettings>().AllowedOrigins.Count > 0)
+        {
+            app.UseCors();
+        }
+
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.UseRateLimiter();
+        return app;
     }
 
     /// <summary>
@@ -81,31 +128,20 @@ public static class AuthRegistration
     }
 
     /// <summary>
-    /// 每次請求確認帳號仍啟用、安全戳記未變；失效時清除 Cookie，該請求視為未登入。
+    /// 每次請求確認帳號仍啟用、授權版本未變、這次登入沒有被撤銷；失效時該請求視為未登入（401）。
     /// </summary>
-    /// <param name="context">Cookie 驗證內容。</param>
+    /// <param name="context">token 驗證內容。</param>
     /// <returns>非同步作業。</returns>
-    private static async Task ValidatePrincipalAsync(CookieValidatePrincipalContext context)
+    private static async Task ValidateSessionAsync(TokenValidatedContext context)
     {
-        var userId = context.Principal is null ? null : AuthClaims.UserId(context.Principal);
-        var stamp = context.Principal?.FindFirst(AuthClaims.SecurityStamp)?.Value;
+        var principal = context.Principal;
+        var userId = principal is null ? null : AuthClaims.UserId(principal);
+        var version = principal is null ? null : AuthClaims.AuthVersion(principal);
+        var session = principal is null ? null : AuthClaims.SessionId(principal);
         var validator = context.HttpContext.RequestServices.GetRequiredService<IUserSessionValidator>();
-        if (userId is null || stamp is null || !await validator.IsValidAsync(userId.Value, stamp, context.HttpContext.RequestAborted))
+        if (userId is null || version is null || session is null || !await validator.IsValidAsync(userId.Value, version.Value, session.Value, context.HttpContext.RequestAborted))
         {
-            context.RejectPrincipal();
-            await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            context.Fail("登入已失效");
         }
-    }
-
-    /// <summary>
-    /// 以狀態碼取代預設的頁面轉址。
-    /// </summary>
-    /// <param name="context">轉址事件內容。</param>
-    /// <param name="statusCode">要回應的狀態碼。</param>
-    /// <returns>已完成的作業。</returns>
-    private static Task WriteStatus(RedirectContext<CookieAuthenticationOptions> context, int statusCode)
-    {
-        context.Response.StatusCode = statusCode;
-        return Task.CompletedTask;
     }
 }

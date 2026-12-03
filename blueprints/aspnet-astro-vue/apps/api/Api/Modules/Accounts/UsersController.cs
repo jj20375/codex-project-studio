@@ -5,12 +5,12 @@ using {{projectName.pascal}}.Api.Infrastructure.Auth;
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
 /// <summary>
-/// 員工帳號管理；只有擁有 <see cref="Permissions.UsersManage"/> 權限的角色可以使用。
+/// 員工帳號管理；查看、新增與修改各自需要 <see cref="Permissions.UserRead"/>、<see cref="Permissions.UserCreate"/>、<see cref="Permissions.UserUpdate"/> 權限。
 /// </summary>
 /// <param name="service">帳號業務邏輯。</param>
 [ApiController]
 [Route("api/users")]
-[Authorize(Policy = Permissions.UsersManage)]
+[Authorize]
 public sealed class UsersController(AccountsService service) : ControllerBase
 {
     /// <summary>
@@ -19,6 +19,7 @@ public sealed class UsersController(AccountsService service) : ControllerBase
     /// <param name="cancellationToken">用戶端中斷連線時取消。</param>
     /// <returns>帳號清單。</returns>
     [HttpGet]
+    [Authorize(Policy = Permissions.UserRead)]
     public Task<IReadOnlyList<UserResponse>> List(CancellationToken cancellationToken) => service.ListUsersAsync(cancellationToken);
 
     /// <summary>
@@ -28,6 +29,7 @@ public sealed class UsersController(AccountsService service) : ControllerBase
     /// <param name="cancellationToken">用戶端中斷連線時取消。</param>
     /// <returns>新帳號；電子郵件重複為 409，角色或密碼不符為 400。</returns>
     [HttpPost]
+    [Authorize(Policy = Permissions.UserCreate)]
     public async Task<ActionResult<UserResponse>> Create(CreateUserRequest request, CancellationToken cancellationToken)
     {
         var result = await service.CreateUserAsync(request, cancellationToken);
@@ -48,6 +50,7 @@ public sealed class UsersController(AccountsService service) : ControllerBase
     /// <param name="cancellationToken">用戶端中斷連線時取消。</param>
     /// <returns>204；帳號不存在為 404，停用自己為 400。</returns>
     [HttpPut("{id:long}/active")]
+    [Authorize(Policy = Permissions.UserUpdate)]
     public async Task<IActionResult> SetActive(long id, SetUserActiveRequest request, CancellationToken cancellationToken)
     {
         var actorId = AuthClaims.UserId(User);

@@ -17,8 +17,10 @@ public static class ModuleRegistration
     {
         services.AddSingleton<IPasswordHasher<Modules.Accounts.Data.UserEntity>, PasswordHasher<Modules.Accounts.Data.UserEntity>>();
         services.AddScoped<Modules.Accounts.Data.IUserRepository, Modules.Accounts.Data.UserRepository>();
+        services.AddScoped<Modules.Accounts.Data.IRefreshTokenRepository, Modules.Accounts.Data.RefreshTokenRepository>();
         services.AddScoped<Modules.Accounts.AccountsService>();
-        // 登入 Cookie 的有效性檢查由帳號模組實作，基礎設施只依賴介面
+        services.AddScoped<Modules.Accounts.AuthSessionService>();
+        // 登入有效性（帳號啟用、授權版本、登入未撤銷）的檢查由帳號模組實作，基礎設施只依賴介面
         services.AddScoped<Auth.IUserSessionValidator>(provider => provider.GetRequiredService<Modules.Accounts.AccountsService>());
         services.AddScoped<Modules.Status.Data.IStatusRepository, Modules.Status.Data.StatusRepository>();
         services.AddScoped<Modules.Status.StatusService>();

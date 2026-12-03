@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace {{projectName.pascal}}.Api.Modules.Accounts.Data;
 
 /// <summary>
-/// 員工帳號資料表的對應類別；只在資料層與帳號 Service 使用，對外一律轉成契約，密碼雜湊與安全戳記不離開後端。
+/// 員工帳號資料表的對應類別；只在資料層與帳號 Service 使用，對外一律轉成契約，密碼雜湊不離開後端。
 /// </summary>
 public sealed class UserEntity
 {
@@ -32,8 +32,8 @@ public sealed class UserEntity
     /// <summary>鎖定到期時間（UTC）；未鎖定為 null。</summary>
     public DateTimeOffset? LockedUntil { get; set; }
 
-    /// <summary>安全戳記；停用、改角色或改密碼時更換，讓既有的登入 Cookie 失效。</summary>
-    public required string SecurityStamp { get; set; }
+    /// <summary>授權版本；帳號停用、改密碼或改角色時遞增，access token 內的版本不符就失效；從 1 開始。</summary>
+    public int AuthVersion { get; set; } = 1;
 
     /// <summary>建立時間（UTC）。</summary>
     public DateTimeOffset CreatedAt { get; set; }
@@ -57,7 +57,7 @@ public sealed class UserEntityConfiguration : IEntityTypeConfiguration<UserEntit
         builder.Property(entity => entity.IsActive).HasComment("是否啟用");
         builder.Property(entity => entity.FailedLoginCount).HasComment("連續登入失敗次數");
         builder.Property(entity => entity.LockedUntil).HasComment("鎖定到期時間（UTC）");
-        builder.Property(entity => entity.SecurityStamp).HasMaxLength(64).HasComment("安全戳記，更換後既有登入失效");
+        builder.Property(entity => entity.AuthVersion).HasDefaultValue(1).HasComment("授權版本，遞增後既有的 access token 失效");
         builder.Property(entity => entity.CreatedAt).HasComment("建立時間（UTC）");
     }
 }

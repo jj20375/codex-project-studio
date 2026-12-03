@@ -29,6 +29,13 @@ test('有能力快照時列出規範、驗證、交付程度與版本，且模�
   assert.match(text, /範本設定版本 3、能力目錄版本 1\.0\.0 與能力代號：semantic-comments、permissions、public-site/);
   assert.ok(!text.includes('多公司'));
 });
+test('能力附標準資料表時列出表名、欄位與唯一鍵；勾選多組織時已展開 tenant_id', () => {
+  const text = templateInstructions({ name: '標準範本', connectionId: 'x', selection: { catalogVersion: '1.3.0', templateVersion: 1, capabilities: capabilitiesById(['data-naming', 'auth-login', 'audit-log', 'permissions', 'multi-tenant']) } });
+  assert.match(text, /資料表名稱用 snake_case 複數/);
+  assert.match(text, /- 標準資料表 users（帳號）：id bigint（識別碼）、email string/);
+  assert.match(text, /- 標準資料表 roles（角色）：id bigint（識別碼）、tenant_id bigint（所屬租戶）、name string.*；唯一鍵 \(tenant_id, name\)/);
+  assert.match(text, /- 標準補欄位 users（帳號的所屬租戶）：tenant_id bigint 可為空/);
+});
 test('沒有快照的舊範本聊天維持由對話確認模組', () => {
   const text = templateInstructions({ name: '舊範本', connectionId: 'x' });
   assert.match(text, /用途與需要的功能模組/);

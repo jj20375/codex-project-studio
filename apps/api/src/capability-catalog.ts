@@ -1,7 +1,7 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.2.0';
+export const catalogVersion = '1.3.0';
 /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
 export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
@@ -20,7 +20,42 @@ export interface Capability {
   /** 不可同時啟用的能力代號；建立前必須由使用者解決。 */ conflicts: string[];
   /** 注入開發者指示的規範條文，建立專案時必須遵守。 */ rules: string[];
   /** 交付時要回報結果的驗證項目。 */ verification: string[];
+  /** 這項能力的標準資料表；勾選後寫進專案規範，所有專案同一能力使用相同的表名、欄位名、型別與可否為空。 */ dataModel?: DataTable[];
 }
+
+/** 與程式語言無關的欄位型別：bigint／int 整數、string 字串、bool 布林、datetime 時間點（一律 UTC）、date 日期、time 時刻、decimal 金額或比率、uuid 全域識別碼、json 以字串保存的 JSON。 */
+export type DataColumnType = 'bigint' | 'int' | 'string' | 'bool' | 'datetime' | 'date' | 'time' | 'decimal' | 'uuid' | 'json';
+/** 標準資料表的一個欄位。 */
+export interface DataColumn {
+  /** 資料庫欄位名稱（snake_case）。 */ name: string;
+  /** 欄位型別，各語言對應到自己的型別。 */ type: DataColumnType;
+  /** 是否可為空；省略代表不可為空。 */ nullable?: boolean;
+  /** 欄位的業務意義，同時作為資料庫欄位註解的建議內容。 */ comment: string;
+}
+/** 標準資料表；欄位只列必要欄位，專案可以增加欄位，但不可改名、刪除或改變型別與可否為空。 */
+export interface DataTable {
+  /** 資料表名稱（snake_case 複數）。 */ name: string;
+  /** 資料表的業務意義。 */ comment: string;
+  /** true 代表為其他能力的資料表補欄位：只有該表存在時才檢查，也不算作「已實作這項能力」的依據。 */ extend?: boolean;
+  /** 啟用多組織時是否屬於租戶：required 加上不可為空的 tenant_id 並讓唯一鍵改成租戶內唯一；optional 加上可為空的 tenant_id（平台層資料為空）。只在目錄內使用，展開後不保留。 */ tenant?: 'required' | 'optional';
+  /** 必要欄位，依建議的欄位順序排列。 */ columns: DataColumn[];
+  /** 唯一鍵（主鍵或唯一索引），每組列出欄位名稱。 */ unique?: string[][];
+}
+
+/** 所有資料表共用的建立時間欄位。 */
+const createdAt: DataColumn = { name: 'created_at', type: 'datetime', comment: '建立時間（UTC）' };
+/** 以自動遞增整數作為主鍵的識別碼欄位。 */
+const idColumn: DataColumn = { name: 'id', type: 'bigint', comment: '識別碼' };
+
+/** 共同的資料庫命名規範；所有專案都適用，也是各能力標準資料表遵循的格式。 */
+const dataNamingRules = [
+  '資料表名稱用 snake_case 複數（例如 users、audit_logs），欄位名稱用 snake_case；程式內的類別與屬性仍依語言慣例命名，由 ORM 或對應設定統一轉成 snake_case，不逐欄手寫欄位名稱。',
+  '主鍵為 id（bigint 自動遞增）；外鍵為「單數表名_id」（例如 user_id、department_id）；時間點以 _at 結尾、截止時間可用 _until 結尾，一律存 UTC（例如 created_at、revoked_at、locked_until）；日期以 _date 結尾；布林以 is_、has_ 或 can_ 開頭；代號以 _code 結尾；JSON 內容以 _json 結尾；金額與比率用 decimal。',
+  '狀態與列舉存英文小寫 snake_case 字串（例如 open、department_tree），不存數字，也不存程式列舉的原名大小寫。',
+  '每張資料表與每個欄位都要有繁體中文的資料庫註解，說明業務意義、單位與可為空的條件。',
+  '權限代號格式為「資源.操作」：資源用單數 snake_case，操作用 read、create、update、delete 或具名的子功能（例如 user.read、table_session.update）；資料範圍的值固定為 own、department、department_tree、tenant。',
+  '勾選的能力附有「標準資料表」時，必須使用規格中的表名、欄位名、型別與可否為空，同一能力的資料表一起建立；可以增加欄位，但不可改名、刪除或改變語意。規格沒有涵蓋的新資料表同樣遵守上述命名。',
+];
 
 /** 能力目錄。順序即畫面與指示的顯示順序；被依賴的項目排在依賴它的項目之前。 */
 export const catalog: Capability[] = [
@@ -30,6 +65,9 @@ export const catalog: Capability[] = [
   { id: 'semantic-comments', name: '完整語意註解', group: 'rules', level: 'required', status: 'rules_ready', summary: '檔案、函式、參數、型別欄位、狀態與元件契約都說明用途，方便其他 AI 與同事接手。', requires: [], conflicts: [],
     rules: ['每個檔案以檔頭註解說明負責的功能、所屬流程與安全邊界。', '公開與內部函式都說明用途；有參數或回傳值時補充業務意義、限制與必要的副作用（TS/JS 用 JSDoc，C# 用 XML Doc）。', '型別、interface、DTO、entity 與 enum 逐欄位或逐值說明語意、合法值、單位、關聯，以及可省略或為 null 的條件；資料庫欄位說明同步維護。', '前端狀態（state、ref、computed 等）說明影響的畫面或流程與資料來源；元件的每個 prop 與事件說明由誰提供、觸發時機與 payload 語意。', '內部邏輯只在涉及不明顯的限制、授權、時區、取整、併發或相容處理時補上原因，不逐行翻譯語法；註解不可只重述名稱、捏造業務意義或寫尚未實作的保證。'],
     verification: ['抽查新增的函式、型別欄位、狀態與元件契約都有說明用途的註解'] },
+  { id: 'data-naming', name: '資料庫命名與標準資料表', group: 'rules', level: 'required', status: 'rules_ready', summary: '資料表與欄位一律 snake_case，常用欄位與權限代號格式固定，勾選的能力使用同一套標準資料表。', requires: [], conflicts: [],
+    rules: dataNamingRules,
+    verification: ['藍圖附的資料模型檢查（例如資料庫命名與標準資料表測試）通過', '抽查新增資料表與欄位的命名、型別與資料庫註解符合規範'] },
   { id: 'layering-contracts', name: '分層、契約同步與驗證', group: 'rules', level: 'required', status: 'rules_ready', summary: '前後端責任分工、契約與文件同步更新，交付時附驗證結果。', requires: [], conflicts: [],
     rules: ['HTTP 層只處理請求、回應與授權，業務邏輯放在 service，資料存取集中在資料層；頁面私有的元件與服務就近存放，真正跨頁使用才提升到共用區。', 'API、DTO、狀態、migration 或設定變更時，同步更新前端型別與呼叫封裝、契約文件及相關說明。', '列表的搜尋、篩選、排序與分頁由後端處理並回傳總數；所有外部輸入在後端驗證。', '每個新 endpoint 至少有成功與越權或無效輸入兩種測試案例；畫面處理載入、錯誤與空狀態。', '交付時逐項回報驗證結果（通過、失敗、略過及原因），不以頁面可載入或範例數字宣稱完成。'],
     verification: ['型別檢查通過', '建置通過', '測試通過，並列出略過項目與原因'] },
@@ -44,19 +82,106 @@ export const catalog: Capability[] = [
     verification: ['交付時列出新增或修改的共用元件及其使用處', '藍圖驗收的「重複 UI」檢查沒有未處理項目，或已說明保留原因'] },
   { id: 'auth-login', name: '帳號登入', group: 'modules', level: 'default', status: 'rules_ready', summary: '帳號密碼登入、可輪替與撤銷的 refresh token、登入狀態失效。', requires: [], conflicts: [],
     rules: ['access token 短效；refresh token 存於 HttpOnly cookie，伺服器只保存雜湊，可輪替、可撤銷，並處理舊 token 重用。token 時效依產品需求設定。', '帳號停用、密碼或授權異動時遞增授權版本，使舊登入失效並更新相關快取；長連線與背景工作要有自己的重新驗證或斷線策略。', '拒絕回應採一致策略，區分需要登入與缺少權限；不洩漏不可見資料是否存在，也不記錄密碼與完整 token。'],
-    verification: ['登入、換發、登出與帳號停用後舊 token 失效的 API 測試'] },
+    verification: ['登入、換發、登出與帳號停用後舊 token 失效的 API 測試'],
+    dataModel: [
+      { name: 'users', comment: '帳號', tenant: 'optional', unique: [['email']], columns: [
+        idColumn,
+        { name: 'email', type: 'string', comment: '登入用電子郵件（小寫，全系統唯一）' },
+        { name: 'display_name', type: 'string', comment: '顯示名稱' },
+        { name: 'password_hash', type: 'string', comment: '密碼雜湊，不存明碼' },
+        { name: 'is_active', type: 'bool', comment: '是否啟用；停用後既有登入立即失效' },
+        { name: 'auth_version', type: 'int', comment: '授權版本；停用、改密碼或改權限時遞增，使舊 access token 失效' },
+        { name: 'failed_login_count', type: 'int', comment: '連續登入失敗次數' },
+        { name: 'locked_until', type: 'datetime', nullable: true, comment: '登入鎖定到期時間（UTC），未鎖定為空' },
+        createdAt,
+      ] },
+      { name: 'refresh_tokens', comment: 'refresh token，只存雜湊', unique: [['token_hash']], columns: [
+        idColumn,
+        { name: 'user_id', type: 'bigint', comment: '所屬帳號' },
+        { name: 'family_id', type: 'uuid', comment: '同一次登入輪替出的 token 共用的識別碼，偵測重複使用時整組撤銷' },
+        { name: 'token_hash', type: 'string', comment: 'token 的雜湊值' },
+        { name: 'created_at', type: 'datetime', comment: '簽發時間（UTC）' },
+        { name: 'expires_at', type: 'datetime', comment: '到期時間（UTC）' },
+        { name: 'used_at', type: 'datetime', nullable: true, comment: '已換發的時間（UTC），未使用為空' },
+        { name: 'revoked_at', type: 'datetime', nullable: true, comment: '撤銷時間（UTC），未撤銷為空' },
+      ] },
+    ] },
   { id: 'audit-log', name: '稽核紀錄', group: 'modules', level: 'optional', status: 'rules_ready', summary: '帳號、授權與關鍵業務異動可追溯。', requires: ['auth-login'], conflicts: [],
     rules: ['帳號與授權異動寫入稽核紀錄，包含操作者、目標、時間與必要的變更前後內容；有租戶時一併記錄租戶。', '稽核紀錄不含密碼、完整 token 或其他秘密。'],
-    verification: ['授權異動後可查到對應稽核紀錄'] },
+    verification: ['授權異動後可查到對應稽核紀錄'],
+    dataModel: [
+      { name: 'audit_logs', comment: '稽核紀錄，只能新增', tenant: 'optional', columns: [
+        idColumn,
+        { name: 'actor_user_id', type: 'bigint', nullable: true, comment: '操作者帳號；系統自動執行時為空' },
+        { name: 'actor_name', type: 'string', comment: '操作當下的操作者顯示名稱' },
+        { name: 'action', type: 'string', comment: '動作代號，格式為「資源.動作」（例如 user.create）' },
+        { name: 'target_type', type: 'string', comment: '目標資源類型' },
+        { name: 'target_id', type: 'string', nullable: true, comment: '目標資源識別碼' },
+        { name: 'summary', type: 'string', comment: '給人看的異動摘要' },
+        { name: 'before_json', type: 'json', nullable: true, comment: '變更前內容，不含秘密' },
+        { name: 'after_json', type: 'json', nullable: true, comment: '變更後內容，不含秘密' },
+        createdAt,
+      ] },
+    ] },
   { id: 'permissions', name: '角色權限與資料範圍', group: 'modules', level: 'default', status: 'rules_ready', summary: '採報價系統模式：角色、個人加權／禁止與期限、功能權限與資料範圍分離。', requires: ['auth-login', 'audit-log'], conflicts: [],
     rules: ['每個受保護操作依序通過：身分有效、租戶範圍正確、功能權限允許、資料範圍允許、業務條件允許；未授權的功能預設拒絕。', '權限目錄以「資源 × 操作（read、create、update、delete）× 子功能」表達並集中管理，各畫面不可自行發明權限代號。', '有效權限 =（（角色授權 ∪ 個人加權）− 個人禁止）∩ 租戶權限上限；個人禁止優先，加權與禁止支援有效期限，只計算目前有效的設定。', '資料範圍（own、department、department_tree、tenant）與功能權限分開計算；每類資源在共用的存取服務中明確定義 own 與寫入條件，子資源從業務根物件繼承可見性但仍需自身操作權限。', '列表、明細、搜尋、匯出、統計、通知與附件套用同一套資料範圍；敏感欄位在 API 回應中限制，不只在畫面隱藏。', '授予者不得給出自己沒有的功能權限或超過自身的資料範圍；角色新增、修改與指派都要檢查，不能藉由改自己的角色或部門提權。', 'API 是最終授權來源；前端選單、路由清單與按鈕控制只改善操作體驗。管理介面提供角色權限矩陣、個人加權／禁止與合併後有效權限預覽。', '角色名稱、業務資源與委派策略由新產品定義，不沿用報價系統的業務、會計等角色；seeder 可重複執行且不補回管理者已收回的授權。'],
-    verification: ['直接呼叫 API 的結果與功能權限一致，隱藏按鈕以外的路徑無法繞過', '個人禁止壓過角色與個人加權，臨時授權到期後失效', '管理者無法透過角色指派或資料範圍修改自行提權', 'seeder 重複執行不覆蓋自訂設定'] },
+    verification: ['直接呼叫 API 的結果與功能權限一致，隱藏按鈕以外的路徑無法繞過', '個人禁止壓過角色與個人加權，臨時授權到期後失效', '管理者無法透過角色指派或資料範圍修改自行提權', 'seeder 重複執行不覆蓋自訂設定'],
+    dataModel: [
+      { name: 'roles', comment: '角色', tenant: 'required', unique: [['name']], columns: [
+        idColumn,
+        { name: 'name', type: 'string', comment: '角色名稱' },
+        { name: 'description', type: 'string', nullable: true, comment: '角色說明' },
+        { name: 'seed_key', type: 'string', nullable: true, comment: '由預設角色產生時的代號；自訂角色為空' },
+        createdAt,
+      ] },
+      { name: 'role_permissions', comment: '角色擁有的功能權限', tenant: 'required', unique: [['role_id', 'permission_code']], columns: [
+        { name: 'role_id', type: 'bigint', comment: '所屬角色' },
+        { name: 'permission_code', type: 'string', comment: '權限代號，格式為「資源.操作」' },
+      ] },
+      { name: 'user_grants', comment: '個人加權與禁止', tenant: 'required', columns: [
+        idColumn,
+        { name: 'user_id', type: 'bigint', comment: '對象帳號' },
+        { name: 'permission_code', type: 'string', comment: '權限代號' },
+        { name: 'effect', type: 'string', comment: '效果：grant 加權、deny 禁止；禁止優先' },
+        { name: 'reason', type: 'string', nullable: true, comment: '授權原因' },
+        { name: 'granted_by_user_id', type: 'bigint', comment: '設定者帳號' },
+        { name: 'expires_at', type: 'datetime', nullable: true, comment: '到期時間（UTC），永久有效為空' },
+        { name: 'revoked_at', type: 'datetime', nullable: true, comment: '撤銷時間（UTC），未撤銷為空' },
+        createdAt,
+      ] },
+      { name: 'users', comment: '帳號的角色與資料範圍', extend: true, columns: [
+        { name: 'role_id', type: 'bigint', nullable: true, comment: '角色；尚未指派為空' },
+        { name: 'data_scope', type: 'string', comment: '資料範圍：own、department、department_tree、tenant' },
+      ] },
+    ] },
   { id: 'multi-tenant', name: '多公司／多組織', group: 'modules', level: 'optional', status: 'rules_ready', summary: '多個公司或組織共用系統，資料以租戶隔離並可切換。', requires: ['auth-login', 'permissions'], conflicts: [],
     rules: ['租戶身分只來自已驗證的登入上下文；URL、query 與 body 的 ID 只是操作目標，不能單獨作為授權依據。', '讀取在資料查詢階段套用租戶隔離；新增、修改、刪除檢查歸屬，禁止修改歸屬欄位來跨租戶搬移資料。', '分開平台管理與租戶管理範圍；平台管理能力不自動等同任意租戶業務資料的讀寫權。', '隔離方案（共用資料庫的列範圍，或每租戶獨立資料庫）在建立前向使用者確認並寫入 AGENTS.md，兩種方案不可混用。'],
-    verification: ['更換 URL、body 或 query 的目標 ID 仍不能跨租戶讀寫資料'] },
+    verification: ['更換 URL、body 或 query 的目標 ID 仍不能跨租戶讀寫資料'],
+    dataModel: [
+      { name: 'tenants', comment: '租戶（公司或組織），平台層資料', unique: [['name']], columns: [
+        idColumn,
+        { name: 'name', type: 'string', comment: '租戶名稱' },
+        { name: 'is_active', type: 'bool', comment: '是否啟用；停用後該租戶的帳號不能登入' },
+        { name: 'permission_ceiling_json', type: 'json', nullable: true, comment: '租戶可使用的權限上限（權限代號清單）；為空代表不限制' },
+        createdAt,
+      ] },
+    ] },
   { id: 'department-tree', name: '部門樹', group: 'modules', level: 'optional', status: 'rules_ready', summary: '樹狀部門結構，供 department 與 department_tree 資料範圍使用。', requires: ['permissions'], conflicts: [],
     rules: ['部門形成樹狀結構並維護上下層關係，供資料範圍查詢使用；沒有部門的帳號，其部門範圍退回 own。', '建立或移動資料時，可選的部門受操作者資料範圍限制，避免把資料建到自己看不到的部門。'],
-    verification: ['own、部門、部門樹與全租戶範圍各有一個可見性測試案例'] },
+    verification: ['own、部門、部門樹與全租戶範圍各有一個可見性測試案例'],
+    dataModel: [
+      { name: 'departments', comment: '部門樹（例如區域、門市）', tenant: 'required', unique: [['parent_id', 'name']], columns: [
+        idColumn,
+        { name: 'parent_id', type: 'bigint', nullable: true, comment: '上層部門；最上層為空' },
+        { name: 'type', type: 'string', comment: '部門類型代號（例如 region、store），值由專案定義' },
+        { name: 'name', type: 'string', comment: '部門名稱，同一上層內不可重複' },
+        { name: 'is_active', type: 'bool', comment: '是否啟用' },
+        createdAt,
+      ] },
+      { name: 'users', comment: '帳號所屬部門', extend: true, columns: [
+        { name: 'department_id', type: 'bigint', nullable: true, comment: '所屬部門；沒有部門的帳號資料範圍退回 own' },
+      ] },
+    ] },
   { id: 'controlled-files', name: '受控附件', group: 'modules', level: 'optional', status: 'rules_ready', summary: '先授權再上傳或下載；檔案本體與資料庫 metadata 分離。', requires: ['auth-login', 'permissions'], conflicts: [],
     rules: ['API 決定授權並簽發限定用途與有效期間的 token；檔案服務只驗證 token、大小與檔頭並計算雜湊，不直接讀取業務資料庫。', '存檔完成後由檔案服務回呼 API，才把附件標示為可用；資料庫只存 metadata 與關聯。', '下載與匯出每次都先檢查當前授權再簽發連結；允許的檔案類型在 API 與檔案服務保持一致。', '儲存介面可切換本機檔案系統或物件儲存，憑證採最小權限帳號，不使用儲存服務的管理者帳號。'],
     verification: ['未授權、token 過期與檔頭不符的上傳或下載被拒絕', '附件遵守所屬資源的資料範圍'] },
@@ -150,3 +275,38 @@ export function resolveSelection({ selected, levels = {}, items }: { selected: s
 }
 /** 把快照中的代號還原為目錄項目；目錄日後移除的代號會被略過。 @param ids 能力代號。 @returns 依目錄順序的能力。 */
 export function capabilitiesById(ids: string[]): Capability[] { return catalog.filter(item => ids.includes(item.id)); }
+
+/** 展開後寫進專案規範的資料表：已套用多組織設定，不再帶 tenant 標記。 */
+export type ResolvedDataTable = Omit<DataTable, 'tenant'>;
+/** 租戶欄位；多組織啟用時加到屬於租戶的資料表。 @param nullable 平台層資料是否可為空。 @returns 欄位定義。 */
+const tenantColumn = (nullable: boolean): DataColumn => ({ name: 'tenant_id', type: 'bigint', ...(nullable ? { nullable: true } : {}), comment: nullable ? '所屬租戶；平台層資料為空' : '所屬租戶' });
+
+/**
+ * 依最終啟用的能力展開各能力的標準資料表。啟用多組織時：tenant 為 required 的表直接加上 tenant_id，唯一鍵改成租戶內唯一；
+ * tenant 為 optional 的表（例如藍圖已附的 users）改由多組織能力以補欄位方式要求 tenant_id，這樣多組織尚未實作前，既有的表仍能通過檢查。
+ * @param input 能力清單（目錄或發布快照）與最終啟用的代號。
+ * @returns 能力代號對應的資料表；沒有標準資料表的能力不列出。
+ */
+export function resolveDataModel({ items, selected }: { items: Capability[]; selected: string[] }): Map<string, ResolvedDataTable[]> {
+  const active = items.filter(item => selected.includes(item.id));
+  const multiTenant = selected.includes('multi-tenant');
+  /** 由多組織能力補上的可為空 tenant_id，依能力順序收集。 */
+  const optionalTenantTables: ResolvedDataTable[] = [];
+  const result = new Map<string, ResolvedDataTable[]>();
+  for (const item of active) {
+    if (!item.dataModel?.length) continue;
+    result.set(item.id, item.dataModel.map(({ tenant, ...table }) => {
+      if (!multiTenant || !tenant) return table;
+      if (tenant === 'optional') {
+        optionalTenantTables.push({ name: table.name, comment: `${table.comment}的所屬租戶`, extend: true, columns: [tenantColumn(true)] });
+        return table;
+      }
+      const [first, ...rest] = table.columns;
+      /** tenant_id 緊接在 id 之後；沒有 id 欄位的關聯表放在最前面。 */
+      const columns = first?.name === 'id' ? [first, tenantColumn(false), ...rest] : [tenantColumn(false), ...table.columns];
+      return { ...table, columns, ...(table.unique ? { unique: table.unique.map(keys => ['tenant_id', ...keys]) } : {}) };
+    }));
+  }
+  if (multiTenant && optionalTenantTables.length) result.set('multi-tenant', [...(result.get('multi-tenant') ?? []), ...optionalTenantTables]);
+  return result;
+}

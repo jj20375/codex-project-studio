@@ -12,7 +12,19 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     /// <summary>員工帳號資料表。</summary>
     public DbSet<Modules.Accounts.Data.UserEntity> Users => Set<Modules.Accounts.Data.UserEntity>();
 
+    /// <summary>refresh token 資料表（只存雜湊）。</summary>
+    public DbSet<Modules.Accounts.Data.RefreshTokenEntity> RefreshTokens => Set<Modules.Accounts.Data.RefreshTokenEntity>();
+
     // studio:db-sets
+
+    /// <inheritdoc />
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(configurationBuilder);
+
+        // 資料庫名稱一律 snake_case；正式環境、migration 與測試都經過這裡，三者的表名與欄位名一致
+        configurationBuilder.Conventions.Add(_ => new SnakeCaseNamingConvention());
+    }
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)

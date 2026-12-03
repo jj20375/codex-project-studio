@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-astro-vue",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "ASP.NET Core 10 + EF Core（MariaDB）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
   "sync": {},
   "layers": {
@@ -51,7 +51,7 @@
     { "include": "apps/web/src/**/*.{ts,vue}", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
     { "include": "apps/**/*.{cs,ts,vue,astro}", "forbid": "[ \\t]+$", "message": "移除行尾空白" }
   ],
-  "fixed": [".editorconfig", "Directory.Build.props", "global.json"],
+  "fixed": [".editorconfig", "Directory.Build.props", "global.json", "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs", "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs", "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs"],
   "commands": [
     { "id": "dotnet-build", "name": "後端建置（警告視為錯誤）", "run": "dotnet build App.slnx --nologo", "timeoutSeconds": 900 },
     { "id": "dotnet-test", "name": "後端測試", "run": "dotnet test --solution App.slnx", "timeoutSeconds": 900 },

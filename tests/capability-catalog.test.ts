@@ -1,7 +1,7 @@
 /** @file 檢查能力目錄的一致性，以及相依、互斥、範本覆寫與取消影響的解析結果。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { catalog, capabilitiesById, defaultSelection, effectiveCatalog, levelProblems, resolveSelection } from '../apps/api/src/capability-catalog';
+import { catalog, capabilitiesById, defaultSelection, effectiveCatalog, levelProblems, resolveDataModel, resolveSelection } from '../apps/api/src/capability-catalog';
 import { dependentsOf } from '../apps/web/src/components/capabilitySelection';
 
 test('目錄的代號唯一，依賴與互斥都指向存在的項目且互斥為雙向', () => {
@@ -16,13 +16,13 @@ test('目錄的代號唯一，依賴與互斥都指向存在的項目且互斥�
 });
 test('必要規範一律啟用，勾選權限會連帶加入登入與稽核並說明原因', () => {
   const result = resolveSelection({ selected: ['permissions'] });
-  for (const id of ['naming-zh', 'semantic-comments', 'layering-contracts', 'reusable-ui', 'auth-login', 'audit-log', 'permissions']) assert.ok(result.capabilities.includes(id), id);
+  for (const id of ['naming-zh', 'semantic-comments', 'data-naming', 'layering-contracts', 'reusable-ui', 'auth-login', 'audit-log', 'permissions']) assert.ok(result.capabilities.includes(id), id);
   assert.deepEqual(result.added.find(entry => entry.id === 'audit-log'), { id: 'audit-log', requiredBy: 'permissions' });
   assert.deepEqual([result.conflicts, result.unavailable], [[], []]);
 });
 test('間接依賴逐層展開，結果依目錄順序排列', () => {
   const result = resolveSelection({ selected: ['chunked-upload'] });
-  assert.deepEqual(result.capabilities.filter(id => !['naming-zh', 'semantic-comments', 'layering-contracts', 'reusable-ui'].includes(id)), ['auth-login', 'audit-log', 'permissions', 'controlled-files', 'chunked-upload']);
+  assert.deepEqual(result.capabilities.filter(id => catalog.find(item => item.id === id)?.group !== 'rules'), ['auth-login', 'audit-log', 'permissions', 'controlled-files', 'chunked-upload']);
 });
 test('入口拓撲互斥只回報一次；多站可與離線交付並存', () => {
   assert.deepEqual(resolveSelection({ selected: ['topology-single', 'topology-multisite'] }).conflicts, [{ id: 'topology-single', with: 'topology-multisite' }]);
@@ -50,4 +50,43 @@ test('取消登入時列出所有直接與間接依賴它的已啟用能力', ()
   const active = resolveSelection({ selected: ['controlled-files', 'public-site'] }).capabilities;
   assert.deepEqual(dependentsOf({ items: catalog, active, id: 'auth-login' }), ['audit-log', 'permissions', 'controlled-files']);
   assert.deepEqual(dependentsOf({ items: catalog, active, id: 'public-site' }), []);
+});
+test('標準資料表的表名與欄位都是 snake_case，同表欄位不重複，唯一鍵指向存在的欄位', () => {
+  const snake = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+  for (const item of catalog) for (const table of item.dataModel ?? []) {
+    assert.match(table.name, snake, `${item.id} ${table.name}`);
+    const names = table.columns.map(column => column.name);
+    assert.equal(new Set(names).size, names.length, `${table.name} 欄位重複`);
+    for (const name of names) assert.match(name, snake, `${table.name}.${name}`);
+    for (const keys of table.unique ?? []) for (const key of keys) assert.ok(names.includes(key), `${table.name} 唯一鍵 ${key} 不在欄位中`);
+  }
+});
+test('資料庫命名是共同必要規範；未啟用多組織時標準資料表不含 tenant_id', () => {
+  assert.ok(defaultSelection().includes('data-naming'));
+  const model = resolveDataModel({ items: catalog, selected: resolveSelection({ selected: ['permissions', 'department-tree'] }).capabilities });
+  assert.deepEqual([...model.keys()], ['auth-login', 'audit-log', 'permissions', 'department-tree']);
+  for (const tables of model.values()) for (const table of tables) {
+    assert.ok(!table.columns.some(column => column.name === 'tenant_id'), table.name);
+    assert.ok(!('tenant' in table), '展開後不保留 tenant 標記');
+  }
+  assert.deepEqual(model.get('permissions')!.find(table => table.name === 'roles')!.unique, [['name']]);
+});
+test('啟用多組織：租戶資料表加上不可為空的 tenant_id 並改成租戶內唯一；可為平台層的表改由多組織補欄位', () => {
+  const selected = resolveSelection({ selected: ['permissions', 'multi-tenant', 'department-tree'] }).capabilities;
+  const model = resolveDataModel({ items: catalog, selected });
+  const roles = model.get('permissions')!.find(table => table.name === 'roles')!;
+  assert.deepEqual(roles.columns.slice(0, 2).map(column => column.name), ['id', 'tenant_id']);
+  assert.equal(roles.columns[1].nullable, undefined);
+  assert.deepEqual(roles.unique, [['tenant_id', 'name']]);
+  const rolePermissions = model.get('permissions')!.find(table => table.name === 'role_permissions')!;
+  assert.equal(rolePermissions.columns[0].name, 'tenant_id', '沒有 id 的關聯表把 tenant_id 放最前面');
+  const users = model.get('auth-login')!.find(table => table.name === 'users')!;
+  assert.ok(!users.columns.some(column => column.name === 'tenant_id'), '藍圖已附的 users 不直接加 tenant_id');
+  assert.deepEqual(users.unique, [['email']], '電子郵件維持全系統唯一');
+  const extensions = model.get('multi-tenant')!.filter(table => table.extend);
+  assert.deepEqual(extensions.map(table => table.name), ['users', 'audit_logs']);
+  assert.deepEqual(extensions[0].columns, [{ name: 'tenant_id', type: 'bigint', nullable: true, comment: '所屬租戶；平台層資料為空' }]);
+  assert.equal(model.get('multi-tenant')![0].name, 'tenants');
+  // 解析是純函式，不改動目錄本身
+  assert.ok(!catalog.find(item => item.id === 'permissions')!.dataModel!.find(table => table.name === 'roles')!.columns.some(column => column.name === 'tenant_id'));
 });

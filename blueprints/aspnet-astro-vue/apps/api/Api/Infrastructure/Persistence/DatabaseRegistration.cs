@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using {{projectName.pascal}}.Api.Infrastructure.Transactions;
 
 namespace {{projectName.pascal}}.Api.Infrastructure.Persistence;
 
@@ -29,6 +30,8 @@ public static class DatabaseRegistration
 
         // 指定版本而不自動偵測，啟動與產生 migration 時不需要先連上資料庫
         services.AddDbContext<AppDbContext>(options => options.UseMySql(connectionString, new MariaDbServerVersion(version)));
+        // 同一個請求的 Repository 共用同一個 DbContext，交易單元讓它們的寫入一起提交或一起還原
+        services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         return services;
     }
 }

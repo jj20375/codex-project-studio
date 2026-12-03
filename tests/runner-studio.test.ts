@@ -323,7 +323,13 @@ test('aspnet-astro-vue 藍圖：試建成功並提供兩個範本，C# 命名空
   const text = (path: string) => files.find(file => file.path === path)?.text ?? '';
   assert.match(text('apps/api/Api/Infrastructure/Auth/AuthRegistration.cs'), /SetFallbackPolicy\(new AuthorizationPolicyBuilder\(\)\.RequireAuthenticatedUser\(\)/);
   assert.match(text('apps/api/Api/Modules/Status/StatusController.cs'), /\[AllowAnonymous\]/);
-  assert.match(text('apps/api/Api/Modules/Accounts/UsersController.cs'), /\[Authorize\(Policy = Permissions\.UsersManage\)\]/);
+  for (const policy of ['UserRead', 'UserCreate', 'UserUpdate']) assert.match(text('apps/api/Api/Modules/Accounts/UsersController.cs'), new RegExp(`\\[Authorize\\(Policy = Permissions\\.${policy}\\)\\]`));
+  // 權限代號為「資源.操作」，與能力目錄的命名規範一致
+  assert.match(text('apps/api/Api/Infrastructure/Auth/Permissions.cs'), /"user\.read"/);
+  // 資料庫命名：DbContext 套用 snake_case 慣例，命名慣例與資料模型檢查列為規範固定檔
+  assert.match(text('apps/api/Api/Infrastructure/Persistence/AppDbContext.cs'), /Conventions\.Add\(_ => new SnakeCaseNamingConvention\(\)\)/);
+  const fixed = (JSON.parse(text('.studio/conventions.json')) as { fixed: string[] }).fixed;
+  for (const path of ['apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs', 'apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs', 'apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs']) assert.ok(fixed.includes(path), path);
   const { recipes } = await verifyBlueprint({ value: { files } });
   assert.deepEqual(recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
   const { sessionId } = await createBlueprintProject(aspnetBlueprint);

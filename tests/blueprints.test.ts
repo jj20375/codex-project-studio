@@ -209,8 +209,12 @@ test('目錄內每個能力的 guidelines 都能通過 studio 的 schema 並成�
   const everything = draft.published.items.map(item => item.id);
   assert.equal(everything.length, api.catalog.length, '預設的發布內容含完整目錄');
   const rendered = api.renderBlueprint({ release: draft, name: 'demo-all', capabilities: everything, templateId, catalogVersion: draft.published.catalogVersion, templateVersion: 1 });
-  const conventions = JSON.parse(rendered.files.find(file => file.path === '.studio/conventions.json')!.text) as { guidelines: Array<{ id: string }> };
+  const conventions = JSON.parse(rendered.files.find(file => file.path === '.studio/conventions.json')!.text) as { guidelines: Array<{ id: string; dataModel?: Array<{ name: string; columns: Array<{ name: string }> }> }> };
   assert.deepEqual(conventions.guidelines.map(item => item.id), everything);
+  // 標準資料表依最終組合展開：全部勾選含多組織，租戶資料表已帶 tenant_id；沒有資料表的能力不寫 dataModel
+  const roles = conventions.guidelines.find(item => item.id === 'permissions')!.dataModel!.find(table => table.name === 'roles')!;
+  assert.ok(roles.columns.some(column => column.name === 'tenant_id'));
+  assert.equal(conventions.guidelines.find(item => item.id === 'naming-zh')!.dataModel, undefined);
   const sessionId = randomUUID();
   // 經過與正式流程相同的 rpc；studio 的 lock／sync／check 會驗證 conventions schema
   await api.rpc({ method: 'runner/createProject', params: { sessionId, files: rendered.files } });

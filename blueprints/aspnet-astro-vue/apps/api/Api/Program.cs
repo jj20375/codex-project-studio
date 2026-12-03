@@ -35,10 +35,12 @@ if (isCommand)
 app.UseExceptionHandler();
 // 401、403、429 等沒有內容的錯誤也回 ProblemDetails，前端用同一種格式處理
 app.UseStatusCodePages();
-app.UseAuthentication();
-app.UseAuthorization();
-app.UseRateLimiter();
+// CORS（有設定允許來源時）、驗證、授權與限流，順序由 UseAppAuth 維持
+app.UseAppAuth();
 app.MapControllers();
 
 await app.RunAsync();
 return 0;
+
+// 讓整合測試的 WebApplicationFactory 能引用進入點
+public partial class Program;

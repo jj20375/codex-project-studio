@@ -19,6 +19,10 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
         db.Users.SingleOrDefaultAsync(user => user.Id == id, cancellationToken);
 
     /// <inheritdoc />
+    public Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken) =>
+        db.Users.AsNoTracking().SingleOrDefaultAsync(user => user.Id == id, cancellationToken);
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<UserEntity>> ListAsync(CancellationToken cancellationToken) =>
         await db.Users.AsNoTracking().OrderBy(user => user.Id).ToListAsync(cancellationToken);
 

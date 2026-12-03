@@ -1,7 +1,7 @@
 <!-- @file 顯示目前登入者與登出按鈕；未登入時提供登入連結。登入狀態一律向後端查詢，不從瀏覽器儲存空間讀取。 -->
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { fetchCurrentUserApi, logoutApi, type CurrentUser } from './authApi';
+import { logoutApi, restoreSessionApi, type CurrentUser } from './authApi';
 
 /** 目前登入者；未登入為 null，尚未查詢完成為 undefined。 */
 const user = ref<CurrentUser | null | undefined>(undefined);
@@ -12,7 +12,7 @@ const controller = new AbortController();
 
 onMounted(async () => {
   try {
-    user.value = await fetchCurrentUserApi({ signal: controller.signal });
+    user.value = await restoreSessionApi();
   } catch (reason) {
     if (!controller.signal.aborted) error.value = reason instanceof Error ? reason.message : '無法取得登入狀態';
   }

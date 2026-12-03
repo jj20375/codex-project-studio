@@ -22,6 +22,14 @@ public interface IUserRepository
     Task<UserEntity?> FindByIdAsync(long id, CancellationToken cancellationToken);
 
     /// <summary>
+    /// 以識別碼找帳號，專供每次請求的登入有效性檢查與換發使用：不追蹤，所以不會把檢查時載入的物件留在請求的變更追蹤裡。
+    /// </summary>
+    /// <param name="id">識別碼。</param>
+    /// <param name="cancellationToken">要求取消時停止查詢。</param>
+    /// <returns>帳號（不追蹤）；找不到時為 null。</returns>
+    Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken);
+
+    /// <summary>
     /// 依建立順序列出全部帳號（不追蹤）。
     /// </summary>
     /// <param name="cancellationToken">要求取消時停止查詢。</param>

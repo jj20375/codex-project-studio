@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, readdir, unlink, writeFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { catalog, catalogVersion, effectiveCatalog, type Capability } from './capability-catalog';
+import { catalog, catalogVersion, effectiveCatalog, resolveDataModel, type Capability, type ResolvedDataTable } from './capability-catalog';
 import { config } from './config';
 import { localFiles } from './local-files';
 import { blueprintByteLimit, blueprintManifest, blueprintSchema, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
@@ -11,8 +11,8 @@ import { rpc } from './runner';
 import { findTemplate } from './templates';
 import { identifier, parse } from './validation';
 
-/** 寫入 conventions.json 的一項開發準則，來自所選能力的條文與驗證項目。 */
-export type Guideline = Pick<Capability, 'id' | 'name' | 'rules' | 'verification'>;
+/** 寫入 conventions.json 的一項開發準則，來自所選能力的條文、驗證項目與標準資料表（沒有時省略）。 */
+export type Guideline = Pick<Capability, 'id' | 'name' | 'rules' | 'verification'> & { dataModel?: ResolvedDataTable[] };
 export interface BlueprintFile {
   /** 相對於專案或範本根目錄。 */ path: string;
   /** 原始文字，只有內部服務使用。 */ text: string;
@@ -233,8 +233,13 @@ export function renderBlueprint({ release, name, capabilities }: {
   });
   const paths = [...release.manifest.files, ...modules.flatMap(module => module.files)];
   const source = new Map(release.files.map(file => [file.path, file.text]));
+  /** 標準資料表依最終組合展開（例如啟用多組織時加上 tenant_id），舊發布檔的能力沒有 dataModel 時不寫入。 */
+  const dataModel = resolveDataModel({ items: release.published.items, selected: capabilities });
   const guidelines = release.published.items.filter(item => capabilities.includes(item.id))
-    .map(({ id, name, rules, verification }) => ({ id, name, rules, verification }));
+    .map(({ id, name, rules, verification }) => {
+      const tables = dataModel.get(id);
+      return tables ? { id, name, rules, verification, dataModel: tables } : { id, name, rules, verification };
+    });
   const files = paths.map(path => {
     const text = expandProjectName({ text: source.get(path)!, name });
     return { path, text: path === conventionsPath ? injectGuidelines({ text, guidelines }) : text };

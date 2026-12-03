@@ -6,7 +6,7 @@
 
 - `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配 MariaDB（Pomelo）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架。
 - `apps/api/Api.Tests/`：xUnit 測試，目錄結構對應 `Modules/`。
-- `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律走同源 `/api`，開發時由 Vite proxy 轉送。
+- `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律經由 `apiClient.ts`，API 位址由 `PUBLIC_API_BASE_URL` 決定（不填為同源 `/api`，開發時由 Vite proxy 轉送），元件與 `*Api.ts` 不自己組網址。
 - `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫、登入與權限）。業務規則不放這裡。
 - `Modules/Accounts/`：員工帳號、登入與帳號管理。
 
@@ -17,7 +17,10 @@
 - 對外只回傳契約（`*Contracts.cs` 的 record），不把 Entity 直接序列化給前端。
 - 外部輸入在 API 邊界驗證（DataAnnotations 或明確檢查），錯誤以 ProblemDetails 回應；錯誤訊息使用者看得懂，且不洩漏路徑、連線字串或 SQL。
 - 業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本。資料表變更一律以 `npm run migrations:add -- <名稱>` 產生 migration，只新增、不改舊 migration。
+- 資料庫命名由 `SnakeCaseNamingConvention` 統一轉成 snake_case：C# 屬性照常寫 PascalCase，不逐欄寫 `HasColumnName`，`ToTable` 只用 snake_case 複數表名。命名細則（`_at`／`_until`、`_date`、`is_`、`_id`、`_code`、`_json`）見開發準則的「資料庫命名與標準資料表」。
 - 資料表與欄位都要以 `HasComment` 寫上繁體中文業務說明。
+- 列舉屬性一律加上 `.HasConversion<SnakeCaseEnumConverter<TEnum>>().HasMaxLength(50)`，存成英文小寫 snake_case 字串。
+- 勾選的能力附有標準資料表時，表名、欄位名、型別與可否為空必須照規格；`Api.Tests/Infrastructure/DataModelConventionTests.cs` 會依 `.studio/conventions.json` 檢查命名、資料庫註解與標準資料表，這三個檔案都是規範固定檔。
 - 列表的搜尋、篩選、排序、分頁一律由後端在資料庫查詢處理，前端只送條件，不拿整批資料自己過濾。
 - 金額一律以 `decimal` 儲存並由後端計算，前端計算只作顯示。
 - 非同步一律 `await`，並把 `CancellationToken` 往下傳；不可 `.Wait()` 或 `.GetAwaiter().GetResult()`。
@@ -25,12 +28,15 @@
 
 ## 登入與權限
 
-- 員工以電子郵件與密碼登入，登入狀態存在 HttpOnly、SameSite=Strict 的 Cookie；前端不保存權杖，也不把登入資訊放進 localStorage。
+- 員工以電子郵件與密碼登入，取得兩種 token：**access token**（JWT，15 分鐘）只放前端記憶體並以 `Authorization: Bearer` 送出，不存 localStorage、sessionStorage 或 Cookie；**refresh token**（隨機值，14 天，每次換發輪替）只放在 HttpOnly、SameSite=Strict、`Path=/api/auth`、正式環境一定 Secure 的 Cookie，前端程式碰不到，資料庫只存雜湊。頁面重新整理後記憶體裡沒有 token，前端先呼叫 `/api/auth/refresh` 還原登入。
 - 所有 API 預設要求登入；每個 Controller 都要明確標記 `[Authorize]`、`[Authorize(Policy = Permissions.X)]` 或公開端點的 `[AllowAnonymous]`（規範檢查會擋下沒有標記的 Controller）。公開端點要在註解說明為什麼公開。
-- 權限以「能做什麼」命名（例如 `orders.manage`），定義在 `Infrastructure/Auth/Permissions.cs` 並加入 `Permissions.All`；角色擁有哪些權限只在 `Infrastructure/Auth/AppRoles.cs` 設定。Controller 依權限限制，不直接寫角色名稱。
+- 權限代號格式為「資源.操作」：資源用單數 snake_case，操作用 `read`、`create`、`update`、`delete` 或具名的子功能（例如 `order.read`、`table_session.update`），定義在 `Infrastructure/Auth/Permissions.cs` 並加入 `Permissions.All`；角色擁有哪些權限只在 `Infrastructure/Auth/AppRoles.cs` 設定。Controller 依權限限制，不直接寫角色名稱。
 - 前端依 `/api/auth/me` 回傳的 `permissions` 決定顯示哪些功能，但這只是畫面；真正的檢查一律在後端。
-- 帳號停用、改角色或改密碼時要更換 `SecurityStamp`，讓既有登入立即失效。
-- 不記錄密碼、雜湊或 Cookie 內容；登入失敗訊息不區分「帳號不存在」與「密碼錯誤」。
+- 帳號停用、改角色或改密碼時要遞增 `AuthVersion`（授權版本），並撤銷該帳號的 refresh token：access token 每次請求都會確認帳號仍啟用、版本相同、這次登入沒有被撤銷，因此停用、登出與改權限立即生效，不必等 token 到期。
+- 不記錄密碼、雜湊、access token 或 refresh token；登入失敗訊息不區分「帳號不存在」與「密碼錯誤」。
+- 換發與登出靠 Cookie 驗證，所以必須帶自訂標頭 `X-Requested-With`，且 `Origin` 要是本站或 `Auth__AllowedOrigins` 列出的來源（擋跨站請求偽造）；CORS 只允許列出的來源，不使用萬用字元。
+- 舊的 refresh token 在寬限秒數後又被使用，視為盜用：整次登入撤銷並寫警告紀錄（加上稽核紀錄能力後改寫稽核）；寬限時間內（多個分頁同時換發）只回 409 請重試。
+- access token 的簽章金鑰 `Auth__AccessTokenKey` 是秘密，只放 `.env`，不可使用範例值。
 - 第一個管理員以 `npm run users:create-admin -- <電子郵件>` 建立，密碼在終端機輸入，不放進參數或 `.env`。
 
 ## 前端

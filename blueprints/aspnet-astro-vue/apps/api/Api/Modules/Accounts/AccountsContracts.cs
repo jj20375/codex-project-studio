@@ -22,12 +22,64 @@ public sealed record LoginRequest(
 public sealed record CurrentUserResponse(long Id, string Email, string DisplayName, string Role, IReadOnlyList<string> Permissions);
 
 /// <summary>
-/// 登入結果。
+/// 帳密驗證的結果；簽發 token 由登入狀態服務接手。
 /// </summary>
 /// <param name="Outcome">結果類型。</param>
 /// <param name="User">成功時的登入者資料。</param>
-/// <param name="SecurityStamp">成功時的安全戳記，寫進登入 Cookie。</param>
-public sealed record LoginResult(LoginOutcome Outcome, CurrentUserResponse? User = null, string? SecurityStamp = null);
+/// <param name="AuthVersion">成功時帳號目前的授權版本，寫進 access token。</param>
+public sealed record LoginResult(LoginOutcome Outcome, CurrentUserResponse? User = null, int? AuthVersion = null);
+
+/// <summary>
+/// 登入或換發成功後給前端的內容。refresh token 不在這裡：它只放在 HttpOnly Cookie，前端程式碰不到。
+/// </summary>
+/// <param name="AccessToken">短效的 access token（JWT），前端放在記憶體並以 Authorization 標頭送出，不存 localStorage。</param>
+/// <param name="ExpiresAt">access token 到期時間（UTC）。</param>
+/// <param name="User">登入者資料與權限。</param>
+public sealed record SessionResponse(string AccessToken, DateTimeOffset ExpiresAt, CurrentUserResponse User);
+
+/// <summary>
+/// 一次簽發的結果：給前端的內容，加上要寫進 Cookie 的 refresh token。
+/// </summary>
+/// <param name="Session">給前端的內容。</param>
+/// <param name="RefreshToken">refresh token 原文，只能寫進 HttpOnly Cookie，不可放進回應內容或紀錄。</param>
+/// <param name="RefreshExpiresAt">refresh token 到期時間（UTC），也是 Cookie 的到期時間。</param>
+public sealed record IssuedSession(SessionResponse Session, string RefreshToken, DateTimeOffset RefreshExpiresAt);
+
+/// <summary>
+/// 登入的結果（帳密驗證加簽發 token）。
+/// </summary>
+/// <param name="Outcome">結果類型。</param>
+/// <param name="Issued">成功時簽發的內容。</param>
+public sealed record LoginSessionResult(LoginOutcome Outcome, IssuedSession? Issued = null);
+
+/// <summary>
+/// 換發 refresh token 的結果類型。
+/// </summary>
+public enum RefreshOutcome
+{
+    /// <summary>換發成功。</summary>
+    Succeeded,
+
+    /// <summary>token 不存在、已撤銷、已到期，或是超過寬限時間後被重複使用（此時整次登入已撤銷）；前端須重新登入。</summary>
+    Invalid,
+
+    /// <summary>token 剛被另一個請求換發過（例如兩個分頁同時換發）；稍後重試即可拿到新的 token。</summary>
+    Retry,
+}
+
+/// <summary>
+/// 換發 refresh token 的結果。
+/// </summary>
+/// <param name="Outcome">結果類型。</param>
+/// <param name="Issued">成功時簽發的內容。</param>
+public sealed record RefreshResult(RefreshOutcome Outcome, IssuedSession? Issued = null);
+
+/// <summary>
+/// 換發時確認過仍然有效的登入者，連同目前的授權版本。
+/// </summary>
+/// <param name="User">登入者資料與目前可用的權限。</param>
+/// <param name="AuthVersion">帳號目前的授權版本。</param>
+public sealed record SessionUser(CurrentUserResponse User, int AuthVersion);
 
 /// <summary>
 /// 登入結果類型。

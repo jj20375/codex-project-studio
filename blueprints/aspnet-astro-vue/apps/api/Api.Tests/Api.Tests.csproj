@@ -10,6 +10,11 @@
   <ItemGroup>
     <!-- 測試使用 Microsoft Testing Platform（global.json 的 test.runner），不需要 VSTest 的 Test.Sdk 與 runner 套件 -->
     <PackageReference Include="xunit.v3" Version="4.0.2" />
+    <!-- HTTP 整合測試用 SQLite 記憶體資料庫代替 MariaDB；真正的 MariaDB 另以 migration 與手動流程驗證 -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.0" />
+    <!-- Sqlite 套件預設帶入的 SQLitePCLRaw.lib.e_sqlite3 2.1.10 有已知的高嚴重性弱點（GHSA-2m69-gcr7-jv3q），明確指定修正後的版本 -->
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
   </ItemGroup>
 
   <ItemGroup>

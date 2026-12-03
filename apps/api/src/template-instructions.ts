@@ -1,5 +1,5 @@
 /** @file 建立新專案模式的開發者指示；純函式，不讀取設定或資料庫，方便單元測試。 */
-import type { Capability, CapabilityStatus } from './capability-catalog';
+import { resolveDataModel, type Capability, type CapabilityStatus, type ResolvedDataTable } from './capability-catalog';
 
 /** 建立聊天時保存的能力選擇，已還原為目錄項目。 */
 export interface InstructionSelection {
@@ -14,14 +14,22 @@ const statusNotes: Record<CapabilityStatus, string> = {
   template_pending: '程式範本待驗證：可參考範本實作，但要重新驗證',
   ready: '可建立：有通過驗證的模組',
 };
+/** 把一張標準資料表寫成一行指示：表名、用途、欄位（型別與可否為空）與唯一鍵。 @param table 已展開的資料表。 @returns 指示行。 */
+export function describeTable(table: ResolvedDataTable): string {
+  const columns = table.columns.map(column => `${column.name} ${column.type}${column.nullable ? ' 可為空' : ''}（${column.comment}）`).join('、');
+  const unique = table.unique?.length ? `；唯一鍵 ${table.unique.map(keys => `(${keys.join(', ')})`).join('、')}` : '';
+  return `${table.extend ? '補欄位' : '資料表'} ${table.name}（${table.comment}）：${columns}${unique}`;
+}
 /** 把勾選結果轉成指示段落。 @param selection 能力選擇。 @returns 指示行。 */
 function selectionLines(selection: InstructionSelection): string[] {
   /** 代號與版本寫入新專案的 AGENTS.md，供接手者辨識採用的規範。 */
   const ids = selection.capabilities.map(item => item.id).join('、');
+  /** 依最終組合展開的標準資料表，例如啟用多組織時已加上 tenant_id。 */
+  const dataModel = resolveDataModel({ items: selection.capabilities, selected: selection.capabilities.map(item => item.id) });
   return [
     `使用者已在建立畫面勾選能力（能力目錄 ${selection.catalogVersion}，範本設定第 ${selection.templateVersion} 版）。只建立下列能力；未列出的模組不要建立，使用者想增減時請他明確說明。`,
     '範本的 AGENTS.md 與下列規範衝突時，先向使用者指出差異並請他決定，不要自行混用兩套做法。',
-    ...selection.capabilities.flatMap(item => [`■ ${item.name}（${item.id}；${statusNotes[item.status]}）`, ...item.rules.map(rule => `  - ${rule}`), ...item.verification.map(check => `  - 驗證：${check}`)]),
+    ...selection.capabilities.flatMap(item => [`■ ${item.name}（${item.id}；${statusNotes[item.status]}）`, ...item.rules.map(rule => `  - ${rule}`), ...(dataModel.get(item.id) ?? []).map(table => `  - 標準${describeTable(table)}`), ...item.verification.map(check => `  - 驗證：${check}`)]),
     `在 project/AGENTS.md 新增「範本與能力」一節，記錄範本名稱、範本設定版本 ${selection.templateVersion}、能力目錄版本 ${selection.catalogVersion} 與能力代號：${ids}。`,
     '交付時逐項回報上列驗證的結果（通過、失敗、略過及原因）；尚未實作或無法驗證的能力要明說，不可寫成已完成。',
   ];

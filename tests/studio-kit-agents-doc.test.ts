@@ -122,6 +122,26 @@ test('有開發準則時輸出在「說明」之後、「分層」之前，縮�
   assert.equal(renderAgentsBody({ conventions: withGuidelines, recipes: [] }), body);
 });
 
+test('開發準則附標準資料表時逐表列出欄位型別、可為空與唯一鍵；不是 snake_case 的表名被 schema 拒絕', () => {
+  const withTables = parseConventions(JSON.stringify({
+    schemaVersion: 1, name: 'demo', version: '1.0.0',
+    guidelines: [{ id: 'auth-login', name: '帳號登入', rules: ['規則'], verification: ['驗證'], dataModel: [
+      { name: 'users', comment: '帳號', unique: [['email']], columns: [{ name: 'email', type: 'string', comment: '電子郵件' }, { name: 'locked_until', type: 'datetime', nullable: true, comment: '鎖定\n到期' }] },
+      { name: 'users', comment: '所屬部門', extend: true, columns: [{ name: 'department_id', type: 'bigint', nullable: true, comment: '部門' }] },
+    ] }],
+  })).value as Conventions;
+  assert.ok(renderAgentsBody({ conventions: withTables, recipes: [] }).includes([
+    '- 帳號登入',
+    '  - 規則',
+    '  - 標準資料表 `users`（帳號）：`email` string（電子郵件）、`locked_until` datetime 可為空（鎖定 到期）；唯一鍵 `(email)`',
+    '  - 標準補欄位 `users`（所屬部門）：`department_id` bigint 可為空（部門）',
+    '  - 驗證：驗證',
+  ].join('\n')));
+  const bad = parseConventions(JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', guidelines: [{ id: 'x', name: 'x', dataModel: [{ name: 'Users', comment: '帳號', columns: [{ name: 'id', type: 'bigint', comment: '識別碼' }] }] }] }));
+  assert.equal(bad.value, null);
+  assert.match(JSON.stringify(bad.errors), /snake_case/);
+});
+
 test('沒有開發準則時不出現該標題', () => {
   assert.ok(!renderAgentsBody({ conventions, recipes: [recipe] }).includes('### 開發準則'));
 });
