@@ -5,6 +5,7 @@ import { link, mkdir, readFile, readdir, unlink, writeFile, stat } from 'node:fs
 import { resolve } from 'node:path';
 import { catalog, catalogVersion, effectiveCatalog, resolveDataModel, type Capability, type ResolvedDataTable } from './capability-catalog';
 import { config } from './config';
+import { needsUsingSort, sortUsings } from './csharp-usings';
 import { localFiles } from './local-files';
 import { blueprintByteLimit, blueprintManifest, blueprintSchema, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
 import { rpc } from './runner';
@@ -107,6 +108,15 @@ export function expandProjectName({ text, name }: { text: string; name: string }
   return text.replaceAll('{{projectName.pascal}}', pascal).replaceAll('{{projectName}}', name);
 }
 
+/** 發布前試建展開專案代號用的示範代號。 */
+const verifyProjectName = 'acme-portal';
+
+/** 展開單一檔案：換掉專案代號佔位符；C# 檔案若在 using 行用到專案命名空間，展開後依 dotnet format 的規則重新排序 using（專案命名空間與 Microsoft、Xunit 等相比的先後取決於專案名稱，藍圖原始碼無法預先排好）。建案、升級與試建共用。 @param input 檔案路徑、展開前文字與專案代號。 @returns 展開後的文字。 */
+export function expandProjectFile({ path, text, name }: { path: string; text: string; name: string }): string {
+  const expanded = expandProjectName({ text, name });
+  return needsUsingSort({ path, text }) ? sortUsings(expanded) : expanded;
+}
+
 /** 試建的單項檢查結果，由 runner 回報。 */
 export interface BlueprintCheck {
   /** 指令代號。 */ id: string;
@@ -123,8 +133,9 @@ export async function verifyRelease({ release, commands }: { release: BlueprintR
   const files = paths.map(path => {
     const text = source.get(path);
     if (text === undefined) throw new BadRequestException('藍圖缺少宣告的來源檔，請重新預覽');
-    // 試建時以固定的示範代號展開專案代號佔位符，與建案時的展開一致；否則內容含此佔位符的規範（例如 name）會誤判為不合法
-    return { path, text: expandProjectName({ text, name: 'sample-project' }) };
+    // 試建時以固定的示範代號展開專案代號佔位符，與建案時的展開一致；否則內容含此佔位符的規範（例如 name）會誤判為不合法。
+    // 代號刻意以 a 開頭：命名空間排在 Microsoft、Xunit 等所有套件之前，using 順序最容易出錯，試建的格式檢查才能抓到
+    return { path, text: expandProjectFile({ path, text, name: verifyProjectName }) };
   });
   try {
     return await rpc<{ recipes: Array<{ id: string; name: string; description: string }>; checks: BlueprintCheck[] }>({
@@ -260,7 +271,7 @@ export function renderBlueprint({ release, name, capabilities }: {
       return tables ? { id, name, rules, verification, dataModel: tables } : { id, name, rules, verification };
     });
   const files = paths.map(path => {
-    const text = expandProjectName({ text: source.get(path)!, name });
+    const text = expandProjectFile({ path, text: source.get(path)!, name });
     return { path, text: path === conventionsPath ? injectGuidelines({ text, guidelines }) : text };
   });
   enforceSize(files);
