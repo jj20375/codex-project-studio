@@ -32,11 +32,13 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 /** 藍圖必須自帶的專案規範檔，由 studio 讀取。 */
 export const conventionsPath = '.studio/conventions.json';
 
-/** 藍圖宣告基礎骨架檔案與可勾選模組的檔案；規範本身寫在 .studio/conventions.json，不在宣告內。 */
+/** 藍圖宣告基礎骨架檔案、可勾選模組的檔案與試建的準備指令；規範本身寫在 .studio/conventions.json，不在宣告內。 */
 export const blueprintSchema = z.object({
   version,
   files: z.array(source).min(1).max(120).refine(files => files.includes(conventionsPath), `必須包含 ${conventionsPath}`),
   modules: z.record(slug, z.object({ version, files: z.array(source).min(1).max(60) }).strict()).default({}),
+  /** 發布前試建的設定：setup 是在沙盒內執行檢查指令前要先跑的準備指令（例如安裝前端套件），依序執行。 */
+  verify: z.object({ setup: z.array(z.string().trim().min(1).max(500)).max(8).default([]) }).strict().optional(),
 }).strict();
 
 /** 已通過驗證的藍圖規格。 */

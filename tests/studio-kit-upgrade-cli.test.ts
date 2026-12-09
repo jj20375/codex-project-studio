@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { buildStudio } from '../packages/studio-kit/build.mjs';
 import { main, parseArgs } from '../packages/studio-kit/src/cli';
-import { readUpgradeSource, sourceDigest } from '../packages/studio-kit/src/upgrade-source';
+import { isFixedSourcePath, readUpgradeSource, sourceDigest } from '../packages/studio-kit/src/upgrade-source';
 import { upgradeWriteErrors } from '../packages/studio-kit/src/upgrade-command';
 import { versionGateExitCode } from '../packages/studio-kit/src/version';
 import { isolatedEnv } from './studio-kit-test-env';
@@ -749,4 +749,80 @@ test('--expect-source：參數檢查；雜湊相符照常預覽與寫入，不�
   assert.deepEqual(treeDigest(root), before, '雜湊不符時不可寫入任何檔案');
 
   assert.equal(upgrade({ root, from, args: ['--expect-source', hash, '--yes'] }).status, 0, '雜湊相符時可以套用');
+});
+
+/** 宣告 LICENSE 為固定檔且提供內容的來源。 @param input 固定檔內容與版本。 @returns 來源資料夾。 */
+function fixedContentSource({ text, version = '1.1.0' }: { text: string; version?: string }): string {
+  return source({ version, mutate: dir => { editConventions({ dir, mutate: value => { value.fixed = ['LICENSE']; } }); put({ dir, path: 'LICENSE', text }); } });
+}
+
+test('來源提供固定檔內容：專案沒有就新增並以來源內容鎖定，寫入後檢查不再回報缺少固定檔', () => {
+  const root = project();
+  const from = fixedContentSource({ text: 'MIT v2\n' });
+  const preview = upgrade({ root, from });
+  assert.equal(preview.status, 0, preview.stdout);
+  assert.ok(preview.report.files.some(file => file.path === 'LICENSE' && file.action === 'create' && file.kind === 'fixed'));
+  assert.ok(!existsSync(join(root, 'LICENSE')), '預覽不寫入');
+  const applied = upgrade({ root, from, args: ['--yes'] });
+  assert.equal(applied.status, 0, applied.stdout);
+  assert.equal(readFileSync(join(root, 'LICENSE'), 'utf8'), 'MIT v2\n');
+  assert.ok(applied.report.notes.includes('新增藍圖固定檔 LICENSE'));
+  assert.ok(!applied.report.check?.findings.some(finding => finding.rule === 'fixed'));
+  assert.equal((readJson(join(root, '.studio/lock.json')).fixed as Record<string, string>).LICENSE, createHash('sha256').update('MIT v2\n').digest('hex'));
+});
+
+test('來源提供固定檔內容：未被改動的舊版固定檔更新為新版；被改動過或原本不是固定檔的同名檔案拒絕且不寫入', () => {
+  const locked = project({ conventions: { fixed: ['LICENSE'] }, files: { LICENSE: 'MIT v1\n' } });
+  const updated = upgrade({ root: locked, from: fixedContentSource({ text: 'MIT v2\n' }), args: ['--yes'] });
+  assert.equal(updated.status, 0, updated.stdout);
+  assert.ok(updated.report.files.some(file => file.path === 'LICENSE' && file.action === 'update' && file.kind === 'fixed'));
+  assert.equal(readFileSync(join(locked, 'LICENSE'), 'utf8'), 'MIT v2\n');
+  assert.ok(updated.report.notes.includes('藍圖固定檔 LICENSE 更新為新版內容'));
+  assert.equal(cli({ cwd: locked, args: ['check', '--no-commands'] }).status, 0);
+
+  const tampered = project({ conventions: { fixed: ['LICENSE'] }, files: { LICENSE: 'MIT v1\n' } });
+  writeFileSync(join(tampered, 'LICENSE'), '被改過\n');
+  assert.match(assertRejected({ root: tampered, from: fixedContentSource({ text: 'MIT v2\n' }), before: treeDigest(tampered) }).errors[0].message, /固定檔已被修改/);
+
+  const own = project({ files: { LICENSE: '專案自己的授權\n' } });
+  assert.match(assertRejected({ root: own, from: fixedContentSource({ text: 'MIT v2\n' }), before: treeDigest(own) }).errors[0].message, /專案已有同名檔案/);
+
+  const same = project({ files: { LICENSE: 'MIT v2\n' } });
+  const kept = upgrade({ root: same, from: fixedContentSource({ text: 'MIT v2\n' }), args: ['--yes'] });
+  assert.equal(kept.status, 0, kept.stdout);
+  assert.ok(!kept.report.files.some(file => file.path === 'LICENSE'), '內容相同不寫入，只鎖定');
+  assert.ok(Object.hasOwn(readJson(join(same, '.studio/lock.json')).fixed as object, 'LICENSE'));
+});
+
+test('來源提供固定檔內容：只有固定檔不同時，版本相同仍需提高版本；sourceDigest 涵蓋固定檔', () => {
+  const root = project({ conventions: { fixed: ['LICENSE'] }, files: { LICENSE: 'MIT v1\n' } });
+  const current = String(readJson(join(root, '.studio/conventions.json')).version);
+  const sameVersion = fixedContentSource({ text: 'MIT v2\n', version: current });
+  editConventions({ dir: sameVersion, mutate: value => { Object.assign(value, { exceptions: readJson(join(root, '.studio/conventions.json')).exceptions, variables: { team: 'core' }, ignore: ['tmp/**'] }); } });
+  assert.match(assertRejected({ root, from: sameVersion, before: treeDigest(root) }).errors[0].message, /規範或功能範本內容不同/);
+
+  const from = fixedContentSource({ text: 'MIT v2\n' });
+  const read = readUpgradeSource({ from });
+  assert.ok(read.value, JSON.stringify(read.errors));
+  assert.equal(read.value.fixed.get('LICENSE'), 'MIT v2\n');
+  const changed = fixedContentSource({ text: 'MIT v3\n' });
+  assert.notEqual(sourceDigest(read.value), sourceDigest(readUpgradeSource({ from: changed }).value!));
+  assert.equal(sourceDigest({ ...read.value, fixed: new Map() }), sourceDigest({ conventionsText: read.value.conventionsText, recipes: read.value.recipes }), '沒有固定檔時與舊算法相同');
+});
+
+test('isFixedSourcePath：.studio 底下、sync 管理的檔案、.git 開頭與不合法路徑都不能由來源帶入（不分大小寫）', () => {
+  for (const path of ['.studio/lock.json', '.Studio/lock.json', 'AGENTS.md', 'agents.md', 'CLAUDE.md', '.claude/settings.json', '.Claude/Settings.json', '.gitignore', 'a/.git/config', '../x', 'a//b', 'a b.txt']) {
+    assert.equal(isFixedSourcePath(path), false, path);
+  }
+  for (const path of ['LICENSE', 'apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs', '.claude/agents.md']) assert.equal(isFixedSourcePath(path), true, path);
+});
+
+test('來源固定檔的上層資料夾是符號連結時拒絕，不讀取連結指向的內容', () => {
+  const outside = temp();
+  put({ dir: outside, path: 'secret.txt', text: 'TOP-SECRET' });
+  const from = source({ mutate: dir => { editConventions({ dir, mutate: value => { value.fixed = ['p/secret.txt']; } }); symlinkSync(outside, join(dir, 'p')); } });
+  const read = readUpgradeSource({ from });
+  assert.equal(read.value, null);
+  assert.match(read.errors[0].message, /上層資料夾是符號連結/);
+  assert.ok(!JSON.stringify(read).includes('TOP-SECRET'));
 });

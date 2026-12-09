@@ -10,6 +10,9 @@ import { z } from 'zod';
 import { LocalFiles } from '../scripts/local-files/store.mjs';
 import { buildTestStudio } from './blueprint-test-utils';
 
+/** 沙盒執行的替身：一律成功，讓試建的檢查指令都視為通過（實際沙盒行為在 runner-blueprint-commands.test.ts 驗證）。 */
+const passingExec = async () => ({ exitCode: 0, stdout: '', stderr: '' });
+
 /** 範例藍圖資料夾。 */
 const sample = 'blueprints/astro-nestjs';
 /** runner 對功能預覽過期的訊息；API 只看錯誤代碼，不比對這段文字。 */
@@ -75,7 +78,7 @@ function mockRunner({ context, handler }: { context: TestContext; handler?: Hand
         const result = await handler(call);
         if (result !== undefined) return Response.json(result);
       }
-      if (call.method === 'runner/verifyBlueprint') return Response.json(await api.runner.verifyBlueprint({ value: call.params }));
+      if (call.method === 'runner/verifyBlueprint') return Response.json(await api.runner.verifyBlueprint({ value: call.params, exec: passingExec }));
       if (call.method === 'runner/createProject') return Response.json(await api.runner.createProject({ workspace: temp, value: call.params }));
       if (call.method === 'runner/projectUpgrade') return Response.json(await api.upgrade.runUpgrade({ workspace: temp, value: call.params }));
       if (call.method === 'model/list') return Response.json({ data: [{ model: 'm1', displayName: 'M1', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium', isDefault: true }], nextCursor: null });
@@ -326,7 +329,7 @@ async function upgradeSession({ context, templateId, version, pending = 0, lates
   return { session, updates, release };
 }
 
-test('升級預覽：只送 .studio 規範與功能範本（目標版本、含開發準則），不加鎖、不寫快照，即使有進行中的任務也可預覽', async context => {
+test('升級預覽：只送 .studio 規範、功能範本與規範宣告的固定檔（目標版本、含開發準則），不加鎖、不寫快照，即使有進行中的任務也可預覽', async context => {
   const service = new api.WorkspaceService();
   let sessionId = '';
   const states: Array<ReturnType<typeof lockState>> = [];
@@ -346,9 +349,10 @@ test('升級預覽：只送 .studio 規範與功能範本（目標版本、含�
   assert.equal(call.params.sessionId, session.id);
   const files = call.params.files as Array<{ path: string; text: string }>;
   assert.ok(files.length > 1);
-  assert.ok(files.every(file => file.path === '.studio/conventions.json' || file.path.startsWith('.studio/recipes/')), files.map(file => file.path).join());
   assert.ok(files.every(file => !file.text.includes('{{projectName}}')));
-  const conventions = JSON.parse(files.find(file => file.path === '.studio/conventions.json')!.text) as { version: string; guidelines: unknown[] };
+  const conventions = JSON.parse(files.find(file => file.path === '.studio/conventions.json')!.text) as { version: string; guidelines: unknown[]; fixed: string[] };
+  assert.ok(files.every(file => file.path === '.studio/conventions.json' || file.path.startsWith('.studio/recipes/') || conventions.fixed.includes(file.path)), files.map(file => file.path).join());
+  assert.ok(conventions.fixed.length > 0 && conventions.fixed.every(path => files.some(file => file.path === path)), '規範宣告的固定檔都要帶入');
   assert.equal(conventions.version, '2.1.0');
   assert.ok(conventions.guidelines.length > 0, '所選能力的開發準則必須注入');
   assert.equal(result.digest, digest);

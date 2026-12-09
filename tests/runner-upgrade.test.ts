@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { ZodError } from 'zod';
 import { createProject } from '../apps/runner/src/project-builder';
-import { digestOfUpgrade, isUpgradeSourcePath, runUpgrade, sourceUnchanged, upgradeInputSchema, type UpgradeReport } from '../apps/runner/src/project-upgrade';
+import { digestOfUpgrade, expectedSourceDigest, isFixedUpgradePath, isUpgradeSourcePath, runUpgrade, sourceUnchanged, upgradeInputSchema, type UpgradeReport } from '../apps/runner/src/project-upgrade';
+import { sourceDigest } from '../packages/studio-kit/src/upgrade-source';
 import { runStudio, SafeError, studioBinary, upgradeSourcePrefix } from '../apps/runner/src/studio-runner';
 import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
 
@@ -386,4 +387,18 @@ test('isUpgradeSourcePath：任何 .git 開頭的路徑段（含大小寫變化�
     assert.equal(isUpgradeSourcePath(path), false, path);
   assert.equal(isUpgradeSourcePath('.studio/recipes/x/recipe.json'), true);
   assert.equal(isUpgradeSourcePath('.studio/conventions.json'), true);
+});
+
+test('升級來源可帶規範宣告的固定檔：未宣告、.studio 底下、sync 管理與 .git 開頭的路徑仍拒絕；雜湊與 studio 的 sourceDigest 相同', () => {
+  const conventions = { path: '.studio/conventions.json', text: JSON.stringify({ fixed: ['apps/api/Fixed.cs', '.Studio/lock.json', 'agents.md', '.gitignore'] }) };
+  const recipe = { path: '.studio/recipes/x/recipe.json', text: '{}' };
+  const fixed = { path: 'apps/api/Fixed.cs', text: 'class Fixed {}\n' };
+  const sessionId = '00000000-0000-4000-8000-000000000000';
+  assert.ok(upgradeInputSchema.safeParse({ sessionId, files: [conventions, recipe, fixed] }).success);
+  for (const path of ['apps/api/Other.cs', '.Studio/lock.json', 'agents.md', '.gitignore']) {
+    assert.equal(upgradeInputSchema.safeParse({ sessionId, files: [conventions, { path, text: 'x' }] }).success, false, path);
+  }
+  assert.equal(isFixedUpgradePath({ path: 'apps/api/Fixed.cs', fixed: ['apps/api/Fixed.cs'] }), true);
+  assert.equal(isFixedUpgradePath({ path: '.claude/settings.json', fixed: ['.claude/settings.json'] }), false);
+  assert.equal(expectedSourceDigest([fixed, recipe, conventions]), sourceDigest({ conventionsText: conventions.text, recipes: new Map([[recipe.path, recipe.text]]), fixed: new Map([[fixed.path, fixed.text]]) }));
 });

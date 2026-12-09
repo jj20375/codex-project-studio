@@ -1,7 +1,8 @@
-/** @file 讀取 studio upgrade 的來源 .studio 與專案的 .studio/recipes：逐層 lstat、不跟隨符號連結，限制檔名字元、路徑長度、深度、檔案數與大小；只讀取，錯誤訊息只含相對路徑。 */
+/** @file 讀取 studio upgrade 的來源 .studio、來源規範宣告的固定檔與專案的 .studio/recipes：逐層 lstat、不跟隨符號連結，限制檔名字元、路徑長度、深度、檔案數與大小；只讀取，錯誤訊息只含相對路徑。 */
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { claudeSettingsPath } from './claude-settings';
 import { maxFileBytes } from './files';
 import { conventionsPath, recipesDirectory } from './lock';
 import type { Skipped } from './types';
@@ -22,6 +23,10 @@ const displayableName = /^[A-Za-z0-9._-]+$/;
 const ignoredReasons: Readonly<Record<string, string>> = { 'lock.json': '升級後依新規範重新產生', 'studio.mjs': '改用執行中的 studio.mjs', hooks: '由升級後的 sync 重新產生' };
 /** 專案中 .studio 資料夾的相對路徑。 */
 const studioDirectory = '.studio';
+/** 固定檔合計大小上限（位元組）。 */
+export const maxFixedBytes = 4 * 1024 * 1024;
+/** 不可當作固定檔由來源帶入的路徑：sync 管理的 AI 規則文件與 Claude Code 設定由 sync 產生。 */
+const syncManagedFiles: readonly string[] = ['AGENTS.md', 'CLAUDE.md', claudeSettingsPath];
 /** 找不到來源規範時的訊息。 */
 const noConventions = '來源資料夾沒有 .studio/conventions.json';
 
@@ -115,6 +120,7 @@ export function readRecipeTree({ base, label }: { base: string; label: string })
 export interface UpgradeSource {
   /** 來源 conventions.json 原文。 */ conventionsText: string;
   /** 來源範本（專案相對路徑 → 文字）。 */ recipes: Map<string, string>;
+  /** 來源提供內容的固定檔（專案相對路徑 → 文字），只含來源規範 fixed 宣告、且來源資料夾內確實存在的檔案。 */ fixed: Map<string, string>;
   /** 來源 .studio 內未使用的項目。 */ ignored: Skipped[];
 }
 
@@ -123,13 +129,56 @@ function exactHash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
-/** 來源內容的雜湊：規範原文與全部範本檔案，依路徑排序，每筆為「路徑、NUL、內容的 sha256、換行」。呼叫端（runner）以同樣的方法計算期望值，傳給 --expect-source；studio 對已讀進記憶體的內容計算，所以比對通過就代表之後用的正是這份內容，預覽到套用之間來源資料夾被改動也無法繞過。 @param source 已讀取的來源。 @returns sha256 十六進位。 */
-export function sourceDigest({ conventionsText, recipes }: { conventionsText: string; recipes: ReadonlyMap<string, string> }): string {
-  const entries = [[conventionsPath, conventionsText] as const, ...[...recipes].sort(([a], [b]) => byPath(a, b))];
+/** 來源內容的雜湊：規範原文在前，其後是全部範本與固定檔，依路徑排序，每筆為「路徑、NUL、內容的 sha256、換行」。呼叫端（runner）以同樣的方法計算期望值，傳給 --expect-source；studio 對已讀進記憶體的內容計算，所以比對通過就代表之後寫入的正是呼叫端確認過的來源。沒有固定檔時與舊版算法相同。 @param source 來源規範、範本與固定檔。 @returns 十六進位。 */
+export function sourceDigest({ conventionsText, recipes, fixed = new Map() }: { conventionsText: string; recipes: ReadonlyMap<string, string>; fixed?: ReadonlyMap<string, string> }): string {
+  const entries = [[conventionsPath, conventionsText] as const, ...[...recipes, ...fixed].sort(([a], [b]) => byPath(a, b))];
   return exactHash(entries.map(([path, text]) => `${path}\0${exactHash(text)}\n`).join(''));
 }
 
-/** 讀取升級來源：from 本身可以是使用者指定的連結（以 stat 判斷為資料夾），其下的 .studio、conventions.json 與 recipes 一律不跟隨連結；.studio 以外的內容完全不讀取。 @param input 已解析的來源資料夾絕對路徑。 @returns 來源或錯誤。 */
+/** 來源規範 fixed 宣告中可以由來源帶入內容的路徑：每段通過 isUpgradeSegment、長度在上限內、不在 .studio/ 底下（lock、studio.mjs、hooks 由升級自己產生），也不是 sync 管理的檔案（皆不分大小寫）。 @param path 宣告的路徑。 @returns 是否可帶入。 */
+export function isFixedSourcePath(path: string): boolean {
+  // 以小寫比對：不分大小寫的檔案系統上 .Studio/lock.json 就是 .studio/lock.json
+  const lower = path.toLowerCase();
+  return path.length <= maxUpgradePathLength && path.split('/').every(isUpgradeSegment)
+    && !lower.startsWith(`${studioDirectory}/`) && !syncManagedFiles.some(item => item.toLowerCase() === lower);
+}
+
+/** 從來源規範原文取出 fixed 宣告；不是合法 JSON 或格式不對時回傳空陣列，交給之後的規範驗證回報。 @param text 來源 conventions.json 原文。 @returns 字串路徑清單。 */
+function declaredFixed(text: string): string[] {
+  try {
+    const value: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
+    const fixed = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as { fixed?: unknown }).fixed : undefined;
+    return Array.isArray(fixed) ? fixed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 讀取來源提供的固定檔：只讀 fixed 宣告且通過 isFixedSourcePath 的路徑；每一層上層資料夾都不可是符號連結，不存在的檔案略過（代表來源不提供，維持以專案內容鎖定的舊行為）。合計大小不超過 maxFixedBytes。 @param input 來源資料夾與宣告的路徑。 @returns 固定檔與錯誤。 */
+function readFixedFiles({ base, paths }: { base: string; paths: readonly string[] }): TreeResult {
+  const files = new Map<string, string>();
+  const errors: ConfigError[] = [];
+  let total = 0;
+  for (const path of [...new Set(paths)].filter(isFixedSourcePath).sort(byPath)) {
+    let current = base;
+    let usable = true;
+    for (const segment of path.split('/').slice(0, -1)) {
+      current = join(current, segment);
+      let info;
+      try { info = lstatSync(current); } catch { usable = false; break; }
+      if (info.isSymbolicLink() || !info.isDirectory()) { errors.push({ path, message: '來源固定檔的上層資料夾是符號連結或不是資料夾' }); usable = false; break; }
+    }
+    if (!usable) continue;
+    try { lstatSync(join(base, path)); } catch { continue; }
+    const result = readPlain({ base, path, label: '來源', budget: maxFixedBytes - total });
+    if ('over' in result) { errors.push({ path, message: '來源固定檔合計超過 4 MiB' }); break; }
+    if ('message' in result) errors.push(result);
+    else { total += Buffer.byteLength(result.text); files.set(path, result.text); }
+  }
+  return { files, errors };
+}
+
+/** 讀取升級來源：from 本身可以是使用者指定的連結（以 stat 判斷為資料夾），其下的 .studio、conventions.json、recipes 與固定檔一律不跟隨連結；.studio 以外只讀取來源規範 fixed 宣告的檔案。 @param input 已解析的來源資料夾絕對路徑。 @returns 來源或錯誤。 */
 export function readUpgradeSource({ from }: { from: string }): { value: UpgradeSource | null; errors: ConfigError[] } {
   const fail = (errors: ConfigError[]) => ({ value: null, errors });
   try {
@@ -158,8 +207,10 @@ export function readUpgradeSource({ from }: { from: string }): { value: UpgradeS
   }
   const tree = readRecipeTree({ base: from, label: '來源' });
   errors.push(...tree.errors);
+  const fixed = readFixedFiles({ base: from, paths: declaredFixed(conventionsText) });
+  errors.push(...fixed.errors);
   if (errors.length) return fail(errors);
   /** 名稱不合法者以固定文字呈現，排序後保持穩定。 */
   ignored.sort((a, b) => byPath(a.path, b.path));
-  return { value: { conventionsText, recipes: tree.files, ignored }, errors };
+  return { value: { conventionsText, recipes: tree.files, fixed: fixed.files, ignored }, errors };
 }

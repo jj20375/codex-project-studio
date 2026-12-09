@@ -1,4 +1,4 @@
-/** @file 在沙盒外以映像內的 studio.mjs 對已建案專案執行 studio upgrade：API 送來的 .studio 規範與功能範本寫進 runner 自己建立的系統暫存資料夾作為來源，執行後一律刪除；專案內容視為不可信，錯誤訊息為固定文字、不含路徑。 */
+/** @file 在沙盒外以映像內的 studio.mjs 對已建案專案執行 studio upgrade：API 送來的 .studio 規範、功能範本與藍圖固定檔寫進 runner 自己建立的系統暫存資料夾作為來源，執行後一律刪除；專案內容視為不可信，錯誤訊息為固定文字、不含路徑。 */
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,10 +23,29 @@ const sourceChangedMessage = '升級來源在預覽後被改動，已停止且�
 /** 寫入後的報告與預覽指紋不一致的訊息：已寫入，需人工確認。 */
 const appliedMismatchMessage = '升級結果與預覽不一致，請執行架構驗收確認專案狀態';
 
-/** 升級來源只接受規範與功能範本；lock、studio.mjs、hooks、.git 與業務檔案都不能進來。API 端有相同規則。 @param path 已通過安全字元檢查的相對路徑。 @returns 是否允許。 */
+/** 升級來源的治理檔：規範與功能範本；lock、studio.mjs、hooks、.git 都不能進來。API 端有相同規則。 @param path 已通過安全字元檢查的相對路徑。 @returns 是否允許。 */
 export function isUpgradeSourcePath(path: string): boolean {
   if (path.split('/').some(segment => segment.toLowerCase().startsWith('.git'))) return false;
   return path === '.studio/conventions.json' || (path.startsWith('.studio/recipes/') && path.length > '.studio/recipes/'.length);
+}
+
+/** sync 管理、不可當作固定檔帶入的檔案（小寫）。 */
+const syncManagedFiles: readonly string[] = ['agents.md', 'claude.md', '.claude/settings.json'];
+
+/** 升級來源中的藍圖固定檔：必須列在來源規範的 fixed，不在 .studio/ 底下、不是 sync 管理的檔案、沒有 .git 開頭的路徑段（皆不分大小寫）；與 studio 的 isFixedSourcePath 相同，API 端也有相同規則。 @param input 路徑與來源規範的 fixed。 @returns 是否允許。 */
+export function isFixedUpgradePath({ path, fixed }: { path: string; fixed: readonly string[] }): boolean {
+  const lower = path.toLowerCase();
+  return fixed.includes(path) && !lower.startsWith('.studio/') && !syncManagedFiles.includes(lower)
+    && !path.split('/').some(segment => segment.toLowerCase().startsWith('.git'));
+}
+
+/** 從升級來源的規範取出 fixed；沒有規範或格式不對時回傳空陣列（之後由 studio 回報規範錯誤）。 @param files 升級來源檔案。 @returns fixed 路徑清單。 */
+function declaredFixed(files: ReadonlyArray<{ path: string; text: string }>): string[] {
+  try {
+    const value: unknown = JSON.parse((files.find(file => file.path === '.studio/conventions.json')?.text ?? '').replace(/^\uFEFF/, ''));
+    const fixed = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as { fixed?: unknown }).fixed : undefined;
+    return Array.isArray(fixed) ? fixed.filter((item): item is string => typeof item === 'string') : [];
+  } catch { return []; }
 }
 
 /** 逐位元組的 sha256；不做換行正規化。 @param text 文字。 @returns 十六進位。 */
@@ -34,18 +53,18 @@ function exactHash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
-/** 升級來源內容的雜湊，與 studio 的 sourceDigest 算法相同（規範原文與全部範本檔案，依路徑排序，每筆「路徑、NUL、內容 sha256、換行」）；傳給 `--expect-source`，讓 studio 在讀進記憶體後核對，預覽到套用之間來源被改動就拒絕。 @param files 寫進暫存來源的檔案。 @returns sha256 十六進位。 */
+/** 升級來源內容的雜湊，與 studio 的 sourceDigest 算法相同（規範原文在前，其後是全部範本與固定檔，依路徑排序，每筆「路徑、NUL、內容 sha256、換行」）；傳給 `--expect-source`，讓 studio 在讀進記憶體後核對，預覽與套用之間來源被改動就拒絕。 @param files 已驗證的升級來源檔案。 @returns 十六進位。 */
 export function expectedSourceDigest(files: ReadonlyArray<{ path: string; text: string }>): string {
   const conventions = files.find(file => file.path === '.studio/conventions.json');
-  const recipes = files.filter(file => file.path.startsWith('.studio/recipes/')).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return exactHash([conventions, ...recipes].map(file => `${file!.path}\0${exactHash(file!.text)}\n`).join(''));
+  const others = files.filter(file => file.path !== '.studio/conventions.json').sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return exactHash([conventions, ...others].map(file => `${file!.path}\0${exactHash(file!.text)}\n`).join(''));
 }
 
 /** runner/projectUpgrade 的輸入。 */
 export const upgradeInputSchema = z.object({
   sessionId: z.uuid(),
   files: z.array(blueprintFileSchema).min(1).max(200)
-    .refine(files => files.every(file => isUpgradeSourcePath(file.path)), { error: '升級來源只能包含 .studio/conventions.json 與 .studio/recipes/ 底下的檔案' })
+    .refine(files => files.every(file => isUpgradeSourcePath(file.path) || isFixedUpgradePath({ path: file.path, fixed: declaredFixed(files) })), { error: '升級來源只能包含 .studio/conventions.json、.studio/recipes/ 底下的檔案與規範宣告的固定檔' })
     .refine(files => files.some(file => file.path === '.studio/conventions.json'), { error: '升級來源缺少 .studio/conventions.json' })
     .refine(files => new Set(files.map(file => file.path.toLowerCase())).size === files.length, { error: '檔案路徑重複' })
     .refine(files => files.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0) <= maxTotalBytes, { error: '升級來源內容過大' }),

@@ -40,6 +40,15 @@ export interface BlueprintVersion {
   /** 預設會建立的標準檔案。 */ files: string[];
   /** 按能力勾選加入的檔案及版本。 */ modules: Record<string, { version: string; files: string[] }>;
   /** 發布預覽時由暫存試建取得的功能範本摘要；已發布版本不含此欄位。 */ recipes?: Array<{ id: string; name: string; description: string }>;
+  /** 發布預覽時在沙盒內執行的準備與檢查指令結果；已發布版本不含此欄位。 */ checks?: BlueprintCheck[];
+}
+/** 發布前試建的單項檢查結果。 */
+export interface BlueprintCheck {
+  /** 指令代號。 */ id: string;
+  /** 顯示名稱。 */ name: string;
+  /** passed 通過、failed 失敗、unavailable 執行環境沒有所需程式（未執行）、skipped 未執行。 */ status: 'passed' | 'failed' | 'unavailable' | 'skipped';
+  /** 花費時間（毫秒）。 */ durationMs: number;
+  /** 未通過時的說明。 */ detail: string;
 }
 /** studio 規則代號，與 packages/studio-kit 的 RuleId 一致。 */
 export type RuleId = 'lock' | 'sync' | 'required' | 'naming' | 'headers' | 'content' | 'boundaries' | 'fixed' | 'tsx-duplicate-ui' | 'vue-duplicate-ui';
@@ -107,7 +116,7 @@ export interface OutdatedProject {
 export interface UpgradeFileChange {
   /** 專案相對路徑。 */ path: string;
   /** 新增、更新或移除。 */ action: 'create' | 'update' | 'remove';
-  /** 種類：studio 工具、規範、功能範本、規範鎖定或 AI 規則同步目標。 */ kind: 'studio' | 'conventions' | 'recipe' | 'lock' | 'sync';
+  /** 種類：studio 工具、規範、功能範本、規範鎖定、AI 規則同步目標或藍圖固定檔。 */ kind: 'studio' | 'conventions' | 'recipe' | 'lock' | 'sync' | 'fixed';
   /** 新內容的雜湊；移除與規範鎖定（含時間戳記）為 null。 */ sha256: string | null;
 }
 /** studio upgrade 的報告，只列畫面用到的欄位。 */

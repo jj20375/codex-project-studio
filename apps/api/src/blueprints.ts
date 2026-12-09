@@ -107,8 +107,17 @@ export function expandProjectName({ text, name }: { text: string; name: string }
   return text.replaceAll('{{projectName.pascal}}', pascal).replaceAll('{{projectName}}', name);
 }
 
-/** 發布前試建：把基礎骨架與所有模組的來源檔交給 runner 在暫存資料夾完整建置（含 studio 驗證與範本檢查），任何失敗都不可發布。 @param release 藍圖草稿或已發布內容。 @returns 試建得到的功能範本。 */
-export async function verifyRelease(release: BlueprintRelease) {
+/** 試建的單項檢查結果，由 runner 回報。 */
+export interface BlueprintCheck {
+  /** 指令代號。 */ id: string;
+  /** 顯示名稱。 */ name: string;
+  /** passed、failed、unavailable（執行環境沒有所需程式）或 skipped。 */ status: 'passed' | 'failed' | 'unavailable' | 'skipped';
+  /** 花費時間（毫秒）。 */ durationMs: number;
+  /** 未通過時的說明。 */ detail: string;
+}
+
+/** 發布前試建：把基礎骨架與所有模組的來源檔交給 runner 在暫存資料夾完整建置（含 studio 驗證與範本檢查），commands 為 true 時再於沙盒內安裝相依套件並執行規範的檢查指令（建置、測試、型別檢查）；任何失敗都不可發布。 @param input 藍圖草稿或已發布內容，以及是否執行檢查指令。 @returns 試建得到的功能範本與檢查結果。 */
+export async function verifyRelease({ release, commands }: { release: BlueprintRelease; commands: boolean }) {
   const source = new Map(release.files.map(file => [file.path, file.text]));
   const paths = [...new Set([...release.manifest.files, ...Object.values(release.manifest.modules).flatMap(module => module.files)])];
   const files = paths.map(path => {
@@ -118,26 +127,36 @@ export async function verifyRelease(release: BlueprintRelease) {
     return { path, text: expandProjectName({ text, name: 'sample-project' }) };
   });
   try {
-    return await rpc<{ recipes: Array<{ id: string; name: string; description: string }> }>({ method: 'runner/verifyBlueprint', params: { files } });
+    return await rpc<{ recipes: Array<{ id: string; name: string; description: string }>; checks: BlueprintCheck[] }>({
+      method: 'runner/verifyBlueprint', params: { files, commands, setup: release.manifest.verify?.setup ?? [] },
+    });
   } catch (error) {
     throw new BadRequestException(error instanceof Error ? error.message : '藍圖建置失敗，請確認藍圖內容');
   }
 }
 
-/** 預覽草稿：讀取範本資料夾、試建並回傳版本摘要與可用的功能範本；不寫入任何資料。 @param id 範本識別碼。 @returns 版本摘要與功能範本清單。 */
+/** 完整試建通過的時效（毫秒）：期間內以相同內容發布不重跑檢查指令。 */
+const verifiedTtlMs = 6 * 60 * 60_000;
+/** 完整試建通過的草稿：鍵為「範本識別碼:內容雜湊」，值為通過時間；只存在記憶體，API 重啟後發布會重新完整試建。 */
+const verifiedDrafts = new Map<string, number>();
+
+/** 預覽草稿：讀取範本資料夾、完整試建（含檢查指令）並回傳版本摘要、可用的功能範本與檢查結果；不寫入任何資料，通過時記下內容雜湊供發布使用。 @param id 範本識別碼。 @returns 版本摘要、功能範本清單與檢查結果。 */
 export async function previewBlueprint(id: string) {
   const release = await readBlueprintDraft(id);
-  const { recipes } = await verifyRelease(release);
-  return { ...describeBlueprint(release), recipes: recipes.map(({ id, name, description }) => ({ id, name, description })) };
+  const { recipes, checks } = await verifyRelease({ release, commands: true });
+  verifiedDrafts.set(`${id}:${release.digest}`, Date.now());
+  return { ...describeBlueprint(release), recipes: recipes.map(({ id, name, description }) => ({ id, name, description })), checks: checks ?? [] };
 }
 
 function releasesDirectory(id: string) { return resolve(config.DATA_DIR, 'blueprints', id); }
 
-/** 僅保存使用者預覽過的內容，並拒絕覆蓋已發布的版本編號。 */
+/** 僅保存使用者預覽過的內容，並拒絕覆蓋已發布的版本編號；發布前一定再試建一次。 */
 export async function publishBlueprint({ id, digest }: { id: string; digest: string }) {
   const release = await readBlueprintDraft(id);
   if (release.digest !== digest) throw new ConflictException('藍圖內容已變更，請重新預覽後發布');
-  await verifyRelease(release);
+  // 同一份內容剛完整試建通過時只重跑結構檢查（數秒），否則（例如 API 重啟過）重新完整試建
+  const verifiedAt = verifiedDrafts.get(`${id}:${digest}`);
+  await verifyRelease({ release, commands: verifiedAt === undefined || Date.now() - verifiedAt > verifiedTtlMs });
   const directory = releasesDirectory(id);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporary = resolve(directory, randomUUID() + '.tmp');

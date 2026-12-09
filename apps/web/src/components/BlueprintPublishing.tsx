@@ -2,10 +2,18 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import useSWR from 'swr';
-import { api, type BlueprintVersion, type OutdatedProject, type UpgradeResult } from './api';
+import { api, type BlueprintCheck, type BlueprintVersion, type OutdatedProject, type UpgradeResult } from './api';
 import { sessionPath } from './routes';
 import { outdatedForTemplate, previewKey, publishNotice } from './updateHints';
 import { describeSummary, summarizePreview } from './upgradeView';
+
+/** 試建檢查狀態的顯示文字。 */
+const checkLabels: Record<BlueprintCheck['status'], string> = { passed: '通過', failed: '失敗', unavailable: '未執行（執行環境沒有所需程式）', skipped: '未執行' };
+
+/** 以秒顯示花費時間。 @param ms 毫秒。 @returns 例如「12 秒」。 */
+function seconds(ms: number): string {
+  return `${Math.max(1, Math.round(ms / 1000))} 秒`;
+}
 
 /** 在既有範本設定畫面發布不可變的架構版本。 */
 export default function BlueprintPublishing({ templateId }: { /** 已儲存的範本識別碼。 */ templateId: string }) {
@@ -22,6 +30,8 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
   const [error, setError] = useState('');
   /** 預覽或發布時避免重複操作。 */
   const [busy, setBusy] = useState(false);
+  /** 正在試建（預覽或發布）時的說明；試建會安裝套件並建置、測試，需要數分鐘。 */
+  const [running, setRunning] = useState('');
   /** 批次預覽的結果：每個落後專案與目標版本一筆（鍵見 previewKey），成功為摘要文字，失敗為錯誤訊息；只預覽，不寫入任何專案。 */
   const [batch, setBatch] = useState<Record<string, { text: string; failed: boolean }>>({});
   /** 批次預覽進行中的進度，例如 2 / 5；未進行時為空字串。 */
@@ -51,6 +61,7 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
     setError('');
     setNotice('');
     setBusy(true);
+    setRunning(publish ? '發布中：再次試建確認，通常數秒；若預覽已過期會重新完整試建。' : '試建中：在沙盒內安裝套件並執行建置、測試與型別檢查，可能需要數分鐘，請勿關閉頁面。');
     try {
       if (publish && draft) {
         await api(path, { method: 'POST', body: JSON.stringify({ digest: draft.digest }) });
@@ -63,12 +74,12 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
         setDraft(await api<BlueprintVersion>(path + '/draft'));
       }
     } catch (error) { setError(error instanceof Error ? error.message : '無法處理藍圖'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setRunning(''); }
   }
 
   return <fieldset className="capability-group">
     <legend>架構藍圖</legend>
-    <p className="form-hint">從已儲存的範本資料夾讀取 <code>architecture.blueprint.json</code>。每個版本發布後可重複使用。發布前會在暫存環境試建並執行檢查，失敗時不能發布。</p>
+    <p className="form-hint">從已儲存的範本資料夾讀取 <code>architecture.blueprint.json</code>。每個版本發布後可重複使用。發布前會在暫存環境試建：先檢查規範，再於沙盒內安裝套件並執行藍圖宣告的建置、測試與型別檢查，任一項失敗都不能發布。</p>
     {versions?.length ? <p>已發布版本 {versions.map(version => version.version).join('、')}</p> : null}
     {loadError && <p role="alert">{loadError.message}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -78,6 +89,7 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
       <button type="button" className="text-button" disabled={busy} onClick={() => void previewAll()}>{progress ? `預覽中 ${progress}…` : '預覽全部'}</button>
       <p className="form-hint">預覽只列出各專案升級會變更的內容，不會寫入任何專案；要升級請開啟各專案的「架構藍圖」確認。</p></div>}
     <button type="button" className="text-button" disabled={busy} onClick={() => void submit(false)}>預覽待發布藍圖</button>
+    {running && <p className="form-hint" role="status">{running}</p>}
     {draft && <div>
       <p>版本 {draft.version}，{draft.files.length} 個骨架檔案，{draft.recipes?.length ?? 0} 個功能範本</p>
       <details open><summary>骨架檔案</summary><ul>{draft.files.map(file => <li key={file}><code>{file}</code></li>)}</ul></details>
@@ -87,6 +99,11 @@ export default function BlueprintPublishing({ templateId }: { /** 已儲存的�
       </details>)}
       {!!draft.recipes?.length && <details open><summary>功能範本（{draft.recipes.length} 個）</summary>
         <ul>{draft.recipes.map(recipe => <li key={recipe.id}><code>{recipe.id}</code> {recipe.name}：{recipe.description}</li>)}</ul>
+      </details>}
+      {!!draft.checks?.length && <details open><summary>試建檢查（{draft.checks.filter(check => check.status === 'passed').length} / {draft.checks.length} 通過）</summary>
+        <ul aria-label="試建檢查">{draft.checks.map(check => <li key={check.id}>{check.name}：{checkLabels[check.status]}{check.status === 'passed' ? `（${seconds(check.durationMs)}）` : ''}
+          {check.detail && check.status !== 'passed' && <div className="form-hint">{check.detail}</div>}</li>)}</ul>
+        {draft.checks.some(check => check.status === 'unavailable') && <p className="form-hint" role="status">有檢查因執行環境缺少程式而未執行，發布前請確認這些項目已在其他環境驗證。</p>}
       </details>}
       <button type="button" className="primary-button" disabled={busy || versions?.some(version => version.version === draft.version)} onClick={() => void submit(true)}>確認發布 {draft.version}</button>
     </div>}

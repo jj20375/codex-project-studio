@@ -99,27 +99,30 @@ export function diffRecipes({ project, source }: { project: ReadonlyMap<string, 
 }
 
 /**
- * 計算升級後的 lock：規範與範本依新內容雜湊；仍為固定檔的路徑沿用舊 lock 的雜湊（不替先前被竄改的固定檔核准），新加入的固定檔以 readFixed 取得的專案目前內容鎖定。
- * @param input 新規範原文、新範本（專案相對路徑 → 文字）、新規範的 fixed、舊 lock、讀取新固定檔的函式（不存在或無法核對回傳 null）、工具版本與時間。
+ * 計算升級後的 lock：規範與範本依新內容雜湊；由來源寫入（新增或更新）的固定檔依寫入內容鎖定；其餘仍為固定檔的路徑沿用舊 lock 的雜湊（不替先前被竄改的固定檔核准），新加入的固定檔以 readFixed 取得的專案目前內容鎖定。
+ * @param input 新規範原文、新範本（專案相對路徑 → 文字）、新規範的 fixed、舊 lock、由來源寫入的固定檔（路徑 → 寫入後內容）、讀取新固定檔的函式（不存在或無法核對回傳 null）、工具版本與時間。
  * @returns lock、以目前內容鎖定的新固定檔、未能鎖定的新固定檔（皆排序）。
  */
-export function upgradeLock({ conventionsText, recipeTexts, fixed, previous, readFixed, tool, now }: {
+export function upgradeLock({ conventionsText, recipeTexts, fixed, previous, written = {}, readFixed, tool, now }: {
   conventionsText: string; recipeTexts: Readonly<Record<string, string>>; fixed: readonly string[]; previous: Lock;
-  readFixed: (path: string) => string | null; tool: string; now: Date;
+  written?: Readonly<Record<string, string>>; readFixed: (path: string) => string | null; tool: string; now: Date;
 }): { lock: Lock; newlyLocked: string[]; missing: string[] } {
   /** 以項目清單再轉成物件，避免路徑為 __proto__ 時直接指派改寫原型。 */
   const fixedEntries: Array<[string, string]> = [];
+  const newlyLocked: string[] = [];
   const missing: string[] = [];
-  for (const path of fixed.filter(item => !Object.hasOwn(previous.fixed, item))) {
+  for (const path of fixed) {
+    if (Object.hasOwn(written, path)) { fixedEntries.push([path, written[path]]); continue; }
+    if (Object.hasOwn(previous.fixed, path)) continue;
     const text = readFixed(path);
     if (text === null) missing.push(path);
-    else fixedEntries.push([path, text]);
+    else { fixedEntries.push([path, text]); newlyLocked.push(path); }
   }
   const fixedTexts: Record<string, string> = Object.fromEntries(fixedEntries);
   const lock = createLock({ conventionsText, fixedTexts, recipeTexts, tool, now });
-  const kept = fixed.filter(path => Object.hasOwn(previous.fixed, path)).map(path => [path, previous.fixed[path]] as const);
+  const kept = fixed.filter(path => !Object.hasOwn(written, path) && Object.hasOwn(previous.fixed, path)).map(path => [path, previous.fixed[path]] as const);
   lock.fixed = Object.fromEntries([...Object.entries(lock.fixed), ...kept].sort(([a], [b]) => byPath(a, b)));
-  return { lock, newlyLocked: Object.keys(fixedTexts).sort(), missing: missing.sort() };
+  return { lock, newlyLocked: newlyLocked.sort(), missing: missing.sort() };
 }
 
 /** 兩份 lock 除 lockedAt 外是否相同；相同時升級不改寫 lock，維持冪等。 @param input 兩份 lock。 @returns 是否相同。 */

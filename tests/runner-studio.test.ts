@@ -12,6 +12,9 @@ import { checkProject, runNew } from '../apps/runner/src/project-studio';
 import { parseJson, runSafe, runStudio, SafeError, studioBinary, studioEnv } from '../apps/runner/src/studio-runner';
 import { buildTestStudio, readTree, tempWorkspace, type TreeFile } from './blueprint-test-utils';
 
+/** 沙盒執行的替身：這裡的試建不要求檢查指令，不應被呼叫。 */
+const passingExec = async () => ({ exitCode: 0, stdout: '', stderr: '' });
+
 /** 範本來源資料夾。 */
 const source = 'tests/fixtures/studio-kit/nest-recipes';
 /** 建案時由 runner 產生、不可由藍圖提供的檔案。 */
@@ -87,11 +90,11 @@ test('verifyBlueprint：成功回傳範本；範本缺檔則失敗；都不留�
   /** 目前 os.tmpdir() 內的試建暫存資料夾。 */
   const leftovers = async () => (await readdir(tmpdir())).filter(name => name.startsWith('blueprint-verify-'));
   const before = await leftovers();
-  const good = await verifyBlueprint({ value: { files: await template() } });
+  const good = await verifyBlueprint({ value: { files: await template() }, exec: passingExec });
   const ids = good.recipes.map(recipe => recipe.id);
   assert.ok(ids.includes('api-module') && ids.includes('ui-component'), ids.join());
   const broken = (await template()).filter(file => file.path !== '.studio/recipes/api-module/controller.ts.tpl');
-  await assert.rejects(verifyBlueprint({ value: { files: broken } }), (error: unknown) => {
+  await assert.rejects(verifyBlueprint({ value: { files: broken }, exec: passingExec }), (error: unknown) => {
     assert.ok(error instanceof SafeError);
     assert.ok(!error.message.includes(tmpdir()), error.message);
     return true;
@@ -224,7 +227,7 @@ test('astro-nestjs 藍圖：試建成功並提供兩個範本，建案後驗收�
   const paths = files.map(file => file.path);
   for (const reserved of ['.studio/lock.json', '.studio/studio.mjs']) assert.ok(!paths.some(path => path === reserved || path.startsWith('.studio/hooks/')), reserved);
   for (const required of ['.gitattributes', '.studio/conventions.json', 'apps/api/src/app.module.ts']) assert.ok(paths.includes(required), required);
-  const { recipes } = await verifyBlueprint({ value: { files } });
+  const { recipes } = await verifyBlueprint({ value: { files }, exec: passingExec });
   assert.deepEqual(recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
   const { project, sessionId } = await createBlueprintProject();
   const report = await check(sessionId);
@@ -330,7 +333,7 @@ test('aspnet-astro-vue 藍圖：試建成功並提供兩個範本，C# 命名空
   assert.match(text('apps/api/Api/Infrastructure/Persistence/AppDbContext.cs'), /Conventions\.Add\(_ => new SnakeCaseNamingConvention\(\)\)/);
   const fixed = (JSON.parse(text('.studio/conventions.json')) as { fixed: string[] }).fixed;
   for (const path of ['apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs', 'apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs', 'apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs']) assert.ok(fixed.includes(path), path);
-  const { recipes } = await verifyBlueprint({ value: { files } });
+  const { recipes } = await verifyBlueprint({ value: { files }, exec: passingExec });
   assert.deepEqual(recipes.map(recipe => recipe.id).sort(), ['api-module', 'ui-component']);
   const { sessionId } = await createBlueprintProject(aspnetBlueprint);
   const report = await check(sessionId);

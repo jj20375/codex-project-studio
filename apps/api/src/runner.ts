@@ -5,13 +5,14 @@ import { config } from './config';
 /** 一般 runner 方法的逾時（毫秒）。 */
 const defaultTimeoutMs = 65_000;
 /** 各專案方法的逾時（毫秒）：必須大於 runner 內部步驟逾時的總和，否則 API 先放棄、釋放鎖與刪除 session，runner 卻仍在寫入。
- * runner/createProject、runner/verifyBlueprint：git init 30 秒 + lock、sync、check 各 120 秒 = 390 秒，另加範本檢查（≤ 60 秒）並留餘裕，取 480 秒。
+ * runner/createProject：git init 30 秒 + lock、sync、check 各 120 秒 = 390 秒，另加範本檢查（≤ 60 秒）並留餘裕，取 480 秒。
+ * runner/verifyBlueprint：同上 450 秒，再加沙盒內準備與檢查指令的總時限 35 分鐘（apps/runner/src/blueprint-commands.ts 的 commandsBudgetMs），加餘裕取 45 分鐘。
  * runner/projectNew：new --list 60 秒 + 預覽 60 秒 + 套用（--yes）120 秒 = 240 秒，加餘裕取 300 秒。
  * runner/projectUpgrade：預覽 120 秒 + 套用 180 秒（含完整檢查）= 300 秒，加餘裕取 360 秒。
  * 其餘方法維持 65 秒（含 runner/projectCheck、runner/projectRecipes，各為單次 studio 執行，上限 60 秒）。 */
 const methodTimeoutMs: Readonly<Record<string, number>> = {
   'runner/createProject': 480_000,
-  'runner/verifyBlueprint': 480_000,
+  'runner/verifyBlueprint': 2_700_000,
   'runner/projectNew': 300_000,
   'runner/projectUpgrade': 360_000,
 };

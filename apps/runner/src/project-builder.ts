@@ -1,8 +1,9 @@
-/** @file 建立與試建藍圖專案：只接受已驗證的檔案清單，在暫存資料夾內寫檔並以映像內的 studio 完成 lock、sync、check，成功後才改名為正式專案；錯誤訊息不含路徑。 */
+/** @file 建立與試建藍圖專案：只接受已驗證的檔案清單，在暫存資料夾內寫檔並以映像內的 studio 完成 lock、sync、check，成功後才改名為正式專案；試建可再於 Codex 沙盒內執行藍圖的準備與檢查指令。錯誤訊息不含路徑。 */
 import { copyFile, constants, lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
+import { assertChecksPassed, declaredCommands, runBlueprintCommands, type CheckResult, type SandboxExec } from './blueprint-commands.js';
 import { parseJson, runSafe, runStudio, SafeError, studioBinary, type RunResult } from './studio-runner.js';
 
 /** 藍圖檔案總大小上限（位元組）。 */
@@ -55,8 +56,12 @@ export const filesSchema = z.array(blueprintFileSchema)
 
 /** 建案輸入：session 識別碼與檔案清單。 */
 export const createInputSchema = z.object({ sessionId: z.uuid(), files: filesSchema }).strict();
-/** 試建輸入：只有檔案清單。 */
-export const verifyInputSchema = z.object({ files: filesSchema }).strict();
+/** 試建輸入：檔案清單；commands 為 true 時另在沙盒內執行 setup（藍圖宣告的準備指令，例如安裝套件）與規範的檢查指令。 */
+export const verifyInputSchema = z.object({
+  files: filesSchema,
+  commands: z.boolean().default(false),
+  setup: z.array(z.string().min(1).max(500)).max(8).default([]),
+}).strict();
 
 /** 試建成功時回報的範本摘要。 */
 export interface RecipeEntry {
@@ -124,11 +129,13 @@ export async function createProject({ workspace, value }: { workspace: string; v
   } finally { await rm(staging, { recursive: true, force: true }); }
 }
 
-/** 發布前試建：在系統暫存資料夾走完整建置，再執行 new --list --json，範本有錯誤視為失敗；最後一律刪除暫存。 @param input 未驗證的輸入。 @returns 範本清單。 */
-export async function verifyBlueprint({ value }: { value: unknown }): Promise<{ recipes: RecipeEntry[] }> {
-  const { files } = verifyInputSchema.parse(value);
-  const dir = await mkdtemp(resolve(tmpdir(), 'blueprint-verify-'));
+/** 發布前試建：在系統暫存資料夾走完整建置，再執行 new --list --json，範本有錯誤視為失敗；要求完整檢查時再於沙盒內執行準備與檢查指令，任一項失敗視為失敗；最後一律刪除暫存。 @param input 未驗證的輸入與沙盒執行函式。 @returns 範本清單與檢查結果（未要求完整檢查時為空陣列）。 */
+export async function verifyBlueprint({ value, exec }: { value: unknown; exec: SandboxExec }): Promise<{ recipes: RecipeEntry[]; checks: CheckResult[] }> {
+  const { files, commands, setup } = verifyInputSchema.parse(value);
+  const root = await mkdtemp(resolve(tmpdir(), 'blueprint-verify-'));
+  const dir = resolve(root, 'project');
   try {
+    await mkdir(dir);
     await buildProject({ dir, files });
     const result = await runStudio({ root: dir, args: ['new', '--list', '--json'] });
     const list = parseJson<{ recipes?: RecipeEntry[]; errors?: Array<{ path: string; message: string }> }>(result.stdout);
@@ -137,6 +144,10 @@ export async function verifyBlueprint({ value }: { value: unknown }): Promise<{ 
       const detail = list.errors.map(error => `${error.path}：${error.message}`).join('；') || '範本清單無法讀取';
       throw new SafeError(`藍圖建置失敗（範本檢查）：${await summarize({ result: { ...result, stdout: detail }, dir })}`);
     }
-    return { recipes: list.recipes };
-  } finally { await rm(dir, { recursive: true, force: true }); }
+    if (!commands) return { recipes: list.recipes, checks: [] };
+    const conventions = files.find(file => file.path === '.studio/conventions.json')?.text;
+    const checks = await runBlueprintCommands({ root, setup, commands: declaredCommands(conventions), exec });
+    assertChecksPassed(checks);
+    return { recipes: list.recipes, checks };
+  } finally { await rm(root, { recursive: true, force: true }); }
 }

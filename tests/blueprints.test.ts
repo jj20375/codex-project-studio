@@ -9,6 +9,9 @@ import { z } from 'zod';
 import { LocalFiles } from '../scripts/local-files/store.mjs';
 import { buildTestStudio } from './blueprint-test-utils';
 
+/** 沙盒執行的替身：一律成功，讓試建的檢查指令都視為通過（實際沙盒行為在 runner-blueprint-commands.test.ts 驗證）。 */
+const passingExec = async () => ({ exitCode: 0, stdout: '', stderr: '' });
+
 /** 範例藍圖資料夾。 */
 const sample = 'blueprints/astro-nestjs';
 /** 所有測試共用的暫存根目錄（API 資料、工作區、本機檔案服務狀態都在這裡）。 */
@@ -73,7 +76,7 @@ async function fixture(context: TestContext): Promise<Fixture> {
     try {
       if (address.startsWith(api.config.LOCAL_FILES_URL)) return Response.json(await host.handle(request.method, request.input));
       if (address === api.config.RUNNER_URL + '/rpc') {
-        if (request.method === 'runner/verifyBlueprint') return Response.json(await api.runner.verifyBlueprint({ value: request.params }));
+        if (request.method === 'runner/verifyBlueprint') return Response.json(await api.runner.verifyBlueprint({ value: request.params, exec: passingExec }));
         if (request.method === 'runner/createProject') return Response.json(await api.runner.createProject({ workspace: temp, value: request.params }));
       }
     } catch (error) {

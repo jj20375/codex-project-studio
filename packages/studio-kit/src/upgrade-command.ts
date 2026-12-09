@@ -1,4 +1,4 @@
-/** @file studio upgrade 子指令：確認執行中的是打包後的 studio.mjs、專案 .studio 已核准、來源合法後，算出 .studio 與 sync 目標的變更清單；加 --yes 時以單一 applyPlan 寫入、補上 hook 設定並完整檢查（不執行外部指令）。只寫入 .studio 與 sync 管理的檔案，訊息只含相對路徑。 */
+/** @file studio upgrade 子指令：確認執行中的是打包後的 studio.mjs、專案 .studio 已核准、來源合法後，算出 .studio、sync 目標與來源提供的固定檔的變更清單；加 --yes 時以單一 applyPlan 寫入、補上 hook 設定並完整檢查（不執行外部指令）。只寫入 .studio、sync 管理的檔案與新規範宣告且由來源提供的固定檔，訊息只含相對路徑。 */
 import { lstatSync, readFileSync, rmdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { applyPlan } from './apply';
@@ -13,8 +13,8 @@ import { buildReport } from './report';
 import { finishSync, flagMissingExecBit } from './sync-command';
 import { planSync } from './sync';
 import { emptyUpgradeReport, exitCodeOfUpgrade, exitCodeOfUpgradeCheck, formatUpgradeText, type UpgradeFileChange, type UpgradeReport } from './upgrade-report';
-import { binaryVersion, canonicalJson, compareVersions, diffRecipes, isJsonObject, mergeConventions, sameLock, studioBinaryPath, unsafeKeyErrors, upgradeLock, upgradePathErrors } from './upgrade';
-import { readRecipeTree, readUpgradeSource, sourceDigest } from './upgrade-source';
+import { binaryVersion, canonicalJson, caseDuplicates, compareVersions, diffRecipes, isJsonObject, mergeConventions, sameLock, studioBinaryPath, unsafeKeyErrors, upgradeLock, upgradePathErrors } from './upgrade';
+import { isFixedSourcePath, readRecipeTree, readUpgradeSource, sourceDigest } from './upgrade-source';
 import { parseConventions, parseLock, type ConfigError } from './validation';
 import { toolVersion } from './version';
 
@@ -43,11 +43,15 @@ function parseRawJson(text: string): unknown {
   }
 }
 
-/** 驗證升級將寫入的所有路徑：.studio/ 底下的路徑須通過 upgradePathErrors（相對路徑、安全字元、不含 .git 開頭、不可只差大小寫）；其餘只允許 sync 管理的固定檔案。包含在新增、修改與刪除中，任何一條不合法就整體拒絕。注意：只差大小寫的改名（刪除 Foo.json、新增 foo.json）因此被保守地拒絕。 @param input 所有新增、修改與刪除的專案相對路徑。 @returns 錯誤；空陣列代表全部安全。 */
-export function upgradeWriteErrors({ paths }: { paths: readonly string[] }): ConfigError[] {
+/** 驗證升級將寫入的所有路徑：.studio/ 底下的路徑須通過 upgradePathErrors（相對路徑、安全字元、不含 .git 開頭、不可只差大小寫）；其餘只允許 sync 管理的固定檔案，以及 fixed 列出的固定檔（須通過 isFixedSourcePath）。包含在新增、修改與刪除中，任何一條不合法就整體拒絕；所有路徑之間也不可只差大小寫。 @param input 專案相對路徑清單與允許寫入的固定檔。 @returns 錯誤；空陣列代表全部安全。 */
+export function upgradeWriteErrors({ paths, fixed = [] }: { paths: readonly string[]; fixed?: readonly string[] }): ConfigError[] {
   const inside = paths.filter(path => path.startsWith(`${studioDirectory}/`));
   const outside = paths.filter(path => !path.startsWith(`${studioDirectory}/`) && !syncManagedPaths.includes(path));
-  return [...upgradePathErrors({ paths: inside }), ...outside.map(path => ({ path, message: '升級不可寫入此路徑' }))];
+  const outsideErrors = outside.filter(path => !fixed.includes(path) || !isFixedSourcePath(path)).map(path => ({ path, message: '升級不可寫入此路徑' }));
+  const duplicates = caseDuplicates({ paths: [...inside, ...paths.filter(path => !path.startsWith(`${studioDirectory}/`))] })
+    .filter(path => !inside.includes(path))
+    .map(path => ({ path, message: '此路徑與其他檔案只差大小寫，不分大小寫的檔案系統上會互相覆蓋' }));
+  return [...upgradePathErrors({ paths: inside }), ...outsideErrors, ...duplicates];
 }
 
 /** 刪除範本檔後，往上移除 .studio/recipes 底下變空的資料夾；非空或失敗即停止，不影響結果。 @param input 專案根目錄與已刪除的檔案路徑。 */
@@ -83,6 +87,39 @@ function fixedState({ root, path }: { root: string; path: string }): FixedState 
 /** 專案內存在、但不是一般檔案的 .studio 檔案；不存在不算（缺少 lock 由核准檢查說明）。 @param input 專案根目錄與專案相對路徑。 @returns 是否存在但不是一般檔案。 */
 function existsButNotRegular({ root, path }: { root: string; path: string }): boolean {
   try { return !lstatSync(join(root, path)).isFile(); } catch { return false; }
+}
+
+/** 固定檔的寫入計畫。 */
+interface FixedPlan {
+  /** 專案沒有、由來源新增的固定檔。 */ create: Array<{ path: string; text: string }>;
+  /** 未被改動、更新為來源內容的固定檔。 */ edits: Array<{ path: string; before: string; after: string }>;
+  /** 寫入後內容（含內容已相同、只需以來源內容鎖定的固定檔），交給 upgradeLock。 */ written: Record<string, string>;
+  /** 拒絕原因；非空時整體不寫入。 */ errors: ConfigError[];
+}
+
+/** 規劃來源提供的固定檔：只處理新規範 fixed 宣告、來源有提供內容且通過 isFixedSourcePath 的路徑。專案沒有該檔就新增；內容已相同只需鎖定；舊 lock 有紀錄且專案內容與之相符就更新；被改動過、原本不是固定檔的同名檔案、連結、過大、二進位或不是一般檔案一律拒絕。 @param input 專案根目錄、新規範的 fixed、來源固定檔與舊 lock 的固定檔雜湊。 @returns 寫入計畫。 */
+function planFixedFiles({ root, conventionsFixed, source, previous }: {
+  root: string; conventionsFixed: readonly string[]; source: ReadonlyMap<string, string>; previous: Readonly<Record<string, string>>;
+}): FixedPlan {
+  const plan: FixedPlan = { create: [], edits: [], written: {}, errors: [] };
+  /** 以 defineProperty 加入，避免路徑為 __proto__ 時改寫原型。 */
+  const write = (path: string, text: string) => Object.defineProperty(plan.written, path, { value: text, enumerable: true, writable: true, configurable: true });
+  for (const path of conventionsFixed) {
+    const text = source.get(path);
+    if (text === undefined || !isFixedSourcePath(path)) continue;
+    let info;
+    try { info = lstatSync(join(root, path)); } catch { info = null; }
+    if (info && !info.isFile() && !info.isSymbolicLink()) { plan.errors.push({ path, message: '專案的此路徑不是一般檔案，無法寫入藍圖固定檔；請先處理後再升級' }); continue; }
+    const state = fixedState({ root, path });
+    if ('unusable' in state) { plan.errors.push({ path, message: `藍圖固定檔無法寫入（${state.unusable}）；請先處理後再升級` }); continue; }
+    if ('missing' in state) { plan.create.push({ path, text }); write(path, text); continue; }
+    if (state.text === text) { write(path, text); continue; }
+    if (!Object.hasOwn(previous, path)) { plan.errors.push({ path, message: '專案已有同名檔案，內容與藍圖固定檔不同；請先改名或移除後再升級' }); continue; }
+    if (hashText(state.text) !== previous[path]) { plan.errors.push({ path, message: '固定檔已被修改（與 lock 不符），無法更新為新版；請先還原後再升級' }); continue; }
+    plan.edits.push({ path, before: state.text, after: text });
+    write(path, text);
+  }
+  return plan;
 }
 
 /** 執行 studio upgrade 的主要流程；讀取、規劃與寫入後檢查的非預期例外由呼叫端處理。 @param input 專案根目錄、參數、輸入輸出、輸出函式與寫入完成的回報函式。 @returns 結束碼。 */
@@ -162,7 +199,9 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
   if (projectRecipes.errors.length) return fail(projectRecipes.errors, { from, to });
   const recipes = diffRecipes({ project: projectRecipes.files, source: source.recipes });
   const conventionsChanged = canonicalJson(projectRaw) !== canonicalJson(merged.value);
-  const governanceChanged = conventionsChanged || recipes.create.length > 0 || recipes.edits.length > 0 || recipes.remove.length > 0;
+  /** 來源固定檔與專案目前內容不同（含專案沒有）；只用於版本閘門，實際寫入由第 10 步判斷。 */
+  const fixedChanged = conventions.fixed.some(path => source.fixed.has(path) && readRegularFile({ root, path }) !== source.fixed.get(path));
+  const governanceChanged = conventionsChanged || fixedChanged || recipes.create.length > 0 || recipes.edits.length > 0 || recipes.remove.length > 0;
 
   // 7. 版本閘門。
   if (!options.allowDowngrade) {
@@ -198,7 +237,11 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
   });
   if (sync) flagMissingExecBit({ root, plan: sync });
 
-  // 10. lock：以實際會寫入磁碟的規範文字計算（規範語意沒變就保留專案原文）；仍為固定檔的路徑沿用舊雜湊。
+  // 10. 固定檔：來源提供內容的固定檔屬於藍圖，專案沒有就新增；專案的內容與舊 lock 相符（未被改動）就更新成新版；被改動過或原本不是固定檔的同名檔案一律拒絕，不覆蓋專案內容。
+  const fixedPlan = planFixedFiles({ root, conventionsFixed: conventions.fixed, source: source.fixed, previous: previousLock.fixed });
+  if (fixedPlan.errors.length) return fail(fixedPlan.errors, { from, to });
+
+  // 11. lock：以實際會寫入磁碟的規範文字計算（規範語意沒變就保留專案原文）；由來源寫入的固定檔依新內容鎖定，其餘仍為固定檔的路徑沿用舊雜湊。
   const conventionsText = conventionsChanged ? merged.text : projectText;
   /** 新加入的固定檔的讀取結果，用來分辨不存在與無法鎖定。 */
   const fixedStates = new Map<string, FixedState>();
@@ -207,6 +250,7 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
     recipeTexts: Object.fromEntries(source.recipes),
     fixed: conventions.fixed,
     previous: previousLock,
+    written: fixedPlan.written,
     readFixed: path => {
       const state = fixedState({ root, path });
       fixedStates.set(path, state);
@@ -229,25 +273,32 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
   const lockEdit: Array<{ path: string; before: string; after: string }> = [];
   if (!sameLock(locked.lock, previousLock)) lockEdit.push({ path: lockPath, before: previousLockText, after: `${JSON.stringify(locked.lock, null, 2)}\n` });
 
-  // 11. 組成清單與報告；寫入前驗證每一條路徑。
+  // 12. 組成清單與報告；寫入前驗證每一條路徑。
   const conventionsEdit = conventionsChanged ? [{ path: conventionsPath, before: projectText, after: merged.text }] : [];
-  const create = [...recipes.create, ...studioCreate, ...(sync?.create ?? [])];
-  const edits = [...conventionsEdit, ...recipes.edits, ...studioEdit, ...(sync?.edits ?? []), ...lockEdit];
+  const create = [...recipes.create, ...fixedPlan.create, ...studioCreate, ...(sync?.create ?? [])];
+  const edits = [...conventionsEdit, ...recipes.edits, ...fixedPlan.edits, ...studioEdit, ...(sync?.edits ?? []), ...lockEdit];
   const remove = recipes.remove;
-  const pathErrors = upgradeWriteErrors({ paths: [...create, ...edits, ...remove].map(item => item.path) });
+  const fixedWrites = Object.keys(fixedPlan.written);
+  const pathErrors = upgradeWriteErrors({ paths: [...create, ...edits, ...remove].map(item => item.path), fixed: fixedWrites });
   if (pathErrors.length) return fail(pathErrors, { from, to });
   // 預覽就要擋下經過符號連結的寫入目標（例如 .claude 是連結）：否則預覽顯示「新增」、確認套用時才被 applyPlan 拒絕
   const stateOf = parentState({ root });
   const linkedErrors = [...create, ...edits, ...remove].map(item => item.path).filter(path => stateOf(path) === 'linked')
     .map(path => ({ path, message: `${linkedParentReason}，無法寫入；請先處理該連結再升級` }));
   if (linkedErrors.length) return fail(linkedErrors, { from, to });
-  const kindOf = (path: string): UpgradeFileChange['kind'] => path === studioBinaryPath ? 'studio' : path === conventionsPath ? 'conventions' : path === lockPath ? 'lock' : path.startsWith(recipesDirectory) ? 'recipe' : 'sync';
+  const kindOf = (path: string): UpgradeFileChange['kind'] => path === studioBinaryPath ? 'studio' : path === conventionsPath ? 'conventions' : path === lockPath ? 'lock'
+    : path.startsWith(recipesDirectory) ? 'recipe' : fixedWrites.includes(path) ? 'fixed' : 'sync';
   const files: UpgradeFileChange[] = [
     ...create.map(file => ({ path: file.path, action: 'create' as const, kind: kindOf(file.path), sha256: hashText(file.text) })),
     ...edits.map(edit => ({ path: edit.path, action: 'update' as const, kind: kindOf(edit.path), sha256: edit.path === lockPath ? null : hashText(edit.after) })),
     ...remove.map(item => ({ path: item.path, action: 'remove' as const, kind: 'recipe' as const, sha256: null })),
   ].sort((a, b) => byPath(a.path, b.path));
-  const notes = [...merged.notes, ...lockNotes];
+  const notes = [
+    ...merged.notes,
+    ...fixedPlan.create.map(file => `新增藍圖固定檔 ${file.path}`),
+    ...fixedPlan.edits.map(edit => `藍圖固定檔 ${edit.path} 更新為新版內容`),
+    ...lockNotes,
+  ];
   if (projectParsed.value.sync !== undefined && conventions.sync === undefined) notes.push('來源沒有 sync：專案既有的 AI 規則文件、hook 與 core.hooksPath 會保留，但不再由 studio 管理與檢查');
   if (source.recipes.size === 0 && projectRecipes.files.size > 0) notes.push(`來源沒有 .studio/recipes，專案的 ${projectRecipes.files.size} 個範本檔案都會移除`);
   const report: UpgradeReport = {
@@ -261,7 +312,7 @@ function executeUpgrade({ root, options, io, emit, markWritten }: { root: string
   };
   if (!options.yes) return emit(report);
 
-  // 12. 寫入：單一 applyPlan，失敗全部還原。
+  // 13. 寫入：單一 applyPlan，失敗全部還原。
   const applied = applyPlan({ root, plan: { create, edits, remove } });
   if (!applied.ok) return emit({ ...report, errors: [{ path: '(寫入)', message: applied.message }] });
   /** 檔案已在磁碟上，之後即使後續步驟拋出例外，也要讓呼叫端能回報已寫入的內容。 */

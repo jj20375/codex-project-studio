@@ -8,7 +8,7 @@ export const ruleFieldLabels: Record<string, string> = {
   adapters: '選配檢查', sync: 'AI 規則同步', guidelines: '開發準則',
 };
 /** 檔案種類的中文名稱。 */
-export const fileKindLabels: Record<UpgradeFileChange['kind'], string> = { studio: 'studio 工具', conventions: '規範', recipe: '功能範本', lock: '規範鎖定', sync: 'AI 規則同步' };
+export const fileKindLabels: Record<UpgradeFileChange['kind'], string> = { studio: 'studio 工具', conventions: '規範', recipe: '功能範本', lock: '規範鎖定', sync: 'AI 規則同步', fixed: '藍圖固定檔' };
 
 /** 比較 X.Y.Z 版本，各段以數字比較（2.10.0 大於 2.9.0）；呼叫端須先確認格式。 @param input 左右兩個版本。 @returns 負數、0 或正數。 */
 export function compareVersions({ left, right }: { left: string; right: string }): number {

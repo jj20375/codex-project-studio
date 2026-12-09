@@ -10,6 +10,8 @@ import { resolve, extname } from 'node:path';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { cleanupProject, inspectProject, projectExists } from './project-cleanup.js';
+import type { SandboxExec, SandboxResult } from './blueprint-commands.js';
+import { codexEnv } from './codex-env.js';
 import { createProject, verifyBlueprint } from './project-builder.js';
 import { checkProject, listRecipes, runNew } from './project-studio.js';
 import { runUpgrade } from './project-upgrade.js';
@@ -56,7 +58,7 @@ const projectNewSchema = z.object({
 /** 執行專案方法並驗證參數。 @param input 方法名稱與未驗證的參數。 @returns 可序列化的結果。 */
 async function runProjectMethod({ method, params }: { method: string; params: unknown }): Promise<unknown> {
   if (method === 'runner/createProject') return createProject({ workspace, value: params });
-  if (method === 'runner/verifyBlueprint') return verifyBlueprint({ value: params });
+  if (method === 'runner/verifyBlueprint') return verifyBlueprint({ value: params, exec: sandboxExec });
   if (method === 'runner/projectNew') return runNew({ workspace, ...projectNewSchema.parse(params) });
   if (method === 'runner/projectUpgrade') return runUpgrade({ workspace, value: params });
   const { sessionId } = projectSessionSchema.parse(params);
@@ -74,13 +76,13 @@ function broadcast(event: unknown) {
   }
   for (const response of subscribers) response.write(`data: ${JSON.stringify(event)}\n\n`);
 }
-/** 呼叫 app-server 並處理相符回應與逾時。 @param request 方法及參數。 @returns 原始協定 result。 */
-function call({ method, params }: { method: string; params?: unknown }): Promise<unknown> {
+/** 呼叫 app-server 並處理相符回應與逾時。 @param request 方法、參數與逾時（預設 60 秒）。 @returns 原始協定 result。 */
+function call({ method, params, timeoutMs = 60_000 }: { method: string; params?: unknown; timeoutMs?: number }): Promise<unknown> {
   /** RPC id 在同一程序中保持唯一。 */
   const id = ++sequence;
   return new Promise((resolve, reject) => {
     /** 防止沒有回應的 RPC 永久佔住佇列。 */
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Codex RPC timeout: ${method}`)); }, 60_000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Codex RPC timeout: ${method}`)); }, timeoutMs);
     pending.set(id, { resolve, reject, timer });
     child?.stdin.write(JSON.stringify({ id, method, params: params ?? {} }) + '\n');
   });
@@ -90,7 +92,7 @@ function start() {
   if (ready) return ready;
   child = spawn(process.env.CODEX_BIN || 'codex', ['app-server', '--listen', 'stdio://', '-c', 'cli_auth_credentials_store="file"', '-c', 'sandbox_workspace_write.network_access=true'], {
     cwd: workspace,
-    env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, LANG: 'C.UTF-8', NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS },
+    env: codexEnv({ home, host: process.env }),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   /** stdout 每行為一則 JSON-RPC 訊息，stderr 不轉送避免曝露本機路徑與設定。 */
@@ -124,6 +126,24 @@ function start() {
     .then(result => { child?.stdin.write('{"method":"initialized"}\n'); return result; });
   return ready;
 }
+/** 沙盒輸出擷取上限（位元組）：只需要結尾判斷失敗原因。 */
+const sandboxOutputCap = 512 * 1024;
+
+/** 以 app-server 的 command/exec 在沙盒內執行試建指令：只能寫入指定資料夾、可連網下載套件；這不是對外開放的協定方法，只供 runner 內部的發布前試建使用。 @param input argv、工作目錄、可寫入資料夾、環境變數與逾時。 @returns 結束碼與輸出。 */
+const sandboxExec: SandboxExec = async ({ command, cwd, writableRoots, env, timeoutMs }) => {
+  await start();
+  const result = await call({
+    method: 'command/exec',
+    params: {
+      command, cwd, env, timeoutMs, outputBytesCap: sandboxOutputCap,
+      sandboxPolicy: { type: 'workspaceWrite', writableRoots, networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+    },
+    // 回應在程序結束後才送出；多留一分鐘給沙盒收尾
+    timeoutMs: timeoutMs + 60_000,
+  }) as Partial<SandboxResult>;
+  return { exitCode: typeof result.exitCode === 'number' ? result.exitCode : -1, stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
+};
+
 /** 子程序故障後清除等待，允許下一個請求啟動新程序。 @returns 無。 */
 function lost() {
   ready = undefined;

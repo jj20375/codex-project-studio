@@ -12,7 +12,7 @@ const indent = '    ';
 export interface UpgradeFileChange {
   /** 專案相對路徑。 */ path: string;
   /** 新增、更新或刪除。 */ action: 'create' | 'update' | 'remove';
-  /** 種類：studio 工具、規範、功能範本、規範鎖定或 AI 規則同步目標。 */ kind: 'studio' | 'conventions' | 'recipe' | 'lock' | 'sync';
+  /** 種類：studio 工具、規範、功能範本、規範鎖定、AI 規則同步目標或藍圖固定檔。 */ kind: 'studio' | 'conventions' | 'recipe' | 'lock' | 'sync' | 'fixed';
   /** 新內容的 hashText；刪除與 lock（含時間戳記，每次不同）為 null。 */ sha256: string | null;
 }
 
@@ -65,7 +65,7 @@ export function exitCodeOfUpgrade(report: UpgradeReport): 0 | 1 | 2 {
 }
 
 /** 種類在文字輸出中的中文名稱。 */
-const kindLabels: Record<UpgradeFileChange['kind'], string> = { studio: 'studio 工具', conventions: '規範', recipe: '功能範本', lock: '規範鎖定', sync: 'AI 規則同步' };
+const kindLabels: Record<UpgradeFileChange['kind'], string> = { studio: 'studio 工具', conventions: '規範', recipe: '功能範本', lock: '規範鎖定', sync: 'AI 規則同步', fixed: '藍圖固定檔' };
 /** 動作的符號與文字。 */
 const actionLabels: Record<UpgradeFileChange['action'], string> = { create: '+ 新增', update: '~ 更新', remove: '- 移除' };
 

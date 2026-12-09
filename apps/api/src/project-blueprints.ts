@@ -1,4 +1,4 @@
-/** @file 將固定的藍圖版本、能力與聊天連結，供建案展開、版本比較及後續任務指示使用，並為升級展開目標版本的規範與功能範本；只讀取工作區專案，不修改。 */
+/** @file 將固定的藍圖版本、能力與聊天連結，供建案展開、版本比較及後續任務指示使用，並為升級展開目標版本的規範、功能範本與藍圖固定檔；只讀取工作區專案，不修改。 */
 import { BadRequestException } from '@nestjs/common';
 import { lstat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -40,7 +40,26 @@ export function isUpgradeSourcePath(path: string): boolean {
   return path === '.studio/conventions.json' || (path.startsWith('.studio/recipes/') && path.length > '.studio/recipes/'.length);
 }
 
-/** 依聊天快照與目標版本展開升級來源：目標版本須比快照新；沿用「比較版本」的能力篩選（目標版本未提供的能力移除），以原專案代號展開並注入開發準則，只取 .studio 的規範與功能範本。 @param input 聊天與目標版本。 @returns 送給 runner 的檔案、套用成功後寫回的選擇快照與能力差異。 */
+/** sync 管理、不可當作固定檔帶入的檔案（小寫）。 */
+const syncManagedFiles: readonly string[] = ['agents.md', 'claude.md', '.claude/settings.json'];
+
+/** 升級來源中的藍圖固定檔：列在目標版本規範的 fixed，不在 .studio/ 底下、不是 sync 管理的檔案、沒有 .git 開頭的路徑段（皆不分大小寫）；與 runner 的 isFixedUpgradePath、studio 的 isFixedSourcePath 相同。 @param input 路徑與目標版本規範的 fixed。 @returns 是否屬於升級來源。 */
+export function isFixedUpgradePath({ path, fixed }: { path: string; fixed: readonly string[] }): boolean {
+  const lower = path.toLowerCase();
+  return fixed.includes(path) && !lower.startsWith('.studio/') && !syncManagedFiles.includes(lower)
+    && !path.split('/').some(segment => segment.toLowerCase().startsWith('.git'));
+}
+
+/** 從展開後的規範取出 fixed；格式不對時回傳空陣列（藍圖發布時已驗證，實際上不會發生）。 @param text conventions.json 文字。 @returns fixed 路徑清單。 */
+function fixedOf(text: string | undefined): string[] {
+  try {
+    const value: unknown = JSON.parse((text ?? '').replace(/^\uFEFF/, ''));
+    const fixed = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as { fixed?: unknown }).fixed : undefined;
+    return Array.isArray(fixed) ? fixed.filter((item): item is string => typeof item === 'string') : [];
+  } catch { return []; }
+}
+
+/** 依聊天快照與目標版本展開升級來源：目標版本須比快照新；沿用「比較版本」的能力篩選（目標版本未提供的能力移除），以原專案代號展開並注入開發準則，取 .studio 的規範、功能範本與規範宣告的固定檔（固定檔屬於藍圖，studio 只在專案沒有或未被改動時寫入）。 @param input 聊天與目標版本。 @returns 送給 runner 的檔案、套用成功後寫回的選擇快照與能力差異。 */
 export async function planProjectUpgrade({ session, version }: { session: Session; version: string }) {
   const current = await sessionBlueprint(session);
   if (compareVersions({ left: version, right: current.selection.blueprint!.version }) <= 0) throw new BadRequestException('只能升級到比目前更新的藍圖版本');
@@ -48,8 +67,9 @@ export async function planProjectUpgrade({ session, version }: { session: Sessio
   const template = await findTemplate(current.templateId);
   const selection = selectionSnapshot({ template, selected: current.selection.capabilities.filter(id => next.published.items.some(item => item.id === id)), published: next.published });
   const rendered = renderBlueprint({ ...current, ...selection, release: next });
+  const fixed = fixedOf(rendered.files.find(file => file.path === conventionsPath)?.text);
   return {
-    files: rendered.files.filter(file => isUpgradeSourcePath(file.path)),
+    files: rendered.files.filter(file => isUpgradeSourcePath(file.path) || isFixedUpgradePath({ path: file.path, fixed })),
     selection: { ...selection, blueprint: { name: current.name, version: next.manifest.version, digest: next.digest } } satisfies SessionSelection,
     addedCapabilities: selection.capabilities.filter(id => !current.selection.capabilities.includes(id)),
     removedCapabilities: current.selection.capabilities.filter(id => !selection.capabilities.includes(id)),
