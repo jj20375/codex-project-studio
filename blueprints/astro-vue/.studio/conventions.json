@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "name": "astro-vue",
+  "version": "1.3.0",
+  "description": "Astro + Vue 3 前端：呼叫 token 登入的後端 API（例如 aspnet-api 範本），附登入、帳號、角色權限與稽核管理畫面，並避免重複 UI",
+  "sync": {},
+  "layers": {},
+  "boundaries": [],
+  "required": {
+    "directories": [
+      "apps/web/src/components",
+      "apps/web/src/components/ui",
+      "apps/web/src/pages"
+    ],
+    "files": [
+      ".editorconfig",
+      ".gitignore",
+      ".env.example",
+      "package.json",
+      "apps/web/package.json",
+      "apps/web/tsconfig.json"
+    ]
+  },
+  "naming": [
+    {
+      "include": "apps/web/src/components/**/*.vue",
+      "style": "PascalCase"
+    },
+    {
+      "include": "apps/web/src/components/**/*.ts",
+      "style": "camelCase"
+    },
+    {
+      "include": "apps/web/src/pages/**/*.astro",
+      "style": "kebab-case"
+    },
+    {
+      "include": "apps/web/src/layouts/**/*.astro",
+      "style": "PascalCase"
+    }
+  ],
+  "headers": [
+    {
+      "include": "apps/web/src/**/*.ts",
+      "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/",
+      "message": "第一行須有 @file 文件註解"
+    },
+    {
+      "include": "apps/web/src/**/*.vue",
+      "pattern": "^<!-- @file [^\\r\\n]+-->",
+      "message": "第一行須有 <!-- @file 說明 --> 註解"
+    },
+    {
+      "include": "apps/**/*.{cs,ts,vue,astro}",
+      "pattern": "\\n$",
+      "message": "檔案結尾須保留換行"
+    },
+    {
+      "include": "apps/web/tsconfig.json",
+      "pattern": "\"strict\"\\s*:\\s*true",
+      "message": "tsconfig 須明確啟用 strict"
+    }
+  ],
+  "content": [
+    {
+      "include": "apps/web/src/**/*.{ts,vue}",
+      "forbid": ":\\s*any\\b",
+      "message": "請使用明確型別或 unknown"
+    },
+    {
+      "include": "apps/**/*.{cs,ts,vue,astro}",
+      "forbid": "[ \\t]+$",
+      "message": "移除行尾空白"
+    }
+  ],
+  "fixed": [
+    ".editorconfig"
+  ],
+  "commands": [
+    {
+      "id": "web-check",
+      "name": "前端型別檢查（astro check + vue-tsc）",
+      "run": "npm run check --workspace apps/web",
+      "timeoutSeconds": 600
+    }
+  ],
+  "adapters": {
+    "vue-duplicate-ui": {
+      "include": [
+        "apps/web/src/**/*.vue"
+      ],
+      "minRepeats": 3
+    }
+  }
+}

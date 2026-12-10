@@ -5,7 +5,7 @@ namespace {{projectName.pascal}}.Api.Modules.{{name.pascal}};
 
 /// <summary>
 /// {{name.pascal}} 的 HTTP 入口：只處理路由、輸入驗證與回應格式，業務規則交給 <see cref="{{name.pascal}}Service"/>。
-/// 預設只要求登入；需要限定角色時改成 [Authorize(Policy = Permissions.X)]，並在 Infrastructure/Auth 新增權限與角色對應。
+/// 預設只要求登入；需要限定權限時在本模組新增實作 IPermissionGroup 的權限定義，改成 [Authorize(Policy = 權限代號)]，再到角色權限頁勾給需要的角色。
 /// </summary>
 /// <param name="service">{{name.pascal}} 業務邏輯。</param>
 [ApiController]

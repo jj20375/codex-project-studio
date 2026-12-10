@@ -1,13 +1,17 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.3.0';
+export const catalogVersion = '1.4.0';
 /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
 export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
 export type CapabilityLevel = 'required' | 'default' | 'optional' | 'off';
 /** 實際交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。只有 ready 代表已有通過驗證的可執行模組。 */
 export type CapabilityStatus = 'planned' | 'rules_ready' | 'template_pending' | 'ready';
+/** 程式分層：backend 為 API 與資料庫，frontend 為畫面；純前端或純後端範本只含其中一層。 */
+export type CodeLayer = 'backend' | 'frontend';
+/** 完整的前後端範本所含的分層；藍圖未宣告分層時視為兩層都有。 */
+export const codeLayers: readonly CodeLayer[] = ['backend', 'frontend'];
 /** 一項可勾選的能力，同時描述要導入的規範與驗收方式。 */
 export interface Capability {
   /** 穩定代號，寫入聊天快照與新專案的 AGENTS.md；發布後不可改名。 */ id: string;
@@ -20,6 +24,7 @@ export interface Capability {
   /** 不可同時啟用的能力代號；建立前必須由使用者解決。 */ conflicts: string[];
   /** 注入開發者指示的規範條文，建立專案時必須遵守。 */ rules: string[];
   /** 交付時要回報結果的驗證項目。 */ verification: string[];
+  /** 只適用於某一層；範本缺少這一層時不提供這項能力。省略代表兩層都適用。 */ appliesTo?: CodeLayer;
   /** 這項能力的標準資料表；勾選後寫進專案規範，所有專案同一能力使用相同的表名、欄位名、型別與可否為空。 */ dataModel?: DataTable[];
 }
 
@@ -65,13 +70,13 @@ export const catalog: Capability[] = [
   { id: 'semantic-comments', name: '完整語意註解', group: 'rules', level: 'required', status: 'rules_ready', summary: '檔案、函式、參數、型別欄位、狀態與元件契約都說明用途，方便其他 AI 與同事接手。', requires: [], conflicts: [],
     rules: ['每個檔案以檔頭註解說明負責的功能、所屬流程與安全邊界。', '公開與內部函式都說明用途；有參數或回傳值時補充業務意義、限制與必要的副作用（TS/JS 用 JSDoc，C# 用 XML Doc）。', '型別、interface、DTO、entity 與 enum 逐欄位或逐值說明語意、合法值、單位、關聯，以及可省略或為 null 的條件；資料庫欄位說明同步維護。', '前端狀態（state、ref、computed 等）說明影響的畫面或流程與資料來源；元件的每個 prop 與事件說明由誰提供、觸發時機與 payload 語意。', '內部邏輯只在涉及不明顯的限制、授權、時區、取整、併發或相容處理時補上原因，不逐行翻譯語法；註解不可只重述名稱、捏造業務意義或寫尚未實作的保證。'],
     verification: ['抽查新增的函式、型別欄位、狀態與元件契約都有說明用途的註解'] },
-  { id: 'data-naming', name: '資料庫命名與標準資料表', group: 'rules', level: 'required', status: 'rules_ready', summary: '資料表與欄位一律 snake_case，常用欄位與權限代號格式固定，勾選的能力使用同一套標準資料表。', requires: [], conflicts: [],
+  { id: 'data-naming', name: '資料庫命名與標準資料表', group: 'rules', level: 'required', status: 'rules_ready', summary: '資料表與欄位一律 snake_case，常用欄位與權限代號格式固定，勾選的能力使用同一套標準資料表。', appliesTo: 'backend', requires: [], conflicts: [],
     rules: dataNamingRules,
     verification: ['藍圖附的資料模型檢查（例如資料庫命名與標準資料表測試）通過', '抽查新增資料表與欄位的命名、型別與資料庫註解符合規範'] },
   { id: 'layering-contracts', name: '分層、契約同步與驗證', group: 'rules', level: 'required', status: 'rules_ready', summary: '前後端責任分工、契約與文件同步更新，交付時附驗證結果。', requires: [], conflicts: [],
     rules: ['HTTP 層只處理請求、回應與授權，業務邏輯放在 service，資料存取集中在資料層；頁面私有的元件與服務就近存放，真正跨頁使用才提升到共用區。', 'API、DTO、狀態、migration 或設定變更時，同步更新前端型別與呼叫封裝、契約文件及相關說明。', '列表的搜尋、篩選、排序與分頁由後端處理並回傳總數；所有外部輸入在後端驗證。', '每個新 endpoint 至少有成功與越權或無效輸入兩種測試案例；畫面處理載入、錯誤與空狀態。', '交付時逐項回報驗證結果（通過、失敗、略過及原因），不以頁面可載入或範例數字宣稱完成。'],
     verification: ['型別檢查通過', '建置通過', '測試通過，並列出略過項目與原因'] },
-  { id: 'reusable-ui', name: '重複 UI 元件化', group: 'rules', level: 'required', status: 'rules_ready', summary: '重複出現的介面抽成元件，改一處即全站一致，不必逐頁連帶修改。', requires: [], conflicts: [],
+  { id: 'reusable-ui', name: '重複 UI 元件化', group: 'rules', level: 'required', status: 'rules_ready', summary: '重複出現的介面抽成元件，改一處即全站一致，不必逐頁連帶修改。', appliesTo: 'frontend', requires: [], conflicts: [],
     rules: [
       '專案有前端時適用：相同或只差文字、資料的介面結構（按鈕、卡片、表單欄位、表格列、徽章、對話框、清單項目等），第二次出現就評估抽成元件，第三次出現必須抽成元件，不可複製貼上再修改。',
       '同類介面的外觀差異以 props 或 variant 表達（例如 variant、size、tone），不複製一份元件再改樣式；顏色、間距、字級等設計值集中在一處定義，不在各元件寫死。',
@@ -191,7 +196,7 @@ export const catalog: Capability[] = [
   { id: 'notifications', name: '站內通知', group: 'modules', level: 'optional', status: 'planned', summary: '依收件人權限產生與顯示的站內通知。', requires: ['auth-login'], conflicts: [],
     rules: ['通知依收件人當時的有效權限與資料範圍產生，查詢時再依目前範圍過濾一次，避免從通知洩漏已不可見的資料。'],
     verification: ['收件人失去可見性後看不到相關通知'] },
-  { id: 'public-site', name: '公開網站', group: 'modules', level: 'optional', status: 'planned', summary: '不需登入的對外網站，可與管理後台並存。', requires: [], conflicts: [],
+  { id: 'public-site', name: '公開網站', group: 'modules', level: 'optional', status: 'planned', summary: '不需登入的對外網站，可與管理後台並存。', appliesTo: 'frontend', requires: [], conflicts: [],
     rules: ['公開網站與管理後台分離路由、內容與建置產物；公開產物不得夾帶管理入口或管理 API 的憑證。'],
     verification: ['公開建置產物中沒有管理頁面與管理路由'] },
   { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '單一入口的容器部署，以反向代理維持同源。', requires: [], conflicts: ['topology-multisite'],
@@ -272,6 +277,23 @@ export function resolveSelection({ selected, levels = {}, items }: { selected: s
     if (active.has(other) && !conflicts.some(pair => pair.id === other && pair.with === item.id)) conflicts.push({ id: item.id, with: other });
   }
   return { capabilities: offered.filter(item => active.has(item.id)).map(item => item.id), added, conflicts, unavailable: [...unavailable] };
+}
+/**
+ * 依藍圖的實際內容調整發布的能力：範本缺少的分層所專屬的能力不提供；藍圖骨架已內建的能力（baseline）一律必要；
+ * 骨架或模組已附程式的能力標為可建立；沒有後端的範本不附標準資料表（資料表由搭配的後端專案負責）。
+ * @param input 套用範本覆寫後的能力、骨架內建的能力、附程式的模組與範本所含的分層。
+ * @returns 調整後的能力，依目錄順序排列。
+ */
+export function scopeToBlueprint({ items, baseline = [], modules = [], layers = codeLayers }: {
+  items: readonly Capability[]; baseline?: readonly string[]; modules?: readonly string[]; layers?: readonly CodeLayer[];
+}): Capability[] {
+  const backend = layers.includes('backend');
+  return items.filter(item => !item.appliesTo || layers.includes(item.appliesTo)).map(({ dataModel, ...item }) => ({
+    ...item,
+    ...(baseline.includes(item.id) ? { level: 'required' as const } : {}),
+    ...(baseline.includes(item.id) || modules.includes(item.id) ? { status: 'ready' as const } : {}),
+    ...(backend && dataModel ? { dataModel } : {}),
+  }));
 }
 /** 把快照中的代號還原為目錄項目；目錄日後移除的代號會被略過。 @param ids 能力代號。 @returns 依目錄順序的能力。 */
 export function capabilitiesById(ids: string[]): Capability[] { return catalog.filter(item => ids.includes(item.id)); }

@@ -15,7 +15,7 @@ const previewTimeoutMs = 120_000;
 /** 套用逾時（毫秒）：寫入後還要完整檢查。API 的 runner/projectUpgrade 逾時須大於兩者總和。 */
 const applyTimeoutMs = 180_000;
 /** 升級來源總大小上限（位元組），與建案相同。 */
-const maxTotalBytes = 640 * 1024;
+const maxTotalBytes = 1024 * 1024;
 /** 預覽過期的訊息。 */
 const staleMessage = '升級清單已變更，請重新預覽';
 /** 套用前發現暫存來源已被改動的訊息：尚未寫入任何檔案。 */
@@ -63,7 +63,7 @@ export function expectedSourceDigest(files: ReadonlyArray<{ path: string; text: 
 /** runner/projectUpgrade 的輸入。 */
 export const upgradeInputSchema = z.object({
   sessionId: z.uuid(),
-  files: z.array(blueprintFileSchema).min(1).max(200)
+  files: z.array(blueprintFileSchema).min(1).max(300)
     .refine(files => files.every(file => isUpgradeSourcePath(file.path) || isFixedUpgradePath({ path: file.path, fixed: declaredFixed(files) })), { error: '升級來源只能包含 .studio/conventions.json、.studio/recipes/ 底下的檔案與規範宣告的固定檔' })
     .refine(files => files.some(file => file.path === '.studio/conventions.json'), { error: '升級來源缺少 .studio/conventions.json' })
     .refine(files => new Set(files.map(file => file.path.toLowerCase())).size === files.length, { error: '檔案路徑重複' })

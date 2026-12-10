@@ -123,6 +123,31 @@ test('藍圖宣告驗證：必須有 conventions.json，拒絕系統產生的路
   assert.ok(api.blueprintSchema.safeParse({ ...manifest, files: [...manifest.files, '.studio/hooks.md'] }).success, '名稱相近但不在保留路徑下的檔案可列入');
 });
 
+test('藍圖分層與內建能力：缺少的分層專屬能力不提供、內建能力一律必要且可建立、純前端不附標準資料表，不合理的宣告被拒絕', () => {
+  const manifest = { version: '1.0.0', files: ['.studio/conventions.json'], modules: {} };
+  const full = api.publishedItems({ manifest: { ...manifest, baseline: ['auth-login', 'audit-log', 'permissions'], modules: { 'multi-tenant': { version: '1.0.0', files: ['x.cs'] } } }, levels: { 'auth-login': 'off' } });
+  const byId = (items: typeof full, id: string) => items.find(item => item.id === id);
+  assert.deepEqual([byId(full, 'auth-login')?.level, byId(full, 'auth-login')?.status], ['required', 'ready'], '內建能力不受範本「不提供」影響');
+  assert.equal(byId(full, 'multi-tenant')?.status, 'ready');
+  assert.equal(byId(full, 'controlled-files')?.status, 'rules_ready', '沒有附程式的能力維持原狀');
+  assert.ok(byId(full, 'data-naming') && byId(full, 'reusable-ui'));
+
+  const frontend = api.publishedItems({ manifest: { ...manifest, layers: ['frontend'] } });
+  assert.equal(byId(frontend, 'data-naming'), undefined, '純前端不提供資料庫命名');
+  assert.ok(byId(frontend, 'reusable-ui'));
+  assert.ok(frontend.every(item => !item.dataModel), '純前端不附標準資料表');
+  const backend = api.publishedItems({ manifest: { ...manifest, layers: ['backend'] } });
+  assert.equal(byId(backend, 'reusable-ui'), undefined, '純後端不提供 UI 元件化');
+  assert.ok(byId(backend, 'auth-login')?.dataModel?.length, '純後端保留標準資料表');
+
+  assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['naming-zh'] }) ?? '', /模組、部署或交付/);
+  assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['multi-tenant'], modules: { 'multi-tenant': { version: '1.0.0', files: ['x'] } } }) ?? '', /不可再列為選配模組/);
+  assert.match(api.blueprintScopeProblem({ ...manifest, layers: ['backend'], modules: { 'public-site': { version: '1.0.0', files: ['x'] } } }) ?? '', /只適用於前端/);
+  assert.equal(api.blueprintScopeProblem({ ...manifest, layers: ['frontend'], baseline: ['auth-login', 'permissions'] }), undefined);
+  for (const value of [{ ...manifest, layers: [] }, { ...manifest, layers: ['backend', 'backend'] }, { ...manifest, layers: ['mobile'] }, { ...manifest, baseline: ['auth-login', 'auth-login'] }]) {
+    assert.equal(api.blueprintSchema.safeParse(value).success, false, JSON.stringify(value));
+  }
+});
 test('injectGuidelines：寫入 guidelines、保留其他欄位並以換行結尾，非 JSON 物件時丟錯', () => {
   const guidelines = [{ id: 'naming-zh', name: '繁體中文', rules: ['用繁體中文'], verification: ['抽查'] }];
   const text = api.injectGuidelines({ text: JSON.stringify({ schemaVersion: 1, name: 'demo', guidelines: [{ id: 'old', name: 'x', rules: [], verification: [] }] }), guidelines });

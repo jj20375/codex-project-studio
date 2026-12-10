@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Modules.Access;
 using {{projectName.pascal}}.Api.Modules.Accounts;
 
 namespace {{projectName.pascal}}.Api.Tests.Modules.Accounts;
@@ -44,8 +45,8 @@ public sealed class AuthApiFixture : IAsyncLifetime
     {
         _factory.CreateSchema();
         await _factory.SeedUserAsync(AdminEmail, Password);
-        await _factory.SeedUserAsync(StaffEmail, Password, AppRoles.Staff);
-        await _factory.SeedUserAsync(VictimEmail, Password, AppRoles.Staff);
+        await _factory.SeedUserAsync(StaffEmail, Password, SeedRoles.Staff);
+        await _factory.SeedUserAsync(VictimEmail, Password, SeedRoles.Staff);
         Client = _factory.CreateRawClient();
     }
 

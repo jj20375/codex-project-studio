@@ -69,3 +69,12 @@ export async function requestJson<T>({ url, method = 'GET', body, signal, fallba
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
+
+/**
+ * 把捕捉到的錯誤轉成給使用者看的訊息；ApiError 已是後端提供的說明，其他錯誤使用預設訊息，不顯示技術細節。
+ * @param input 捕捉到的錯誤與預設訊息。
+ * @returns 錯誤訊息。
+ */
+export function errorMessage({ reason, fallback }: { reason: unknown; fallback: string }): string {
+  return reason instanceof ApiError ? reason.message : fallback;
+}

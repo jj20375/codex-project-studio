@@ -8,7 +8,8 @@
 - `apps/api/Api.Tests/`：xUnit 測試，目錄結構對應 `Modules/`。
 - `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律經由 `apiClient.ts`，API 位址由 `PUBLIC_API_BASE_URL` 決定（不填為同源 `/api`，開發時由 Vite proxy 轉送），元件與 `*Api.ts` 不自己組網址。
 - `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫、登入與權限）。業務規則不放這裡。
-- `Modules/Accounts/`：員工帳號、登入與帳號管理。
+- `Modules/Accounts/`：員工帳號、登入與帳號管理。`Modules/Access/`：角色、個人授權與有效權限計算。`Modules/Audit/`：稽核紀錄。勾選能力時另有 `Modules/Tenants/`（多組織）與 `Modules/Departments/`（部門樹）。
+- 選配模組以 `IAppModule` 自行註冊服務、以 `IModelContributor` 調整資料模型、以 `IPermissionGroup` 宣告權限，啟動時自動發現；基礎程式不引用選配模組，移除模組資料夾即可移除能力。
 
 ## 後端分層
 
@@ -30,9 +31,14 @@
 
 - 員工以電子郵件與密碼登入，取得兩種 token：**access token**（JWT，15 分鐘）只放前端記憶體並以 `Authorization: Bearer` 送出，不存 localStorage、sessionStorage 或 Cookie；**refresh token**（隨機值，14 天，每次換發輪替）只放在 HttpOnly、SameSite=Strict、`Path=/api/auth`、正式環境一定 Secure 的 Cookie，前端程式碰不到，資料庫只存雜湊。頁面重新整理後記憶體裡沒有 token，前端先呼叫 `/api/auth/refresh` 還原登入。
 - 所有 API 預設要求登入；每個 Controller 都要明確標記 `[Authorize]`、`[Authorize(Policy = Permissions.X)]` 或公開端點的 `[AllowAnonymous]`（規範檢查會擋下沒有標記的 Controller）。公開端點要在註解說明為什麼公開。
-- 權限代號格式為「資源.操作」：資源用單數 snake_case，操作用 `read`、`create`、`update`、`delete` 或具名的子功能（例如 `order.read`、`table_session.update`），定義在 `Infrastructure/Auth/Permissions.cs` 並加入 `Permissions.All`；角色擁有哪些權限只在 `Infrastructure/Auth/AppRoles.cs` 設定。Controller 依權限限制，不直接寫角色名稱。
+- 權限代號格式為「資源.操作」：資源用單數 snake_case，操作用 `read`、`create`、`update`、`delete` 或具名的子功能（例如 `order.read`、`table_session.update`）。每個模組以實作 `IPermissionGroup` 的類別宣告自己的權限（含繁中資源與操作名稱），代號不可重複。角色擁有哪些權限存在資料庫，由管理畫面設定；程式碼不寫死角色名稱，Controller 依權限限制。
+- 有效權限 =（角色權限 ∪ 未過期的個人加權）− 未過期的個人禁止，每個請求由 `IAccessEvaluator` 從資料庫計算；JWT 不放角色或權限。系統管理員角色（`seed_key = admin`）動態擁有全部權限，不能修改或刪除。
+- 授權委派：操作者只能指派自己擁有的權限、不超過自己的資料範圍，不能調整自己的授權，也不能管理權限或範圍比自己大的帳號；這些檢查在 `AccessService`，新增管理功能時沿用。
+- 需要依資料範圍限制的業務資料，Entity 實作 `IScopedRecord`（`OwnerUserId`、`DepartmentId`），查詢時以 `IAccessScopeResolver` 取得範圍再用 `ScopedRecords.VisibleTo` 過濾，不在前端過濾。
+- 帳號、角色、授權等異動以 `IAuditTrail.Record` 寫入稽核紀錄，與異動在同一次 `SaveChanges`；不記錄密碼或 token。
+- 多組織（勾選時）：Entity 以 `[TenantScoped(TenantScope.Required)]` 標記租戶資料，`tenant_id` 欄位、查詢過濾與寫入保護自動套用，不要手寫 `tenant_id` 條件；跨租戶查詢只限登入與平台管理，必須明確使用 `IgnoreQueryFilters` 並說明原因。
 - 前端依 `/api/auth/me` 回傳的 `permissions` 決定顯示哪些功能，但這只是畫面；真正的檢查一律在後端。
-- 帳號停用、改角色或改密碼時要遞增 `AuthVersion`（授權版本），並撤銷該帳號的 refresh token：access token 每次請求都會確認帳號仍啟用、版本相同、這次登入沒有被撤銷，因此停用、登出與改權限立即生效，不必等 token 到期。
+- 帳號停用、改角色、改資料範圍、改個人授權或改密碼時要遞增 `AuthVersion`（授權版本），並撤銷該帳號的 refresh token：access token 每次請求都會確認帳號仍啟用、版本相同、這次登入沒有被撤銷，因此停用、登出與改權限立即生效，不必等 token 到期。
 - 不記錄密碼、雜湊、access token 或 refresh token；登入失敗訊息不區分「帳號不存在」與「密碼錯誤」。
 - 換發與登出靠 Cookie 驗證，所以必須帶自訂標頭 `X-Requested-With`，且 `Origin` 要是本站或 `Auth__AllowedOrigins` 列出的來源（擋跨站請求偽造）；CORS 只允許列出的來源，不使用萬用字元。
 - 舊的 refresh token 在寬限秒數後又被使用，視為盜用：整次登入撤銷並寫警告紀錄（加上稽核紀錄能力後改寫稽核）；寬限時間內（多個分頁同時換發）只回 409 請重試。
@@ -41,6 +47,7 @@
 
 ## 前端
 
+- 管理頁放 `apps/web/src/pages/admin/`，共用外框 `components/admin/AdminShell.vue` 負責登入檢查與管理選單；選配能力在自己的資料夾放 `navEntry.ts` 即自動加入選單。
 - 重複出現的介面要抽成元件：同一種結構第二次出現就評估，第三次出現必須抽成元件，不可複製貼上再修改。外觀差異用 props 或 variant 表達，設計值集中定義。跨頁共用的元件放 `apps/web/src/components/ui/`，單一頁面私有的就近存放。修改共用元件前先搜尋所有使用處並一併驗證。
 - 呼叫 API 的函式集中在 `*Api.ts`，函式名稱以 `Api` 結尾；元件不直接組網址。
 - TypeScript 使用明確型別或 `unknown`；多個函式參數以具名物件傳入。

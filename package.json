@@ -18,6 +18,7 @@
     "dev:runner": "npm run dev -w apps/runner",
     "db:migrate": "npm run migrate -w apps/api",
     "test:integration": "node tests/integration.mjs",
+    "blueprints:sync": "node scripts/sync-blueprint-variants.mjs",
     "test:prepare": "node scripts/prepare-integration.mjs"
   },
   "devDependencies": {

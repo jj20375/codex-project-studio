@@ -58,11 +58,13 @@ public static class AuthRegistration
                         return (notBefore is null || notBefore <= now) && expires is { } end && end > now;
                     },
                     NameClaimType = AuthClaims.NameClaim,
-                    RoleClaimType = AuthClaims.RoleClaim,
                 };
                 options.Events = new JwtBearerEvents { OnTokenValidated = ValidateSessionAsync };
             });
 
+        services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+        services.AddScoped<IDepartmentDirectory, NoDepartmentDirectory>();
+        services.AddScoped<IAccessScopeResolver, AccessScopeResolver>();
         services.AddAuthorizationBuilder()
             .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
             .AddPermissionPolicies();
@@ -86,7 +88,7 @@ public static class AuthRegistration
                 .WithOrigins([.. settings.AllowedOrigins])
                 .AllowCredentials()
                 .WithHeaders("Content-Type", "Authorization", RefreshRequestGuard.RequiredHeader)
-                .WithMethods("GET", "POST", "PUT")));
+                .WithMethods("GET", "POST", "PUT", "DELETE")));
         }
 
         return services;
@@ -111,17 +113,15 @@ public static class AuthRegistration
     }
 
     /// <summary>
-    /// 每個權限註冊一個同名政策，允許擁有該權限的角色。
+    /// 每個權限註冊一個同名政策；是否擁有權限由 <see cref="PermissionAuthorizationHandler"/> 依資料庫判斷。
     /// </summary>
     /// <param name="builder">授權設定。</param>
     /// <returns>同一個授權設定，方便串接。</returns>
     private static AuthorizationBuilder AddPermissionPolicies(this AuthorizationBuilder builder)
     {
-        foreach (var permission in Permissions.All)
+        foreach (var permission in PermissionCatalog.All)
         {
-            var roles = AppRoles.RolesWith(permission);
-            // 沒有任何角色擁有的權限仍要註冊，否則使用該政策的端點會在啟動後第一次請求時失敗
-            builder.AddPolicy(permission, policy => policy.RequireAuthenticatedUser().RequireAssertion(context => roles.Any(context.User.IsInRole)));
+            builder.AddPolicy(permission.Code, policy => policy.RequireAuthenticatedUser().AddRequirements(new PermissionRequirement(permission.Code)));
         }
 
         return builder;

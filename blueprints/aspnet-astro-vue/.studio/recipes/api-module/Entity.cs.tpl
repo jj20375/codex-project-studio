@@ -1,11 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{projectName.pascal}}.Api.Infrastructure.Tenancy;
 
 namespace {{projectName.pascal}}.Api.Modules.{{name.pascal}}.Data;
 
 /// <summary>
 /// {{name.pascal}} 資料表的對應類別；只在資料層使用，對外一律轉成契約。
+/// 業務資料屬於租戶：啟用多組織能力時自動加上 tenant_id 與查詢過濾，未啟用時這個標記沒有作用。
 /// </summary>
+[TenantScoped(TenantScope.Required)]
 public sealed class {{name.pascal}}Entity
 {
     /// <summary>識別碼。</summary>

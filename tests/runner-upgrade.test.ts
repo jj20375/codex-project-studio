@@ -156,7 +156,7 @@ test('輸入白名單：只接受規範與功能範本，其餘以 ZodError 拒�
     ['缺 conventions.json', { sessionId, files: valid.filter(file => file.path !== '.studio/conventions.json') }],
     ['大小寫重複', { sessionId, files: [...valid, { path: '.studio/Recipes/x/recipe.json', text: 'x' }, { path: '.studio/recipes/x/recipe.json', text: 'x' }] }],
     ['大小寫重複（規範）', { sessionId, files: [...valid, { path: '.studio/CONVENTIONS.json', text: 'x' }] }],
-    ['總量過大', { sessionId, files: [...valid, { path: '.studio/recipes/big/a.tpl', text: 'x'.repeat(640 * 1024) }] }],
+    ['總量過大', { sessionId, files: [...valid, { path: '.studio/recipes/big/a.tpl', text: 'x'.repeat(1024 * 1024) }] }],
     ['digest 格式錯', { sessionId, files: valid, digest: 'xyz' }],
     ['多餘欄位', { sessionId, files: valid, extra: 1 }],
     ['sessionId 錯', { sessionId: 'nope', files: valid }],

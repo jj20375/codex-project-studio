@@ -1,0 +1,27 @@
+# {{projectName}}
+
+Astro + Vue 3 前端，呼叫另一個後端專案（例如 aspnet-api 範本）提供的 token 登入 API。附員工登入、帳號、角色權限（權限矩陣、個人加權／禁止與有效權限預覽）與稽核紀錄管理畫面；勾選「多公司／多組織」或「部門樹」能力時另附租戶與部門管理頁。
+
+## 需要的工具
+
+- Node.js 24.15 以上
+- 一個執行中的後端 API（本機開發預設 http://127.0.0.1:5080）
+
+## 開始
+
+1. 複製 `.env.example` 為 `.env`，把 `API_URL` 設成後端位址。
+2. 執行 `npm ci` 安裝依賴。
+3. 執行 `npm run dev`，開啟 Astro 顯示的網址，從右上角「員工登入」登入。開發伺服器會把 `/api` 轉送到 `API_URL`，瀏覽器看到的是同源路徑。
+4. 登入後由「管理」進入管理頁；看得到哪些功能取決於後端回傳的權限。
+
+## 部署
+
+- `npm run build` 產生靜態網站（`apps/web/dist`），可放在任何靜態網站主機。
+- 同網域部署：由反向代理把 `/api` 轉給後端，`PUBLIC_API_BASE_URL` 不填。
+- 不同子網域部署：建置時設定 `PUBLIC_API_BASE_URL=https://api.example.com`，並在後端的 `Auth__AllowedOrigins` 列出前端來源。前端與 API 須在同一個網域（可不同子網域），refresh token 的 Cookie 才送得出去；一律使用 https。
+
+## 常用指令
+
+- `npm run check`：規範檢查與前端型別檢查（astro check + vue-tsc）。
+- `npm run build`：建置靜態網站。
+- `node .studio/studio.mjs new ui-component <元件代號>`：產生 Vue 元件。

@@ -1,0 +1,9 @@
+---
+/** @file 部門管理頁（部門樹能力）；畫面與權限判斷在 DepartmentsPage.vue，資料一律經後端 API 檢查權限。 */
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import DepartmentsPage from '../../components/departments/DepartmentsPage.vue';
+---
+
+<BaseLayout title="部門">
+  <DepartmentsPage client:load />
+</BaseLayout>

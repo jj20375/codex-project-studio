@@ -1,7 +1,9 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Identity;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
 using {{projectName.pascal}}.Api.Infrastructure.Transactions;
 using {{projectName.pascal}}.Api.Modules.Accounts.Data;
+using {{projectName.pascal}}.Api.Modules.Audit;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
@@ -12,8 +14,19 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts;
 /// <param name="passwordHasher">密碼雜湊（PBKDF2，含鹽與版本）。</param>
 /// <param name="timeProvider">時間來源，測試時可替換。</param>
 /// <param name="refreshTokens">refresh token 資料來源：確認登入是否仍有效，帳號停用時撤銷全部登入。</param>
-/// <param name="unitOfWork">交易；帳號狀態與 token 撤銷一起提交或一起還原。</param>
-public sealed class AccountsService(IUserRepository repository, IPasswordHasher<UserEntity> passwordHasher, TimeProvider timeProvider, IRefreshTokenRepository refreshTokens, IUnitOfWork unitOfWork) : IUserSessionValidator
+/// <param name="unitOfWork">交易；帳號狀態、token 撤銷與稽核紀錄一起提交或一起還原。</param>
+/// <param name="access">有效權限，回傳給前端決定要顯示哪些功能。</param>
+/// <param name="gates">模組對登入的額外限制（例如租戶停用）。</param>
+/// <param name="audit">稽核紀錄。</param>
+public sealed class AccountsService(
+    IUserRepository repository,
+    IPasswordHasher<UserEntity> passwordHasher,
+    TimeProvider timeProvider,
+    IRefreshTokenRepository refreshTokens,
+    IUnitOfWork unitOfWork,
+    IAccessEvaluator access,
+    IEnumerable<IAccountGate> gates,
+    IAuditTrail audit) : IUserSessionValidator
 {
     /// <summary>密碼最短長度；長度比字元種類更能抵抗猜測，因此只限制長度。</summary>
     public const int MinPasswordLength = 12;
@@ -28,7 +41,7 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
     /// <summary>帳號不存在時用來計算雜湊的替身，讓回應時間與密碼錯誤相近，無法藉由時間差判斷帳號是否存在。</summary>
-    private static readonly UserEntity _timingPlaceholder = new() { Email = string.Empty, DisplayName = string.Empty, PasswordHash = string.Empty, Role = string.Empty };
+    private static readonly UserEntity _timingPlaceholder = new() { Email = string.Empty, DisplayName = string.Empty, PasswordHash = string.Empty };
 
     /// <summary>
     /// 以電子郵件與密碼登入；失敗會累計次數，達上限時鎖定一段時間。
@@ -66,6 +79,12 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
             return new LoginResult(locked ? LoginOutcome.LockedOut : LoginOutcome.InvalidCredentials);
         }
 
+        if (!await AllowedAsync(user.Id, cancellationToken))
+        {
+            // 模組的限制（例如所屬租戶已停用）與帳密錯誤回應相同，不透露帳號狀態
+            return new LoginResult(LoginOutcome.InvalidCredentials);
+        }
+
         user.FailedLoginCount = 0;
         user.LockedUntil = null;
         if (verification == PasswordVerificationResult.SuccessRehashNeeded)
@@ -75,7 +94,9 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
         }
 
         await repository.SaveChangesAsync(cancellationToken);
-        return new LoginResult(LoginOutcome.Succeeded, ToCurrentUser(user), user.AuthVersion);
+        return await ToCurrentUserAsync(user, cancellationToken) is { } current
+            ? new LoginResult(LoginOutcome.Succeeded, current, user.AuthVersion)
+            : new LoginResult(LoginOutcome.InvalidCredentials);
     }
 
     /// <summary>
@@ -87,7 +108,7 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
     public async Task<CurrentUserResponse?> GetCurrentUserAsync(long userId, CancellationToken cancellationToken)
     {
         var user = await repository.FindByIdAsync(userId, cancellationToken);
-        return user is { IsActive: true } ? ToCurrentUser(user) : null;
+        return user is { IsActive: true } ? await ToCurrentUserAsync(user, cancellationToken) : null;
     }
 
     /// <summary>
@@ -99,7 +120,12 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
     public async Task<SessionUser?> GetSessionUserAsync(long userId, CancellationToken cancellationToken)
     {
         var user = await repository.FindForSessionAsync(userId, cancellationToken);
-        return user is { IsActive: true } ? new SessionUser(ToCurrentUser(user), user.AuthVersion) : null;
+        if (user is not { IsActive: true } || !await AllowedAsync(user.Id, cancellationToken))
+        {
+            return null;
+        }
+
+        return await ToCurrentUserAsync(user, cancellationToken) is { } current ? new SessionUser(current, user.AuthVersion) : null;
     }
 
     /// <inheritdoc />
@@ -108,29 +134,32 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
         var user = await repository.FindForSessionAsync(userId, cancellationToken);
         return user is { IsActive: true }
             && user.AuthVersion == authVersion
-            && await refreshTokens.IsFamilyActiveAsync(sessionId, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+            && await refreshTokens.IsFamilyActiveAsync(sessionId, timeProvider.GetUtcNow().UtcDateTime, cancellationToken)
+            && await AllowedAsync(user.Id, cancellationToken);
     }
 
     /// <summary>
-    /// 列出全部員工帳號。
+    /// 列出目前租戶的員工帳號。
     /// </summary>
     /// <param name="cancellationToken">要求取消時停止。</param>
     /// <returns>帳號清單。</returns>
     public async Task<IReadOnlyList<UserResponse>> ListUsersAsync(CancellationToken cancellationToken)
     {
         var users = await repository.ListAsync(cancellationToken);
-        return [.. users.Select(ToResponse)];
+        return [.. users.Select(row => ToResponse(row.User, row.RoleName))];
     }
 
     /// <summary>
-    /// 新增員工帳號；API 與建立管理員指令共用，規則只寫在這裡。
+    /// 新增員工帳號；API 與建立管理員指令共用，規則只寫在這裡。能否指派這個角色與資料範圍由權限模組在呼叫前檢查。
     /// </summary>
     /// <param name="request">帳號內容。</param>
+    /// <param name="actor">執行操作的登入者；建立管理員指令為 null（稽核紀錄記為系統）。</param>
     /// <param name="cancellationToken">要求取消時停止。</param>
     /// <returns>新增結果。</returns>
-    public async Task<CreateUserResult> CreateUserAsync(CreateUserRequest request, CancellationToken cancellationToken)
+    public async Task<CreateUserResult> CreateUserAsync(CreateUserRequest request, Actor? actor, CancellationToken cancellationToken)
     {
-        if (!AppRoles.All.Contains(request.Role, StringComparer.Ordinal))
+        var roleName = request.RoleId is { } roleId ? await repository.RoleNameAsync(roleId, cancellationToken) : null;
+        if (request.RoleId is not null && roleName is null)
         {
             return new CreateUserResult(CreateUserOutcome.UnknownRole);
         }
@@ -151,13 +180,23 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
             Email = email,
             DisplayName = request.DisplayName.Trim(),
             PasswordHash = string.Empty,
-            Role = request.Role,
+            RoleId = request.RoleId,
+            DataScope = request.DataScope,
             CreatedAt = timeProvider.GetUtcNow(),
         };
         user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
-        return await repository.AddAsync(user, cancellationToken)
-            ? new CreateUserResult(CreateUserOutcome.Created, ToResponse(user))
-            : new CreateUserResult(CreateUserOutcome.EmailTaken);
+        return await unitOfWork.ExecuteAsync(async () =>
+        {
+            if (!await repository.AddAsync(user, cancellationToken))
+            {
+                return new CreateUserResult(CreateUserOutcome.EmailTaken);
+            }
+
+            audit.Record(new AuditEntry(actor, "user.create", "user", user.Id.ToString(CultureInfo.InvariantCulture), $"新增帳號 {user.Email}",
+                After: new { user.Email, user.DisplayName, user.RoleId, user.DataScope }));
+            await repository.SaveChangesAsync(cancellationToken);
+            return new CreateUserResult(CreateUserOutcome.Created, ToResponse(user, roleName));
+        }, cancellationToken);
     }
 
     /// <summary>
@@ -165,12 +204,13 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
     /// </summary>
     /// <param name="userId">要修改的帳號。</param>
     /// <param name="isActive">true 為啟用。</param>
-    /// <param name="actorId">執行操作的登入者。</param>
+    /// <param name="actor">執行操作的登入者。</param>
     /// <param name="cancellationToken">要求取消時停止。</param>
     /// <returns>修改結果。</returns>
-    public async Task<SetUserActiveOutcome> SetActiveAsync(long userId, bool isActive, long actorId, CancellationToken cancellationToken)
+    public async Task<SetUserActiveOutcome> SetActiveAsync(long userId, bool isActive, Actor actor, CancellationToken cancellationToken)
     {
-        if (userId == actorId && !isActive)
+        ArgumentNullException.ThrowIfNull(actor);
+        if (userId == actor.UserId && !isActive)
         {
             return SetUserActiveOutcome.CannotDeactivateSelf;
         }
@@ -188,6 +228,8 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
             {
                 user.IsActive = isActive;
                 user.AuthVersion++;
+                audit.Record(new AuditEntry(actor, isActive ? "user.activate" : "user.deactivate", "user", user.Id.ToString(CultureInfo.InvariantCulture),
+                    $"{(isActive ? "啟用" : "停用")}帳號 {user.Email}"));
                 await repository.SaveChangesAsync(cancellationToken);
                 await refreshTokens.RevokeAllForUserAsync(user.Id, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
                 return true;
@@ -200,11 +242,27 @@ public sealed class AccountsService(IUserRepository repository, IPasswordHasher<
     /// <summary>電子郵件不分大小寫，統一以小寫儲存與比對。</summary>
     private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
 
-    /// <summary>轉成登入者契約。</summary>
-    private static CurrentUserResponse ToCurrentUser(UserEntity user) =>
-        new(user.Id, user.Email, user.DisplayName, user.Role, [.. AppRoles.PermissionsOf(user.Role).Order(StringComparer.Ordinal)]);
+    /// <summary>所有模組的登入限制都允許時為 true。</summary>
+    private async Task<bool> AllowedAsync(long userId, CancellationToken cancellationToken)
+    {
+        foreach (var gate in gates)
+        {
+            if (!await gate.AllowsAsync(userId, cancellationToken))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>轉成登入者契約，附上目前的有效權限；帳號已失效時為 null。</summary>
+    private async Task<CurrentUserResponse?> ToCurrentUserAsync(UserEntity user, CancellationToken cancellationToken) =>
+        await access.GetAsync(user.Id, cancellationToken) is { } current
+            ? new(user.Id, user.Email, user.DisplayName, current.RoleName, current.DataScope, [.. current.Permissions.Order(StringComparer.Ordinal)], current.IsPlatform)
+            : null;
 
     /// <summary>轉成帳號清單契約。</summary>
-    private static UserResponse ToResponse(UserEntity user) =>
-        new(user.Id, user.Email, user.DisplayName, user.Role, user.IsActive, user.CreatedAt);
+    private static UserResponse ToResponse(UserEntity user, string? roleName) =>
+        new(user.Id, user.Email, user.DisplayName, user.RoleId, roleName, user.DataScope, user.IsActive, user.CreatedAt);
 }

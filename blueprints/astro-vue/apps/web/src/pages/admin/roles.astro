@@ -1,0 +1,9 @@
+---
+/** @file 角色權限頁；畫面與權限判斷在 RolesPage.vue，資料一律經後端 API 檢查權限。 */
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import RolesPage from '../../components/admin/RolesPage.vue';
+---
+
+<BaseLayout title="角色權限">
+  <RolesPage client:load />
+</BaseLayout>

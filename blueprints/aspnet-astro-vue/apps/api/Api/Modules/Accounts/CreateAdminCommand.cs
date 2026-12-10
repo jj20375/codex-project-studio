@@ -1,5 +1,7 @@
 using System.Text;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Tenancy;
+using {{projectName.pascal}}.Api.Modules.Access;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
@@ -36,9 +38,11 @@ public static class CreateAdminCommand
         await using var scope = services.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<AccountsService>();
         var displayName = args.Count > 1 ? args[1] : "系統管理員";
-        var result = await service.CreateUserAsync(new CreateUserRequest(args[0], displayName, AppRoles.Admin, password), CancellationToken.None);
+        var request = await AdminRequestAsync(scope.ServiceProvider, args[0], displayName, password);
+        var result = await service.CreateUserAsync(request, null, CancellationToken.None);
         var message = result.Outcome switch
         {
+            CreateUserOutcome.Created when request.RoleId is null => $"已建立平台管理員帳號 {result.User?.Email}，請登入後建立租戶與各租戶的管理員",
             CreateUserOutcome.Created => $"已建立管理員帳號 {result.User?.Email}",
             CreateUserOutcome.EmailTaken => "這個電子郵件已經有帳號",
             CreateUserOutcome.InvalidPassword => $"密碼須為 {AccountsService.MinPasswordLength} 到 {AccountsService.MaxPasswordLength} 字",
@@ -46,6 +50,26 @@ public static class CreateAdminCommand
         };
         await (result.Outcome == CreateUserOutcome.Created ? Console.Out : Console.Error).WriteLineAsync(message);
         return result.Outcome == CreateUserOutcome.Created ? 0 : 1;
+    }
+
+    /// <summary>
+    /// 決定管理員的角色：啟用多組織時建立不屬於任何租戶的平台管理員（只能管理租戶）；
+    /// 否則先確保預設角色存在，再指派系統管理員角色與全租戶的資料範圍。
+    /// </summary>
+    /// <param name="services">這次指令的服務範圍。</param>
+    /// <param name="email">電子郵件。</param>
+    /// <param name="displayName">顯示名稱。</param>
+    /// <param name="password">密碼。</param>
+    /// <returns>新增帳號的請求。</returns>
+    private static async Task<CreateUserRequest> AdminRequestAsync(IServiceProvider services, string email, string displayName, string password)
+    {
+        if (services.GetService<ITenantProvisioner>() is not null)
+        {
+            return new CreateUserRequest(email, displayName, password);
+        }
+
+        var roles = await services.GetRequiredService<RoleSeeder>().EnsureAsync(CancellationToken.None);
+        return new CreateUserRequest(email, displayName, password, roles[SeedRoles.Admin], DataScope.Tenant);
     }
 
     /// <summary>

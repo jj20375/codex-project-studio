@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Modules.Access;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
@@ -8,10 +9,11 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts;
 /// 員工帳號管理；查看、新增與修改各自需要 <see cref="Permissions.UserRead"/>、<see cref="Permissions.UserCreate"/>、<see cref="Permissions.UserUpdate"/> 權限。
 /// </summary>
 /// <param name="service">帳號業務邏輯。</param>
+/// <param name="access">授權檢查：新增帳號與停用時不能超出操作者自己的權限。</param>
 [ApiController]
 [Route("api/users")]
 [Authorize]
-public sealed class UsersController(AccountsService service) : ControllerBase
+public sealed class UsersController(AccountsService service, AccessService access) : ControllerBase
 {
     /// <summary>
     /// 列出全部員工帳號。
@@ -32,7 +34,19 @@ public sealed class UsersController(AccountsService service) : ControllerBase
     [Authorize(Policy = Permissions.UserCreate)]
     public async Task<ActionResult<UserResponse>> Create(CreateUserRequest request, CancellationToken cancellationToken)
     {
-        var result = await service.CreateUserAsync(request, cancellationToken);
+        if (AuthClaims.ActorOf(User) is not { } actor)
+        {
+            return Unauthorized();
+        }
+
+        // 不能指派自己沒有的權限或比自己大的資料範圍
+        var check = await access.CheckAssignmentAsync(actor, request.RoleId, request.DataScope, cancellationToken);
+        if (check.Outcome != AccessOutcome.Succeeded)
+        {
+            return this.ToProblem(check);
+        }
+
+        var result = await service.CreateUserAsync(request, actor, cancellationToken);
         return result.Outcome switch
         {
             CreateUserOutcome.Created when result.User is { } user => CreatedAtAction(nameof(List), user),
@@ -53,13 +67,18 @@ public sealed class UsersController(AccountsService service) : ControllerBase
     [Authorize(Policy = Permissions.UserUpdate)]
     public async Task<IActionResult> SetActive(long id, SetUserActiveRequest request, CancellationToken cancellationToken)
     {
-        var actorId = AuthClaims.UserId(User);
-        if (actorId is null)
+        if (AuthClaims.ActorOf(User) is not { } actor)
         {
             return Unauthorized();
         }
 
-        return await service.SetActiveAsync(id, request.IsActive, actorId.Value, cancellationToken) switch
+        // 停用自己另有明確的錯誤訊息；其餘情況不能管理權限比自己大的帳號
+        if (id != actor.UserId && await access.CheckManageUserAsync(actor, id, cancellationToken) is { Outcome: not AccessOutcome.Succeeded } check)
+        {
+            return this.ToProblem(check);
+        }
+
+        return await service.SetActiveAsync(id, request.IsActive, actor, cancellationToken) switch
         {
             SetUserActiveOutcome.Updated => NoContent(),
             SetUserActiveOutcome.NotFound => Problem(statusCode: StatusCodes.Status404NotFound, title: "找不到這個帳號"),

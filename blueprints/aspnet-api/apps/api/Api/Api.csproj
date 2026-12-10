@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>{{projectName.pascal}}.Api</RootNamespace>
+    <AssemblyName>{{projectName.pascal}}.Api</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 驗證 access token（JWT）；簽章金鑰只放 .env -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.0">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <!-- Pomelo 9.0.0 預設帶入的 MySqlConnector 2.4.0 有已知弱點，明確指定修正後的版本 -->
+    <PackageReference Include="MySqlConnector" Version="2.6.2" />
+    <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="9.0.0" />
+  </ItemGroup>
+
+</Project>

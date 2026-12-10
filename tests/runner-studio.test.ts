@@ -341,6 +341,23 @@ test('aspnet-astro-vue 藍圖：試建成功並提供兩個範本，C# 命名空
   assert.equal(report.ok, true);
 });
 
+test('aspnet-api 與 astro-vue 變體藍圖：試建成功、只含自己的分層與功能範本，建案後驗收通過', async () => {
+  const cases = [
+    { source: 'blueprints/aspnet-api', recipe: 'api-module', absent: 'apps/web/' },
+    { source: 'blueprints/astro-vue', recipe: 'ui-component', absent: 'apps/api/' },
+  ];
+  for (const { source, recipe, absent } of cases) {
+    const files = await blueprintFiles(source);
+    assert.ok(!files.some(file => file.path.startsWith(absent)), `${source} 不應含 ${absent}`);
+    const { recipes } = await verifyBlueprint({ value: { files }, exec: passingExec });
+    assert.deepEqual(recipes.map(item => item.id), [recipe], source);
+    const { sessionId } = await createBlueprintProject(source);
+    const report = await check(sessionId);
+    assert.deepEqual(report.findings, [], source);
+    assert.equal(report.ok, true, source);
+  }
+});
+
 test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Controller 權限標記、Vue 重複 UI、檔頭與命名違規各自被抓到，合法引用不誤報', async () => {
   const { project, sessionId } = await createBlueprintProject(aspnetBlueprint);
   const row = '<div class="flex gap-2 p-4 rounded"><span>{{ a }}</span><b>x</b><i>y</i></div>';

@@ -1,0 +1,88 @@
+{
+  "version": "1.3.0",
+  "layers": [
+    "frontend"
+  ],
+  "baseline": [
+    "auth-login",
+    "audit-log",
+    "permissions"
+  ],
+  "verify": {
+    "setup": [
+      "npm ci"
+    ]
+  },
+  "files": [
+    ".editorconfig",
+    ".env.example",
+    ".gitattributes",
+    ".gitignore",
+    ".studio/conventions.json",
+    ".studio/recipes/ui-component/Component.vue.tpl",
+    ".studio/recipes/ui-component/SharedComponent.vue.tpl",
+    ".studio/recipes/ui-component/recipe.json",
+    "AGENTS.md",
+    "README.md",
+    "apps/web/astro.config.mjs",
+    "apps/web/package.json",
+    "apps/web/src/components/LoginForm.vue",
+    "apps/web/src/components/SessionBar.vue",
+    "apps/web/src/components/StatusCard.vue",
+    "apps/web/src/components/accessApi.ts",
+    "apps/web/src/components/admin/AdminHome.vue",
+    "apps/web/src/components/admin/AdminShell.vue",
+    "apps/web/src/components/admin/AuditLogsPage.vue",
+    "apps/web/src/components/admin/DataScopeSelect.vue",
+    "apps/web/src/components/admin/RoleSelect.vue",
+    "apps/web/src/components/admin/RolesPage.vue",
+    "apps/web/src/components/admin/UserAccessPanel.vue",
+    "apps/web/src/components/admin/UsersPage.vue",
+    "apps/web/src/components/adminNav.ts",
+    "apps/web/src/components/apiBase.ts",
+    "apps/web/src/components/apiClient.ts",
+    "apps/web/src/components/auditApi.ts",
+    "apps/web/src/components/authApi.ts",
+    "apps/web/src/components/authTypes.ts",
+    "apps/web/src/components/currentUser.ts",
+    "apps/web/src/components/sessionStore.ts",
+    "apps/web/src/components/statusApi.ts",
+    "apps/web/src/components/ui/BaseCard.vue",
+    "apps/web/src/components/ui/FormField.vue",
+    "apps/web/src/components/ui/PermissionPicker.vue",
+    "apps/web/src/components/usersApi.ts",
+    "apps/web/src/env.d.ts",
+    "apps/web/src/layouts/BaseLayout.astro",
+    "apps/web/src/pages/admin/audit-logs.astro",
+    "apps/web/src/pages/admin/index.astro",
+    "apps/web/src/pages/admin/roles.astro",
+    "apps/web/src/pages/admin/users.astro",
+    "apps/web/src/pages/index.astro",
+    "apps/web/src/pages/login.astro",
+    "apps/web/tsconfig.json",
+    "package-lock.json",
+    "package.json",
+    "scripts/run-with-env.mjs"
+  ],
+  "modules": {
+    "multi-tenant": {
+      "version": "1.0.0",
+      "files": [
+        "apps/web/src/components/tenants/TenantsPage.vue",
+        "apps/web/src/components/tenants/navEntry.ts",
+        "apps/web/src/components/tenants/tenantsApi.ts",
+        "apps/web/src/pages/admin/tenants.astro"
+      ]
+    },
+    "department-tree": {
+      "version": "1.0.0",
+      "files": [
+        "apps/web/src/components/departments/DepartmentSelect.vue",
+        "apps/web/src/components/departments/DepartmentsPage.vue",
+        "apps/web/src/components/departments/departmentsApi.ts",
+        "apps/web/src/components/departments/navEntry.ts",
+        "apps/web/src/pages/admin/departments.astro"
+      ]
+    }
+  }
+}

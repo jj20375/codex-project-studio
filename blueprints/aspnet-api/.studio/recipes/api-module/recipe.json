@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "api-module",
+  "name": "ASP.NET API 模組",
+  "description": "建立 Controller、Service、契約、Entity 與 Repository，註冊到 DI 與 AppDbContext，並附 Service 測試",
+  "params": {
+    "route": {
+      "type": "string",
+      "default": "{{name.kebab}}",
+      "pattern": "^[a-z0-9-]+(?:/[a-z0-9-]+)*$",
+      "description": "路由（api/ 之後的路徑）"
+    },
+    "withTests": {
+      "type": "boolean",
+      "default": true,
+      "description": "同時建立 Service 單元測試"
+    }
+  },
+  "files": [
+    {
+      "template": "Controller.cs.tpl",
+      "target": "apps/api/Api/Modules/{{name.pascal}}/{{name.pascal}}Controller.cs"
+    },
+    {
+      "template": "Service.cs.tpl",
+      "target": "apps/api/Api/Modules/{{name.pascal}}/{{name.pascal}}Service.cs"
+    },
+    {
+      "template": "Contracts.cs.tpl",
+      "target": "apps/api/Api/Modules/{{name.pascal}}/{{name.pascal}}Contracts.cs"
+    },
+    {
+      "template": "Entity.cs.tpl",
+      "target": "apps/api/Api/Modules/{{name.pascal}}/Data/{{name.pascal}}Entity.cs"
+    },
+    {
+      "template": "IRepository.cs.tpl",
+      "target": "apps/api/Api/Modules/{{name.pascal}}/Data/I{{name.pascal}}Repository.cs"
+    },
+    {
+      "template": "Repository.cs.tpl",
+      "target": "apps/api/Api/Modules/{{name.pascal}}/Data/{{name.pascal}}Repository.cs"
+    },
+    {
+      "template": "ServiceTests.cs.tpl",
+      "target": "apps/api/Api.Tests/Modules/{{name.pascal}}/{{name.pascal}}ServiceTests.cs",
+      "when": "withTests"
+    }
+  ],
+  "inserts": [
+    {
+      "target": "apps/api/Api/Infrastructure/ModuleRegistration.cs",
+      "marker": "studio:module-services",
+      "text": "services.AddScoped<Modules.{{name.pascal}}.Data.I{{name.pascal}}Repository, Modules.{{name.pascal}}.Data.{{name.pascal}}Repository>();\nservices.AddScoped<Modules.{{name.pascal}}.{{name.pascal}}Service>();"
+    },
+    {
+      "target": "apps/api/Api/Infrastructure/Persistence/AppDbContext.cs",
+      "marker": "studio:db-sets",
+      "text": "/// <summary>{{name.pascal}} 資料表。</summary>\npublic DbSet<Modules.{{name.pascal}}.Data.{{name.pascal}}Entity> {{name.pascal}} => Set<Modules.{{name.pascal}}.Data.{{name.pascal}}Entity>();"
+    }
+  ],
+  "next": [
+    "依需求調整 {{name.pascal}}Entity 的欄位與 {{name.pascal}}EntityConfiguration 的資料表設定（資料表與欄位都要有繁體中文 Comment）",
+    "執行 npm run migrations:add -- Add{{name.pascal}} 產生 migration，再以 npm run migrations:apply 套用",
+    "把 {{name.pascal}}Service 的業務規則補進 apps/api/Api.Tests/Modules/{{name.pascal}}/ 的測試"
+  ]
+}

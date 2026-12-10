@@ -98,13 +98,13 @@ public sealed class AuthInfrastructureTests
     }
 
     [Fact]
-    public async Task AccessToken_CarriesIdentityRoleVersionAndSessionAndExpiresInTheConfiguredTime()
+    public async Task AccessToken_CarriesIdentityVersionSessionAndModuleClaimsAndExpiresInTheConfiguredTime()
     {
         var clock = new TestClock();
         var issuer = new JwtAccessTokenIssuer(_settings, clock);
         var session = Guid.NewGuid();
 
-        var issued = issuer.Issue(new AccessTokenSubject(7, "小明", AppRoles.Staff, AuthVersion: 3, session));
+        var issued = issuer.Issue(new AccessTokenSubject(7, "小明", AuthVersion: 3, session, [new System.Security.Claims.Claim(AuthClaims.TenantClaim, "5")]));
 
         Assert.Equal(clock.GetUtcNow().AddMinutes(15), issued.ExpiresAt);
         var result = await new JsonWebTokenHandler().ValidateTokenAsync(issued.Token, Parameters(clock));
@@ -112,7 +112,7 @@ public sealed class AuthInfrastructureTests
         var principal = new System.Security.Claims.ClaimsPrincipal(result.ClaimsIdentity);
         Assert.Equal(7, AuthClaims.UserId(principal));
         Assert.Equal("小明", result.ClaimsIdentity.FindFirst(AuthClaims.NameClaim)!.Value);
-        Assert.Equal(AppRoles.Staff, result.ClaimsIdentity.FindFirst(AuthClaims.RoleClaim)!.Value);
+        Assert.Equal(5, AuthClaims.TenantId(principal));
         Assert.Equal(3, AuthClaims.AuthVersion(principal));
         Assert.Equal(session, AuthClaims.SessionId(principal));
     }
@@ -121,7 +121,7 @@ public sealed class AuthInfrastructureTests
     public async Task AccessToken_IsRejectedWhenExpiredTamperedOrSignedWithAnotherKey()
     {
         var clock = new TestClock();
-        var issued = new JwtAccessTokenIssuer(_settings, clock).Issue(new AccessTokenSubject(1, "x", AppRoles.Staff, AuthVersion: 1, Guid.NewGuid()));
+        var issued = new JwtAccessTokenIssuer(_settings, clock).Issue(new AccessTokenSubject(1, "x", AuthVersion: 1, Guid.NewGuid(), []));
         var handler = new JsonWebTokenHandler();
 
         Assert.True((await handler.ValidateTokenAsync(issued.Token, Parameters(clock))).IsValid);
@@ -131,7 +131,7 @@ public sealed class AuthInfrastructureTests
         Assert.False((await handler.ValidateTokenAsync($"{parts[0]}.{tamperedPayload}.{parts[2]}", Parameters(clock))).IsValid);
 
         var otherKey = new AuthSettings("another-signing-key-0123456789-abcdef-0123456789", 15, 14, 10, "issuer", "audience", [], 10, 60);
-        var forged = new JwtAccessTokenIssuer(otherKey, clock).Issue(new AccessTokenSubject(1, "x", AppRoles.Staff, AuthVersion: 1, Guid.NewGuid()));
+        var forged = new JwtAccessTokenIssuer(otherKey, clock).Issue(new AccessTokenSubject(1, "x", AuthVersion: 1, Guid.NewGuid(), []));
         Assert.False((await handler.ValidateTokenAsync(forged.Token, Parameters(clock))).IsValid);
 
         clock.Advance(TimeSpan.FromMinutes(16));
@@ -171,7 +171,6 @@ public sealed class AuthInfrastructureTests
         ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
         ClockSkew = TimeSpan.Zero,
         NameClaimType = AuthClaims.NameClaim,
-        RoleClaimType = AuthClaims.RoleClaim,
         LifetimeValidator = (notBefore, expires, _, _) => (notBefore is null || notBefore <= time.GetUtcNow().UtcDateTime) && expires is { } end && end > time.GetUtcNow().UtcDateTime,
     };
 

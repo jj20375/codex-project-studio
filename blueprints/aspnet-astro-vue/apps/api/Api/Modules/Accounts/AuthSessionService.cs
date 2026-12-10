@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.Extensions.Logging;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
 using {{projectName.pascal}}.Api.Infrastructure.Transactions;
@@ -16,7 +17,8 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts;
 /// <param name="settings">登入設定：refresh token 時效與重複使用的寬限秒數。</param>
 /// <param name="unitOfWork">交易；換發的各個寫入一起提交或一起還原。</param>
 /// <param name="timeProvider">時間來源，測試時可替換。</param>
-/// <param name="logger">記錄偵測到的 refresh token 重複使用（不含 token 內容）；之後加上稽核紀錄能力時，改成寫稽核。</param>
+/// <param name="logger">記錄偵測到的 refresh token 重複使用（不含 token 內容）。</param>
+/// <param name="claimSources">模組在 access token 加入的宣告（例如多組織的 tenant_id）。</param>
 public sealed partial class AuthSessionService(
     AccountsService accounts,
     IRefreshTokenRepository refreshTokens,
@@ -24,7 +26,8 @@ public sealed partial class AuthSessionService(
     AuthSettings settings,
     IUnitOfWork unitOfWork,
     TimeProvider timeProvider,
-    ILogger<AuthSessionService> logger)
+    ILogger<AuthSessionService> logger,
+    IEnumerable<IAccessTokenClaimSource> claimSources)
 {
     /// <summary>
     /// 以電子郵件與密碼登入；成功時開一次新的登入（新的 refresh token 家族）並簽發兩種 token。
@@ -119,7 +122,13 @@ public sealed partial class AuthSessionService(
         await refreshTokens.AddAsync(
             new RefreshTokenEntity { UserId = user.Id, FamilyId = familyId, TokenHash = hash, CreatedAt = now.UtcDateTime, ExpiresAt = expires.UtcDateTime },
             cancellationToken);
-        var access = issuer.Issue(new AccessTokenSubject(user.Id, user.DisplayName, user.Role, authVersion, familyId));
+        var claims = new List<Claim>();
+        foreach (var source in claimSources)
+        {
+            claims.AddRange(await source.ClaimsForAsync(user.Id, cancellationToken));
+        }
+
+        var access = issuer.Issue(new AccessTokenSubject(user.Id, user.DisplayName, authVersion, familyId, claims));
         return new IssuedSession(new SessionResponse(access.Token, access.ExpiresAt, user), token, expires);
     }
 }

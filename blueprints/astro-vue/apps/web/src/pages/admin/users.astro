@@ -1,0 +1,9 @@
+---
+/** @file 帳號管理頁；畫面與權限判斷在 UsersPage.vue，資料一律經後端 API 檢查權限。 */
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import UsersPage from '../../components/admin/UsersPage.vue';
+---
+
+<BaseLayout title="帳號">
+  <UsersPage client:load />
+</BaseLayout>

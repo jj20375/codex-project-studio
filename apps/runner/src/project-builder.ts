@@ -7,7 +7,7 @@ import { assertChecksPassed, declaredCommands, runBlueprintCommands, type CheckR
 import { parseJson, runSafe, runStudio, SafeError, studioBinary, type RunResult } from './studio-runner.js';
 
 /** 藍圖檔案總大小上限（位元組）。 */
-const maxTotalBytes = 640 * 1024;
+const maxTotalBytes = 1024 * 1024;
 /** git init 的逾時（毫秒）。 */
 const gitInitTimeoutMs = 30_000;
 /** 建置時 studio lock、sync、check 各自的逾時（毫秒）；API 的 runner/createProject、runner/verifyBlueprint 逾時（apps/api/src/runner.ts）須大於 git init 加三個步驟的總和。 */
@@ -47,9 +47,9 @@ function reserved(path: string): boolean {
     || lower === '.git' || lower.startsWith('.git/');
 }
 
-/** 檔案清單 schema：沿用路徑規則（每段安全字元、無 . 與 ..、≤ 240 字、單檔 ≤ 640 KiB、1～200 個），另外拒絕保留路徑、大小寫重複與總量過大，避免藍圖覆蓋 lock、hooks、git 設定或由 runner 複製的 studio。 */
+/** 檔案清單 schema：沿用路徑規則（每段安全字元、無 . 與 ..、≤ 240 字、單檔 ≤ 640 KiB、整批 ≤ 1 MiB、1～300 個），另外拒絕保留路徑、大小寫重複與總量過大，避免藍圖覆蓋 lock、hooks、git 設定或由 runner 複製的 studio。 */
 export const filesSchema = z.array(blueprintFileSchema)
-  .min(1).max(200)
+  .min(1).max(300)
   .refine(files => files.every(file => !reserved(file.path)), { error: '檔案路徑包含保留位置' })
   .refine(files => new Set(files.map(file => file.path.toLowerCase())).size === files.length, { error: '檔案路徑重複' })
   .refine(files => files.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0) <= maxTotalBytes, { error: '藍圖內容過大' });

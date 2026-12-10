@@ -60,7 +60,7 @@ public sealed class AuthApiTests(AuthApiFixture fixture) : IClassFixture<AuthApi
 
         // 用別的金鑰簽的、改過內容的、沒有簽章的（alg none）都不接受
         var otherSettings = new AuthSettings("another-signing-key-0123456789-abcdef-0123456789", 15, 14, 10, "{{projectName}}", "{{projectName}}-web", [], 10, 60);
-        var forged = new JwtAccessTokenIssuer(otherSettings, TimeProvider.System).Issue(new AccessTokenSubject(1, "x", AppRoles.Admin, AuthVersion: 1, Guid.NewGuid())).Token;
+        var forged = new JwtAccessTokenIssuer(otherSettings, TimeProvider.System).Issue(new AccessTokenSubject(1, "x", AuthVersion: 1, Guid.NewGuid(), [])).Token;
         Assert.Equal(HttpStatusCode.Unauthorized, (await fixture.SendAsync(HttpMethod.Get, "/api/auth/me", access: forged)).StatusCode);
         var parts = login.Access.Split('.');
         var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"sub\":\"1\",\"role\":\"admin\"}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');

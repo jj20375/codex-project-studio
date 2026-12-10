@@ -1,0 +1,9 @@
+---
+/** @file 管理首頁：列出登入者可用的管理功能；畫面與權限判斷在 AdminHome.vue，資料一律經後端 API 檢查權限。 */
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import AdminHome from '../../components/admin/AdminHome.vue';
+---
+
+<BaseLayout title="管理">
+  <AdminHome client:load />
+</BaseLayout>

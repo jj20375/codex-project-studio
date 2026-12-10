@@ -3,11 +3,11 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, readdir, unlink, writeFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { catalog, catalogVersion, effectiveCatalog, resolveDataModel, type Capability, type ResolvedDataTable } from './capability-catalog';
+import { catalog, catalogVersion, codeLayers, effectiveCatalog, resolveDataModel, scopeToBlueprint, type Capability, type CapabilityLevel, type ResolvedDataTable } from './capability-catalog';
 import { config } from './config';
 import { needsUsingSort, sortUsings } from './csharp-usings';
 import { localFiles } from './local-files';
-import { blueprintByteLimit, blueprintManifest, blueprintSchema, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
+import { blueprintByteLimit, blueprintManifest, blueprintSchema, blueprintScopeProblem, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
 import { rpc } from './runner';
 import { findTemplate } from './templates';
 import { identifier, parse } from './validation';
@@ -82,15 +82,29 @@ export async function readBlueprintDraft(id: string): Promise<BlueprintRelease> 
   if (modules.some(([key]) => !catalog.some(item => item.id === key && ['modules', 'topology', 'delivery'].includes(item.group)))) {
     throw new BadRequestException('藍圖模組須使用能力目錄中的模組、部署或交付代號');
   }
+  const scopeProblem = blueprintScopeProblem(manifest);
+  if (scopeProblem) throw new BadRequestException(scopeProblem);
   const paths = [...manifest.files, ...modules.flatMap(([, module]) => module.files)];
   checkBlueprintPaths(paths);
-  if (paths.length > 199) throw new BadRequestException('藍圖最多可含 199 個來源檔');
+  if (paths.length > 299) throw new BadRequestException('藍圖最多可含 299 個來源檔');
   const files = await localFiles<BlueprintFile[]>({ method: 'blueprintRead', input: { ...input, paths: [...paths, blueprintManifest] } });
   const last = files.pop();
   if (last?.text !== entry.text) throw new ConflictException('藍圖宣告已變更，請重新預覽');
   checkConventions({ text: files.find(file => file.path === conventionsPath)?.text, version: manifest.version });
-  const published = { items: effectiveCatalog(template.capabilities), catalogVersion, templateVersion: template.version };
+  const published = { items: publishedItems({ manifest, levels: template.capabilities }), catalogVersion, templateVersion: template.version };
   return { manifest, files, published, digest: contentDigest({ manifest, files, published }), publishedAt: new Date().toISOString() };
+}
+
+/**
+ * 發布時的能力清單：套用範本覆寫後，再依藍圖內容調整（內建能力一律必要、附程式的能力標為可建立、缺少的分層專屬能力不提供）。
+ * 內建能力即使範本設為不提供也會保留，因為骨架本來就含有它的程式。
+ * @param input 已驗證的藍圖宣告與範本的能力覆寫。
+ * @returns 依目錄順序的能力。
+ */
+export function publishedItems({ manifest, levels = {} }: { manifest: BlueprintManifest; levels?: Record<string, CapabilityLevel> }): Capability[] {
+  const baseline = manifest.baseline ?? [];
+  const items = effectiveCatalog({ ...levels, ...Object.fromEntries(baseline.map(id => [id, 'required' as const])) });
+  return scopeToBlueprint({ items, baseline, modules: Object.keys(manifest.modules), layers: manifest.layers ?? codeLayers });
 }
 
 /** conventions.json 必須是 JSON 物件，且 version 與藍圖版本一致，才不會讓專案內的規範版本與藍圖版本各說各話。 @param input 檔案文字與藍圖版本。 */
@@ -159,7 +173,8 @@ export async function previewBlueprint(id: string) {
   return { ...describeBlueprint(release), recipes: recipes.map(({ id, name, description }) => ({ id, name, description })), checks: checks ?? [] };
 }
 
-function releasesDirectory(id: string) { return resolve(config.DATA_DIR, 'blueprints', id); }
+/** 範本已發布藍圖版本的保存位置；刪除範本時一併移除。 @param id 範本識別碼（已驗證為 UUID）。 @returns 資料夾絕對路徑。 */
+export function releasesDirectory(id: string) { return resolve(config.DATA_DIR, 'blueprints', id); }
 
 /** 僅保存使用者預覽過的內容，並拒絕覆蓋已發布的版本編號；發布前一定再試建一次。 */
 export async function publishBlueprint({ id, digest }: { id: string; digest: string }) {

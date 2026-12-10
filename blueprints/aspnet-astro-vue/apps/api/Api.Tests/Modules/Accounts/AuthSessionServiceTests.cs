@@ -23,9 +23,10 @@ public sealed class AuthSessionServiceTests
 
     public AuthSessionServiceTests()
     {
-        _accounts = new AccountsService(new InMemoryUsers(_users), new PasswordHasher<UserEntity>(), _clock, _tokens, new ImmediateUnitOfWork());
+        _accounts = new AccountsService(
+            new InMemoryUsers(_users), new PasswordHasher<UserEntity>(), _clock, _tokens, new ImmediateUnitOfWork(), new FakeAccessEvaluator(_users), [], new RecordingAuditTrail());
         var settings = new AuthSettings("unit-test-signing-key-0123456789-abcdef-0123456789", 15, 14, 10, "issuer", "audience", [], 10, 60);
-        _sessions = new AuthSessionService(_accounts, _tokens, _issuer, settings, new ImmediateUnitOfWork(), _clock, _logger);
+        _sessions = new AuthSessionService(_accounts, _tokens, _issuer, settings, new ImmediateUnitOfWork(), _clock, _logger, [new FixedClaimSource()]);
     }
 
     [Fact]
@@ -46,7 +47,7 @@ public sealed class AuthSessionServiceTests
         Assert.Equal(_clock.GetUtcNow().UtcDateTime.AddDays(14), stored.ExpiresAt);
         Assert.Equal(stored.FamilyId, _issuer.Subjects.Single().SessionId);
         Assert.Equal(_users.Single(candidate => candidate.Id == user.Id).AuthVersion, _issuer.Subjects.Single().AuthVersion);
-        Assert.Equal(AppRoles.Staff, _issuer.Subjects.Single().Role);
+        Assert.Equal("42", Assert.Single(_issuer.Subjects.Single().ExtraClaims).Value);
     }
 
     [Fact]
@@ -173,10 +174,10 @@ public sealed class AuthSessionServiceTests
     public async Task RefreshAsync_RejectsDeactivatedUsersAndRevokesTheLogin()
     {
         var user = await CreateUserAsync();
-        var admin = await CreateUserAsync("admin@example.com", AppRoles.Admin);
+        var admin = await CreateUserAsync("admin@example.com", TestRoles.Admin);
         var login = (await LoginAsync()).Issued!;
 
-        await _accounts.SetActiveAsync(user.Id, isActive: false, actorId: admin.Id, TestContext.Current.CancellationToken);
+        await _accounts.SetActiveAsync(user.Id, isActive: false, new Actor(admin.Id, "管理員"), TestContext.Current.CancellationToken);
 
         Assert.Equal(RefreshOutcome.Invalid, (await _sessions.RefreshAsync(login.RefreshToken, TestContext.Current.CancellationToken)).Outcome);
         Assert.All(_tokens.Tokens.Where(token => token.UserId == user.Id), token => Assert.NotNull(token.RevokedAt));
@@ -197,18 +198,18 @@ public sealed class AuthSessionServiceTests
     }
 
     [Fact]
-    public async Task RefreshAsync_NewTokensCarryTheCurrentAuthVersionAndRole()
+    public async Task RefreshAsync_NewTokensCarryTheCurrentAuthVersionAndPermissions()
     {
         var user = await CreateUserAsync();
         var login = (await LoginAsync()).Issued!;
         var stored = _users.Single(candidate => candidate.Id == user.Id);
         stored.AuthVersion = 7;
-        stored.Role = AppRoles.Admin;
+        stored.RoleId = TestRoles.Admin;
 
         var refreshed = await _sessions.RefreshAsync(login.RefreshToken, TestContext.Current.CancellationToken);
 
         Assert.Equal(7, _issuer.Subjects.Last().AuthVersion);
-        Assert.Equal(AppRoles.Admin, refreshed.Issued!.Session.User.Role);
+        Assert.Equal("系統管理員", refreshed.Issued!.Session.User.RoleName);
         Assert.Contains(Permissions.UserRead, refreshed.Issued.Session.User.Permissions);
     }
 
@@ -231,9 +232,9 @@ public sealed class AuthSessionServiceTests
 
     private Task<LoginSessionResult> LoginAsync() => _sessions.LoginAsync(new LoginRequest("staff@example.com", Password), TestContext.Current.CancellationToken);
 
-    private async Task<UserResponse> CreateUserAsync(string email = "staff@example.com", string role = AppRoles.Staff)
+    private async Task<UserResponse> CreateUserAsync(string email = "staff@example.com", long role = TestRoles.Staff)
     {
-        var result = await _accounts.CreateUserAsync(new CreateUserRequest(email, "測試", role, Password), TestContext.Current.CancellationToken);
+        var result = await _accounts.CreateUserAsync(new CreateUserRequest(email, "測試", Password, role), null, TestContext.Current.CancellationToken);
         return result.User!;
     }
 
@@ -265,30 +266,5 @@ public sealed class AuthSessionServiceTests
                 Warnings.Add(formatter(state, exception));
             }
         }
-    }
-
-    /// <summary>以記憶體清單模擬帳號資料表。</summary>
-    private sealed class InMemoryUsers(List<UserEntity> users) : IUserRepository
-    {
-        public Task<UserEntity?> FindByEmailAsync(string email, CancellationToken cancellationToken) =>
-            Task.FromResult(users.SingleOrDefault(user => user.Email == email));
-
-        public Task<UserEntity?> FindByIdAsync(long id, CancellationToken cancellationToken) =>
-            Task.FromResult(users.SingleOrDefault(user => user.Id == id));
-
-        public Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken) =>
-            Task.FromResult(users.SingleOrDefault(user => user.Id == id));
-
-        public Task<IReadOnlyList<UserEntity>> ListAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<UserEntity>>([.. users]);
-
-        public Task<bool> AddAsync(UserEntity user, CancellationToken cancellationToken)
-        {
-            user.Id = users.Count + 1;
-            users.Add(user);
-            return Task.FromResult(true);
-        }
-
-        public Task SaveChangesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

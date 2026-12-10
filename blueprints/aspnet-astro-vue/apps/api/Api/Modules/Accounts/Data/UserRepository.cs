@@ -12,7 +12,7 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
 {
     /// <inheritdoc />
     public Task<UserEntity?> FindByEmailAsync(string email, CancellationToken cancellationToken) =>
-        db.Users.SingleOrDefaultAsync(user => user.Email == email, cancellationToken);
+        db.Users.IgnoreQueryFilters().SingleOrDefaultAsync(user => user.Email == email, cancellationToken);
 
     /// <inheritdoc />
     public Task<UserEntity?> FindByIdAsync(long id, CancellationToken cancellationToken) =>
@@ -20,11 +20,22 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
 
     /// <inheritdoc />
     public Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken) =>
-        db.Users.AsNoTracking().SingleOrDefaultAsync(user => user.Id == id, cancellationToken);
+        db.Users.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(user => user.Id == id, cancellationToken);
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<UserEntity>> ListAsync(CancellationToken cancellationToken) =>
-        await db.Users.AsNoTracking().OrderBy(user => user.Id).ToListAsync(cancellationToken);
+    public async Task<IReadOnlyList<UserWithRole>> ListAsync(CancellationToken cancellationToken)
+    {
+        var rows = await (from user in db.Users.AsNoTracking()
+                          join role in db.Roles on user.RoleId equals role.Id into roles
+                          from role in roles.DefaultIfEmpty()
+                          orderby user.Id
+                          select new { user, RoleName = role == null ? null : role.Name }).ToListAsync(cancellationToken);
+        return [.. rows.Select(row => new UserWithRole(row.user, row.RoleName))];
+    }
+
+    /// <inheritdoc />
+    public Task<string?> RoleNameAsync(long roleId, CancellationToken cancellationToken) =>
+        db.Roles.Where(role => role.Id == roleId).Select(role => role.Name).SingleOrDefaultAsync(cancellationToken);
 
     /// <inheritdoc />
     public async Task<bool> AddAsync(UserEntity user, CancellationToken cancellationToken)

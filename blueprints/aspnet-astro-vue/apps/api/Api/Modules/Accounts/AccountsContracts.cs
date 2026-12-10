@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using {{projectName.pascal}}.Api.Infrastructure.Auth;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
@@ -17,9 +18,11 @@ public sealed record LoginRequest(
 /// <param name="Id">識別碼。</param>
 /// <param name="Email">電子郵件。</param>
 /// <param name="DisplayName">顯示名稱。</param>
-/// <param name="Role">角色代號。</param>
-/// <param name="Permissions">角色擁有的權限，依字母排序。</param>
-public sealed record CurrentUserResponse(long Id, string Email, string DisplayName, string Role, IReadOnlyList<string> Permissions);
+/// <param name="RoleName">角色名稱，供畫面顯示；尚未指派角色為 null。</param>
+/// <param name="DataScope">資料範圍。</param>
+/// <param name="Permissions">目前的有效權限，依字母排序；只用來決定畫面要顯示哪些功能，真正的檢查在每個 API。</param>
+/// <param name="IsPlatform">是否為平台帳號（啟用多組織且不屬於任何租戶），畫面據此顯示租戶管理。</param>
+public sealed record CurrentUserResponse(long Id, string Email, string DisplayName, string? RoleName, DataScope DataScope, IReadOnlyList<string> Permissions, bool IsPlatform);
 
 /// <summary>
 /// 帳密驗證的結果；簽發 token 由登入狀態服務接手。
@@ -102,23 +105,27 @@ public enum LoginOutcome
 /// <param name="Id">識別碼。</param>
 /// <param name="Email">電子郵件。</param>
 /// <param name="DisplayName">顯示名稱。</param>
-/// <param name="Role">角色代號。</param>
+/// <param name="RoleId">角色；尚未指派為 null。</param>
+/// <param name="RoleName">角色名稱。</param>
+/// <param name="DataScope">資料範圍。</param>
 /// <param name="IsActive">是否啟用。</param>
 /// <param name="CreatedAt">建立時間（UTC）。</param>
-public sealed record UserResponse(long Id, string Email, string DisplayName, string Role, bool IsActive, DateTimeOffset CreatedAt);
+public sealed record UserResponse(long Id, string Email, string DisplayName, long? RoleId, string? RoleName, DataScope DataScope, bool IsActive, DateTimeOffset CreatedAt);
 
 /// <summary>
 /// 新增員工帳號的請求。
 /// </summary>
 /// <param name="Email">登入用電子郵件。</param>
 /// <param name="DisplayName">顯示名稱。</param>
-/// <param name="Role">角色代號，須為 AppRoles 定義的角色。</param>
 /// <param name="Password">初始密碼。</param>
+/// <param name="RoleId">角色；可先不指派，之後在帳號授權調整。</param>
+/// <param name="DataScope">資料範圍，預設只看自己的資料。</param>
 public sealed record CreateUserRequest(
     [Required(ErrorMessage = "請填寫電子郵件"), EmailAddress(ErrorMessage = "電子郵件格式不正確"), StringLength(256, ErrorMessage = "電子郵件過長")] string Email,
     [Required(ErrorMessage = "請填寫顯示名稱"), StringLength(100, MinimumLength = 1, ErrorMessage = "顯示名稱須為 1 到 100 字")] string DisplayName,
-    [Required(ErrorMessage = "請選擇角色")] string Role,
-    [Required(ErrorMessage = "請填寫密碼"), StringLength(AccountsService.MaxPasswordLength, MinimumLength = AccountsService.MinPasswordLength, ErrorMessage = "密碼須為 12 到 128 字")] string Password);
+    [Required(ErrorMessage = "請填寫密碼"), StringLength(AccountsService.MaxPasswordLength, MinimumLength = AccountsService.MinPasswordLength, ErrorMessage = "密碼須為 12 到 128 字")] string Password,
+    long? RoleId = null,
+    DataScope DataScope = DataScope.Own);
 
 /// <summary>
 /// 新增帳號的結果。
