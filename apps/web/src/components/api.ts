@@ -14,7 +14,7 @@ export interface Session {
   /** 官方累積用量；未回傳時為未知。 */ usage: Usage | null;
   /** 最近更新時間。 */ updatedAt: string;
   /** 由範本建立的新專案聊天；一般聊天為 null。 */ templateId: string | null;
-  /** 建立時保存的能力快照；一般聊天與舊範本聊天為 null。 */ selection: { catalogVersion: string; templateVersion: number; capabilities: string[]; blueprint?: { /** 建案代號。 */ name: string; /** 鎖定版。 */ version: string } } | null;
+  /** 建立時保存的能力快照；一般聊天與舊範本聊天為 null。 */ selection: { catalogVersion: string; templateVersion: number; capabilities: string[]; /** 建立時指定的存放位置，匯出時預填。 */ destination?: { /** 上層資料夾。 */ parent: string; /** 新資料夾名稱。 */ name: string }; blueprint?: { /** 建案代號。 */ name: string; /** 鎖定版。 */ version: string } } | null;
 }
 /** 建立專案時可勾選的一項能力，同時描述導入的規範與驗收方式。 */
 export interface Capability {

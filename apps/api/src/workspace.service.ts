@@ -251,13 +251,15 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   /** 建立本機 session；選擇範本時同時以唯讀方式連接範本資料夾。官方 thread 延遲到第一個任務才建立。 @param value 使用者輸入。 @returns 新 session。 */
   async createSession(value: unknown) {
     /** 所有寫入資料先完成邊界驗證。 */
-    const { templateId, capabilities, blueprint, ...input } = parse({ schema: createSessionInput, value });
-    if ((capabilities || blueprint) && !templateId) throw new BadRequestException('能力勾選只適用於從範本建立的聊天');
+    const { templateId, capabilities, blueprint, destination, ...input } = parse({ schema: createSessionInput, value });
+    if ((capabilities || blueprint || destination) && !templateId) throw new BadRequestException('能力勾選與存放位置只適用於從範本建立的聊天');
+    /** 建立前先確認位置存在且新資料夾不存在，不用等專案做完才發現無法匯出。 */
+    if (destination) await localFiles({ method: 'exportCheck', input: destination });
     await this.checkModel(input);
     if (blueprint && templateId) {
       const plan = await planProject({ templateId, ...blueprint, selected: capabilities });
       if (plan.rendered.digest !== blueprint.digest) throw new ConflictException('建案清單已變更，請重新預覽');
-      const selection = { ...plan.selection, blueprint: { name: blueprint.name, version: blueprint.version, digest: plan.release.digest } };
+      const selection = { ...plan.selection, ...(destination ? { destination } : {}), blueprint: { name: blueprint.name, version: blueprint.version, digest: plan.release.digest } };
       const session = await Session.create({ id: randomUUID(), ...input, templateId, selection, usage: null });
       try {
         await rpc({ method: 'runner/createProject', params: { sessionId: session.id, files: plan.rendered.files } });
@@ -270,7 +272,7 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
     /** 先確認範本存在，避免建立無法使用的聊天。 */
     const template = templateId ? await findTemplate(templateId) : null;
     /** 由伺服器重新解析相依與衝突並保存快照，之後範本或目錄改版不影響此聊天。 */
-    const selection = template ? selectionSnapshot({ template, selected: capabilities }) : null;
+    const selection = template ? { ...selectionSnapshot({ template, selected: capabilities }), ...(destination ? { destination } : {}) } : null;
     const session = await Session.create({ id: randomUUID(), ...input, templateId: template?.id ?? null, selection, usage: null });
     if (template) {
       try { await localFiles({ method: 'connect', input: { sessionId: session.id, path: template.root, mode: 'read', excludes: template.excludes } }); }

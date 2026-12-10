@@ -1,7 +1,7 @@
 /** @file 從範本建立新專案前的能力勾選對話框：顯示必要、連帶與互斥關係及交付程度；最終組合由 API 重新解析。 */
 import { useState } from 'react';
 import useSWR from 'swr';
-import { X } from 'lucide-react';
+import { FolderOpen, X } from 'lucide-react';
 import { api, type BlueprintPlan, type BlueprintVersion, type Capability, type Resolution, type Session, type Template, type TemplateCapabilities } from './api';
 import { dependentsOf, groupNames, statusNames } from './capabilitySelection';
 
@@ -25,6 +25,10 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
   const data = release ?? reference;
   /** 使用者明確勾選的代號；null 表示尚未調整，沿用範本預設。連帶項目不存在這裡，才能持續顯示是誰要求的。 */
   const [chosen, setChosen] = useState<string[] | null>(null);
+  /** 專案完成後要匯出的上層資料夾；空字串表示不預先指定，之後在匯出對話框再選。 */
+  const [destinationParent, setDestinationParent] = useState('');
+  /** 匯出的新資料夾名稱，未手動改過時沿用專案代號。 */
+  const [destinationName, setDestinationName] = useState<string | null>(null);
   /** 建立期間停用控制項，避免重複建立聊天。 */
   const [busy, setBusy] = useState(false);
   const selected = chosen ?? data?.defaults ?? [];
@@ -36,6 +40,12 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
       method: 'POST', body: JSON.stringify({ selected: ids, ...(version ? { version } : {}) }),
     }),
   );
+  const folderName = destinationName ?? projectName;
+  /** 由主機原生視窗選擇存放位置；沒有指定時不影響建立。 */
+  async function pickDestination() {
+    try { setDestinationParent((await api<{ path: string }>('/templates/pick', { method: 'POST' })).path); }
+    catch (error) { report(error instanceof Error ? error.message : '無法開啟資料夾選擇視窗'); }
+  }
   const validName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(projectName) && projectName.length <= 64;
   const { data: plan, error: planError } = useSWR<BlueprintPlan>(
     release && validName && resolution && !resolution.conflicts.length && !resolution.unavailable.length
@@ -66,6 +76,7 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
         method: 'POST',
         body: JSON.stringify({
           title: `新專案：${release ? projectName : template.name}`.slice(0, 100), model, effort, templateId: template.id, capabilities: selected,
+          ...(destinationParent ? { destination: { parent: destinationParent, name: folderName } } : {}),
           ...(release && plan ? { blueprint: { version, name: projectName, digest: plan.digest } } : {}),
         }),
       }));
@@ -76,7 +87,7 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
   const activeItems = items.filter(item => active.includes(item.id));
   /** 尚無可執行模組的啟用項目數，提醒使用者這些會由 AI 依規範實作。 */
   const notReady = activeItems.filter(item => !release?.modules[item.id] && item.group !== 'rules' && item.status !== 'ready').length;
-  const blocked = !versions || !!versionsError || !!version && !plan || !resolution || resolution.conflicts.length > 0 || resolution.unavailable.length > 0;
+  const blocked = (!!destinationParent && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(folderName)) || !versions || !!versionsError || !!version && !plan || !resolution || resolution.conflicts.length > 0 || resolution.unavailable.length > 0;
   return <div className="local-folders-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="capability-title" className="local-folders-dialog capability-dialog">
     <header><h2 id="capability-title">從「{template.name}」建立新專案</h2><button className="icon-button" aria-label="關閉能力勾選" onClick={close}><X size={18} /></button></header>
     <p className="form-hint">勾選這個專案需要的能力。必要項目不能取消；勾選有相依的項目時會自動連帶加入並說明原因。{data && <>（能力目錄 {data.catalogVersion}，範本設定第 {data.templateVersion} 版）</>}</p>
@@ -89,6 +100,13 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
       </select></label>
       {release && <label>專案代號<input value={projectName} disabled={busy} onChange={event => setProjectName(event.target.value)} maxLength={64} placeholder="customer-portal" /></label>}
     </fieldset>}
+    <fieldset className="capability-group blueprint-panel">
+      <legend>專案存放位置</legend>
+      <label>上層資料夾（選填）<input value={destinationParent} disabled={busy} onChange={event => setDestinationParent(event.target.value)} placeholder="/Users/me/projects" /></label>
+      <button type="button" className="text-button" disabled={busy} onClick={() => void pickDestination()}><FolderOpen size={15} />選擇位置</button>
+      {destinationParent && <label>資料夾名稱<input value={folderName} disabled={busy} onChange={event => setDestinationName(event.target.value)} maxLength={64} pattern="[a-z0-9][a-z0-9._\-]{0,63}" placeholder="my-new-app" /></label>}
+      <p className="form-hint">專案在工作區的隱藏目錄內開發與驗證，完成後按「匯出專案」複製到這裡；有指定的話匯出時會預填，不會自動寫入主機。建立前會確認位置存在且資料夾尚未存在。</p>
+    </fieldset>
     {!data ? <p className="form-hint">讀取能力清單中…</p> : groupNames.map(group => { const rows = items.filter(item => item.group === group.id); return rows.length ? <fieldset key={group.id} className="capability-group"><legend>{group.label}</legend>{rows.map(item => { const reason = resolution?.added.find(entry => entry.id === item.id); return <label key={item.id} className="capability-row"><input type="checkbox" checked={active.includes(item.id)} disabled={busy || !resolution || item.level === 'required'} onChange={() => toggle(item)} /><span><strong>{item.name}</strong><em className={'capability-status ' + item.status}>{release?.modules[item.id] ? `附骨架 v${release.modules[item.id].version}` : statusNames[item.status]}</em>{item.level === 'required' && <em className="capability-note">必要</em>}{reason && <em className="capability-note">連帶：由「{label(reason.requiredBy)}」要求</em>}<small>{item.summary}</small></span></label>; })}</fieldset> : null; })}
     {resolution && resolution.conflicts.length > 0 && <div role="alert" className="capability-alert">{resolution.conflicts.map(pair => <p key={pair.id + pair.with}>「{label(pair.id)}」與「{label(pair.with)}」不能同時啟用，請取消其中一項。</p>)}</div>}
     {resolution && resolution.unavailable.length > 0 && <div role="alert" className="capability-alert"><p>此範本未提供這些能力或其依賴：{resolution.unavailable.map(label).join('、')}。</p></div>}

@@ -9,6 +9,12 @@ test('建立聊天可帶範本，更新聊天不接受範本欄位', () => {
   assert.throws(() => parse({ schema: sessionInput, value: { title: 'a', model: 'm', effort: 'medium', templateId } }));
   assert.throws(() => parse({ schema: createSessionInput, value: { title: 'a', model: 'm', effort: 'medium', templateId: '../x' } }));
 });
+test('建立聊天可帶存放位置，名稱規則與匯出相同且不接受多餘欄位', () => {
+  const base = { title: 'a', model: 'm', effort: 'medium', templateId: '7b3a75a4-0787-48c1-821b-61729c7e2238' };
+  assert.deepEqual(parse({ schema: createSessionInput, value: { ...base, destination: { parent: '/Users/me/projects', name: 'my-app' } } }).destination, { parent: '/Users/me/projects', name: 'my-app' });
+  assert.throws(() => parse({ schema: createSessionInput, value: { ...base, destination: { parent: '/Users/me/projects', name: 'My App' } } }));
+  assert.throws(() => parse({ schema: createSessionInput, value: { ...base, destination: { parent: '/x', name: 'ok', extra: 1 } } }));
+});
 test('範本排除樣式只允許範本內相對路徑，預設值完整', () => {
   const value = parse({ schema: templateInput, value: { name: '範本', path: '/tmp/t' } });
   assert.deepEqual({ description: value.description, excludes: value.excludes }, { description: '', excludes: [] });

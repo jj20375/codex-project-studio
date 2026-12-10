@@ -7,6 +7,7 @@ import { loadBlueprint, renderBlueprint } from './blueprints';
 import { config } from './config';
 import type { Session, SessionSelection } from './db';
 import { projectRoot, readProjectFile } from './project-fs';
+import { destinationLines } from './template-instructions';
 import { findTemplate, selectionSnapshot } from './templates';
 
 /** 解析建立預覽；系統只產生該版本已發布且使用者勾選的檔案。 */
@@ -165,5 +166,6 @@ export function managedProjectInstructions(selection: SessionSelection) {
     '修改後在 project/ 執行 node .studio/studio.mjs check，結束碼為 0 才算完成；新增功能先執行 node .studio/studio.mjs new --list，有合適的範本就用範本產生。',
     '不要修改 .studio/ 內的檔案；規範需要調整時告知負責人。',
     '驗證後逐項說明已執行、失敗及尚未執行的檢查。',
+    ...destinationLines(selection),
   ].join('\n');
 }

@@ -56,3 +56,11 @@ test('同網域子路徑部署預設不啟用，勾選後可搭配任一拓撲�
     assert.match(instructions, /驗證：用本機反向代理驗證根目錄及子路徑兩種模式/);
   }
 });
+
+test('指定存放位置時指示提到匯出目的地並禁止引導到 .runtime，未指定則不出現', () => {
+  const selection = { catalogVersion, templateVersion: 1, capabilities: [] };
+  const withPlace = templateInstructions({ name: '範本', connectionId: '7b3a75a4-0787-48c1-821b-61729c7e2238', selection: { ...selection, destination: { parent: '/Users/me/projects', name: 'my-app' } } });
+  assert.match(withPlace, /\/Users\/me\/projects\/my-app/);
+  assert.match(withPlace, /不要引導使用者去工作區的 \.runtime/);
+  assert.doesNotMatch(templateInstructions({ name: '範本', connectionId: '7b3a75a4-0787-48c1-821b-61729c7e2238', selection }), /使用者指定專案完成後存放/);
+});

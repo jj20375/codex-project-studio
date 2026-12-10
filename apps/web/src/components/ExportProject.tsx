@@ -5,14 +5,15 @@ import { api } from './api';
 
 interface Props {
   /** 目前的新專案聊天。 */ sessionId: string;
+  /** 建立專案時指定的存放位置，有的話預填；仍須使用者按確認才寫入主機。 */ destination?: { parent: string; name: string };
   /** 關閉對話框。 */ close: () => void;
   /** 顯示 API 錯誤。 */ report: (message: string) => void;
 }
-export default function ExportProject({ sessionId, close, report }: Props) {
+export default function ExportProject({ sessionId, destination, close, report }: Props) {
   /** 匯出位置（上層資料夾）。 */
-  const [parent, setParent] = useState('');
+  const [parent, setParent] = useState(destination?.parent ?? '');
   /** 新資料夾名稱，與主機服務使用相同規則。 */
-  const [name, setName] = useState('');
+  const [name, setName] = useState(destination?.name ?? '');
   /** 等待主機視窗或匯出時停用按鈕。 */
   const [busy, setBusy] = useState(false);
   /** 匯出完成後顯示實際位置與檔案數。 */

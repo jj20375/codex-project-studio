@@ -139,3 +139,16 @@ test('blueprintRead 可讀 studio 規範與 .gitattributes，仍拒絕 .env、.g
     for(const path of ['.env','.git/config','.ssh/x'])await assert.rejects(store.blueprintRead({root,paths:[path],excludes:[]}),/無法讀取藍圖檔案/,path);
   }finally{await rm(temp,{recursive:true,force:true});}
 });
+test('預先檢查匯出位置：位置須存在、名稱合法、資料夾不可已存在，且檢查本身不建立任何東西',async()=>{
+  const temp=await mkdtemp(resolve(tmpdir(),'local-export-check-'));try{
+    const parent=resolve(temp,'projects');await mkdir(resolve(parent,'taken'),{recursive:true});
+    const store=new LocalFiles(resolve(temp,'state'));await store.init();
+    const ok=await store.handle('exportCheck',{parent,name:'new-app'});
+    assert.equal(ok.root,resolve(await realpath(parent),'new-app'));
+    await assert.rejects(readFile(resolve(parent,'new-app','x')),/ENOENT/);
+    await assert.rejects(store.handle('exportCheck',{parent,name:'taken'}),/資料夾「taken」已存在/);
+    await assert.rejects(store.handle('exportCheck',{parent,name:'Bad Name'}),/小寫/);
+    await assert.rejects(store.handle('exportCheck',{parent:resolve(temp,'missing'),name:'new-app'}),/不存在/);
+    await assert.rejects(store.handle('exportCheck',{parent:'relative',name:'new-app'}),/匯出位置/);
+  }finally{await rm(temp,{recursive:true,force:true});}
+});

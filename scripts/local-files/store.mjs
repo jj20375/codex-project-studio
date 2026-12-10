@@ -177,13 +177,20 @@ export class LocalFiles {
     }catch(error){plan.state='failed';plan.error=error.message;}
     await this.save();return plan;
   }
+  /** 檢查匯出位置與資料夾名稱，不建立任何東西；建立聊天時預先確認，匯出時再檢查一次。 @param input 上層資料夾與新名稱。 @returns 將建立的資料夾絕對路徑。 */
+  async exportTarget({parent,name}) {
+    if(typeof parent!=='string'||!isAbsolute(parent))throw Error('請選擇匯出位置');
+    if(typeof name!=='string'||!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name))throw Error('專案資料夾名稱只能使用小寫英數、點、底線與連字號');
+    const base=await realpath(parent).catch(()=>{throw Error('匯出位置不存在，請重新選擇');});
+    if(!(await lstat(base)).isDirectory())throw Error('匯出位置必須是資料夾');
+    const root=resolve(base,name);
+    if(await lstat(root).then(()=>true,()=>false))throw Error(`資料夾「${name}」已存在，請換一個名稱`);
+    return root;
+  }
   /** 匯出只建立全新資料夾；名稱限制為小寫英數，避免路徑與大小寫問題。 @param input 聊天、上層資料夾與新名稱。 @returns 匯出紀錄。 */
   async exportStart({sessionId,parent,name}) {
     if(!/^[0-9a-f-]{36}$/.test(sessionId??''))throw Error('無效聊天');
-    if(typeof parent!=='string'||!isAbsolute(parent))throw Error('請選擇匯出位置');
-    if(typeof name!=='string'||!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name))throw Error('專案資料夾名稱只能使用小寫英數、點、底線與連字號');
-    const base=await realpath(parent);if(!(await lstat(base)).isDirectory())throw Error('匯出位置必須是資料夾');
-    const root=resolve(base,name);await mkdir(root).catch(error=>{throw error.code==='EEXIST'?Error(`資料夾「${name}」已存在，請換一個名稱`):error;});
+    const root=await this.exportTarget({parent,name});await mkdir(root).catch(error=>{throw error.code==='EEXIST'?Error(`資料夾「${name}」已存在，請換一個名稱`):error;});
     const info=await lstat(root);
     const record={id:randomUUID(),sessionId,root,device:info.dev,inode:info.ino,state:'writing',files:0,createdAt:new Date().toISOString()};
     this.state.exports.push(record);await this.save();return record;
@@ -214,6 +221,7 @@ export class LocalFiles {
     if(method==='propose')return this.propose(input);
     if(method==='apply')return this.apply(input);
     if(method==='reject'){const plan=this.state.plans.find(row=>row.id===input.planId&&row.sessionId===input.sessionId);if(!plan||plan.state!=='proposed')throw Error('此清單已處理或不存在');plan.state='rejected';await this.save();return plan;}
+    if(method==='exportCheck')return {root:await this.exportTarget(input)};
     if(method==='exportStart')return this.exportStart(input);
     if(method==='exportFile')return this.exportFile(input);
     if(method==='exportFinish')return this.exportFinish(input);

@@ -6,6 +6,13 @@ export interface InstructionSelection {
   /** 解析當時的能力目錄版本。 */ catalogVersion: string;
   /** 解析當時的範本設定版本。 */ templateVersion: number;
   /** 最終啟用的能力，含規範條文與驗證項目。 */ capabilities: Capability[];
+  /** 建立時指定的專案存放位置；沒有指定為 undefined。 */ destination?: { parent: string; name: string };
+}
+/** 使用者建立時指定存放位置才有的指示；位置只用於告知，寫入主機仍須使用者按「匯出專案」確認。 @param selection 聊天的建立快照。 @returns 指示行，沒有指定位置時為空。 */
+export function destinationLines(selection: { destination?: { parent: string; name: string } }): string[] {
+  const { destination } = selection;
+  if (!destination) return [];
+  return [`使用者指定專案完成後存放在 ${destination.parent}/${destination.name}；完成後請告知使用者按右上角「匯出專案」即可寫入這個位置（位置已預填）。不要引導使用者去工作區的 .runtime 目錄找專案，也不要自行寫入主機。`];
 }
 /** 讓模型知道每項能力的實際交付程度，不把只有規範的項目說成已有現成模組。 */
 const statusNotes: Record<CapabilityStatus, string> = {
@@ -51,5 +58,6 @@ export function templateInstructions({ name, connectionId, selection }: { name: 
     '6. 建立後執行可用的安裝、型別檢查、建置與測試指令，把結果與下一步寫入 PROGRESS.md。',
     '7. 完成後告訴使用者可以按「匯出專案」把 project/ 複製到主機。',
     ...(selection ? selectionLines(selection) : []),
+    ...(selection ? destinationLines(selection) : []),
   ].join('\n');
 }
