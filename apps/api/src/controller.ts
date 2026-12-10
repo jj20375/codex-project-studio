@@ -1,5 +1,5 @@
 /** @file 提供經擁有者認證的聊天、任務、排程、附件與功能 API；不將內部 RPC 暴露為通用代理。 */
-import { Body, Controller, Get, Post, Patch, Param, Query, Req, Res, Sse, UseGuards, UseInterceptors, UploadedFiles, Inject, BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Post, Patch, Param, Query, Req, Res, Sse, UseGuards, UseInterceptors, UploadedFiles, Inject, BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import type { Request, Response } from 'express';
@@ -13,6 +13,7 @@ import { config } from './config';
 import { rpc } from './runner';
 import { localFiles } from './local-files';
 import { capabilityCatalog, listTemplates, previewSelection, saveTemplate, templateCapabilities } from './templates';
+import { deleteTemplate } from './template-removal';
 import { capabilitySelection, identifier, parse } from './validation';
 import { blueprintProjectInput, blueprintVersionInput, publishBlueprintInput } from './blueprint-validation';
 import { listBlueprints, loadBlueprint, previewBlueprint, publishBlueprint } from './blueprints';
@@ -108,6 +109,8 @@ export class WorkspaceController {
   @Post('templates') createTemplate(@Body() body: unknown) { return saveTemplate({ value: body }); }
   /** 修改範本。 @param id 範本 ID。 @param body 範本表單。 @returns 範本。 */
   @Patch('templates/:id') updateTemplate(@Param('id') id: string, @Body() body: unknown) { return saveTemplate({ id, value: body }); }
+  /** 刪除範本；有以其藍圖建立的專案時拒絕，舊式範本聊天改為一般聊天保留。 @param id 範本 ID。 @returns 被改成一般聊天的數量。 */
+  @Delete('templates/:id') removeTemplate(@Param('id') id: string) { return deleteTemplate(id); }
   /** 完整能力目錄，供範本管理頁設定必要、預設與選配。 @returns 目錄版本與項目。 */
   @Get('capabilities') capabilities() { return capabilityCatalog(); }
   /** 預覽即將匯入的藍圖版本及檔案。 */

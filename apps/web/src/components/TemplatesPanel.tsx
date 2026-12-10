@@ -1,7 +1,7 @@
 /** @file 專案範本管理：選擇主機資料夾、設定排除樣式與各項能力的必要／預設／選配；範本根目錄必須有 AGENTS.md。 */
 import { useState } from 'react';
 import useSWR from 'swr';
-import { FolderOpen, LayoutTemplate, Plus, Save } from 'lucide-react';
+import { FolderOpen, LayoutTemplate, Plus, Save, Trash2 } from 'lucide-react';
 import { api, type Capability, type Template } from './api';
 import BlueprintPublishing from './BlueprintPublishing';
 import { groupNames, levelNames, statusNames } from './capabilitySelection';
@@ -42,6 +42,19 @@ export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */
     } catch (error) { report(error instanceof Error ? error.message : '儲存範本失敗'); }
     finally { setBusy(false); }
   }
+  /** 刪除目前編輯的範本；先請使用者確認影響範圍，伺服器仍會拒絕有藍圖專案的範本。 */
+  async function remove() {
+    if (!editing) return;
+    const confirmed = window.confirm(`刪除範本「${editing.name}」？\n\n・用這個範本建立的舊式範本聊天會保留，但改成一般聊天，不再連接範本資料夾。\n・已發布的藍圖版本會一併刪除。\n・範本資料夾本身不會被刪除。\n\n此動作無法復原。`);
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const result = await api<{ detached: number }>(`/templates/${editing.id}`, { method: 'DELETE' });
+      await mutate(); edit(null);
+      if (result.detached) window.alert(`已刪除範本，${result.detached} 個聊天改為一般聊天。`);
+    } catch (error) { report(error instanceof Error ? error.message : '刪除範本失敗'); }
+    finally { setBusy(false); }
+  }
   return <>
     <p className="intro">選擇要參考的專案資料夾，之後在聊天中依該資料夾的結構、命名與 AGENTS.md 規範建立新專案。範本以唯讀方式連接；工作室本身的規範不會自動套用。</p>
     <div className="feature-layout"><div className="feature-list"><button className="new-feature" onClick={() => edit(null)}><Plus size={17} />新增範本</button>{templates.map(template => <button key={template.id} className={editing?.id === template.id ? 'selected' : ''} onClick={() => edit(template)}><LayoutTemplate size={17} /><span>{template.name}</span></button>)}</div>
@@ -55,7 +68,7 @@ export default function TemplatesPanel({ report }: { /** 顯示 API 錯誤。 */
         <p className="form-hint">node_modules、.git、dist、.astro、.runtime 與 .env 一律排除。範本根目錄必須有 AGENTS.md。</p>
         {catalog && <fieldset className="capability-group"><legend>可勾選的能力{editing ? `（設定第 ${editing.version} 版）` : ''}</legend><p className="form-hint">決定從這個範本建立專案時，每項能力是必要、預先勾選、可選或不提供。共同必要規範不能調整；變更後會產生新的設定版本，已建立的聊天不受影響。</p>{groupNames.map(group => catalog.items.filter(item => item.group === group.id).map(item => <label key={item.id} className="capability-level"><span><strong>{item.name}</strong><em className={'capability-status ' + item.status}>{statusNames[item.status]}</em><small>{item.summary}</small></span>{item.level === 'required' ? <em className="capability-note">必要</em> : <select aria-label={`${item.name}的設定`} value={levels[item.id] ?? item.level} onChange={event => setLevels({ ...levels, [item.id]: event.target.value as Capability['level'] })}>{(['required', 'default', 'optional', 'off'] as const).map(level => <option key={level} value={level}>{levelNames[level]}</option>)}</select>}</label>))}</fieldset>}
         {editing && <BlueprintPublishing key={editing.id} templateId={editing.id} />}
-        <button disabled={busy} className="primary-button"><Save size={16} />{busy ? '處理中…' : '儲存範本'}</button>
+        <div className="form-actions"><button disabled={busy} className="primary-button"><Save size={16} />{busy ? '處理中…' : '儲存範本'}</button>{editing && <button type="button" disabled={busy} className="text-button danger" onClick={() => void remove()}><Trash2 size={15} />刪除範本</button>}</div>
       </form></div>
   </>;
 }
