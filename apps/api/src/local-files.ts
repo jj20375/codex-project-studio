@@ -8,7 +8,9 @@ export async function localFiles<T = unknown>({ method, input }: { method: strin
   try { response = await fetch(config.LOCAL_FILES_URL + '/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-local-files-secret': config.LOCAL_FILES_SECRET }, body: JSON.stringify({ method, input }), signal: AbortSignal.timeout(method === 'pick' ? 130000 : 30000) }); }
   catch { throw new ServiceUnavailableException('本機檔案服務離線；請在主機執行 node scripts/start-local-files.mjs'); }
   const result = await response.json();
-  if (!response.ok) throw new BadRequestException(result.message ?? '本機檔案操作失敗');
+  /** 服務執行的是舊版程式時，錯誤很可能來自舊程式，提示使用者重啟。 */
+  const hint = response.headers.get('x-local-files-stale') === '1' ? '（本機檔案服務的程式已更新但尚未重啟，請在主機執行 node scripts/start-local-files.mjs --restart 後再試一次）' : '';
+  if (!response.ok) throw new BadRequestException((result.message ?? '本機檔案操作失敗') + hint);
   return result as T;
 }
 /** 工具僅可讀取及提出修改，不能替擁有者套用清單。 */

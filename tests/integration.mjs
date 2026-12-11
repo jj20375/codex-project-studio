@@ -1,7 +1,7 @@
 /** @file 真實 MariaDB 與 mock Codex 的整合驗證：認證、上傳、排程、官方事件去重及限額後重啟續跑。 */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, cp, readFile, mkdir, writeFile, symlink, realpath } from 'node:fs/promises';
+import { access, cp, readFile, mkdir, writeFile, symlink, realpath, readdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 const root = process.cwd();
@@ -17,6 +17,16 @@ try { await access(env.STUDIO_BIN); } catch { throw new Error('找不到 studio.
 env.LOCAL_FILES_SECRET=randomBytes(32).toString('hex');env.LOCAL_FILES_URL='http://127.0.0.1:3342';
 env.LOCAL_FILES_ENV=resolve('.runtime/integration/local-files.env');env.LOCAL_FILES_STATE_DIR=resolve('.runtime/integration/local-files');
 await mkdir(resolve('.runtime/integration'),{recursive:true});await writeFile(env.LOCAL_FILES_ENV,`LOCAL_FILES_SECRET=${env.LOCAL_FILES_SECRET}\nLOCAL_FILES_PORT=3342\nLOCAL_FILES_HOST=127.0.0.1\n`,{mode:0o600});
+/** 會隨每次執行新增項目的資料夾（只限 .runtime/integration 底下，設定指到別處時不清理）：測試根目錄（範例、匯出、升級來源）、工作區、上傳、資料與已發布藍圖。 */
+const scratchDirs=[resolve('.runtime/integration'),settings.WORKSPACE_DIR,settings.UPLOAD_DIR,settings.DATA_DIR,settings.DATA_DIR&&resolve(settings.DATA_DIR,'blueprints')].filter(dir=>dir&&(dir===resolve('.runtime/integration')||dir.startsWith(resolve('.runtime/integration')+'/')));
+/** 列出每個資料夾目前的項目；不存在的資料夾視為空。 @returns 資料夾到項目名稱集合的對照。 */
+async function snapshot(){return new Map(await Promise.all(scratchDirs.map(async dir=>[dir,new Set(await readdir(dir).catch(()=>[]))])));}
+/** 執行前已存在的項目；成功後只刪除這次新增的，不動既有資料。 */
+const existing=await snapshot();
+/** 刪除這次執行新增的項目，避免每跑一次就累積上百 MB；先處理較深的資料夾，再處理上層。 */
+async function cleanupScratch(){
+ for(const dir of [...scratchDirs].reverse()){const before=existing.get(dir)??new Set();for(const name of await readdir(dir).catch(()=>[]))if(!before.has(name))await rm(resolve(dir,name),{recursive:true,force:true});}
+}
 let runner; let backend; let localHost;
 let output = '';
 function start(file) { const child = spawn(process.execPath, [file], { cwd: root, env, stdio: ['ignore','pipe','pipe'] }); child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; }); return child; }
@@ -145,7 +155,7 @@ try {
  assert.equal((await request('/sessions',{method:'POST',body:{...sessionBody,templateId:template.id,capabilities:['no-such']}})).status,400);
  assert.equal((await request('/sessions',{method:'POST',body:{...sessionBody,capabilities:['public-site']}})).status,400);
  const chosenSession=await json('/sessions',{method:'POST',body:{...sessionBody,templateId:template.id,capabilities:['public-site']}});
- assert.deepEqual(chosenSession.selection.capabilities,['naming-zh','semantic-comments','layering-contracts','reusable-ui','public-site']);
+ assert.deepEqual(chosenSession.selection.capabilities,['naming-zh','semantic-comments','data-naming','layering-contracts','reusable-ui','public-site']);
  const templateBody={name:'測試範本',path:templateRoot,excludes:['apps/api/src/legacy*']};
  assert.equal((await request(`/templates/${template.id}`,{method:'PATCH',body:{...templateBody,capabilities:{'semantic-comments':'off'}}})).status,400);
  assert.equal((await json(`/templates/${template.id}`,{method:'PATCH',body:{...templateBody,capabilities:{permissions:'off','public-site':'off'}}})).version,2);
@@ -239,4 +249,8 @@ try {
 
 
 } catch(error) { console.error(error.message);console.error(output.slice(-5000));process.exitCode=1; }
-finally { await stop(backend);await stop(runner);await stop(localHost); }
+finally {
+ await stop(backend);await stop(runner);await stop(localHost);
+ if(process.exitCode)console.error('整合驗證失敗，保留這次產生的暫存資料供檢查：.runtime/integration');
+ else{await cleanupScratch();console.log('已清除這次整合驗證產生的暫存資料');}
+}

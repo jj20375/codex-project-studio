@@ -193,7 +193,8 @@ docker compose up -d --build
 - 連接與清單保存在 `.runtime/local-files/state.json`；文字覆寫的原始內容保存在 `.runtime/local-files/backups/<清單ID>/<操作序號>`。部分失敗不會自動重試，介面列出已完成數量與錯誤；服務在套用途中停止時須人工檢查，不保證整批原子回滾。
 - 不跟隨符號連結，不覆寫分類或改名的目的檔；檔案內容與提案時不同就停止。變更不支援硬連結檔案，移動需位於同一檔案系統。中斷連接後，已讀入沙盒的副本仍會保留。
 - macOS 選取視窗使用 osascript，Windows 使用 PowerShell FolderBrowserDialog，Linux 使用 zenity；未安裝 zenity 時可在介面輸入主機絕對路徑。Windows 與 Linux 原生選取視窗尚未在本機驗證。
-- 關閉網頁不會停止服務；主機重開後請再次執行 `node scripts/start-local-files.mjs`，此版尚未建立開機自動啟動。啟動 PID 與服務 log 位於 `.runtime/local-files/`。
+- 關閉網頁不會停止服務。主機重開後要再執行 `node scripts/start-local-files.mjs`，或在 macOS 設定開機自動啟動（見下方）。修改 `scripts/local-files.mjs` 或 `scripts/local-files/` 後，執行中的服務仍是舊程式，要執行 `node scripts/start-local-files.mjs --restart` 才會生效；服務會比對程式指紋，舊版服務回應的錯誤訊息會附上這個提示。啟動 PID 與服務 log 位於 `.runtime/local-files/`。
+- macOS 開機自動啟動：執行 `node scripts/local-files-autostart.mjs` 先列出將寫入的 `~/Library/LaunchAgents/com.codex-project-studio.local-files.plist` 內容，確認後加上 `--yes` 套用，`--remove --yes` 移除。設定後由 launchd 在登入時啟動、異常結束時重啟；程式更新後服務會在沒有進行中的請求時自行退出，由 launchd 以新版重啟，約 10 秒內生效。Windows 與 Linux 尚未提供自動啟動。
 - 主機服務金鑰 `LOCAL_FILES_SECRET` 僅由 API 使用，不會傳給瀏覽器或 Codex。macOS／Windows 預設綁定 127.0.0.1，Linux 預設綁定 0.0.0.0 以供 Docker host-gateway 存取，可在 `.env` 設定 `LOCAL_FILES_HOST` 與 `LOCAL_FILES_PORT`。變更 port 時也須同步修改 Compose 的 `LOCAL_FILES_URL`。
 
 ## 專案範本與建立新專案
@@ -224,13 +225,13 @@ docker compose up -d --build
 - 「專案範本」頁可為每個範本設定各項能力是必要、預設啟用、選配或不提供。設定變更會產生新的設定版本；已建立的聊天保留建立當時的快照（能力目錄版本、範本設定版本與能力代號），存於 `sessions.selection`（migration `006_template_capabilities`）。
 - 畫面只負責操作體驗；建立聊天時伺服器會重新解析相依與互斥，不合法的組合回應 400。
 - 勾選結果會連同規範條文與驗證項目注入開發者指示，並要求 Codex 把範本名稱、版本與能力代號寫進新專案的 `AGENTS.md`。
-- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。**目前沒有任何能力是「可建立」**：工作室只提供規範與驗證要求，程式由 Codex 參考範本依規範實作，尚未內建可直接複製的登入、權限或附件模組。
+- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起，帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；受控附件僅有規範，分段上傳、站內通知、公開網站、多站單一入口與離線交付仍在規劃中。
 
 ### 架構藍圖與驗收
 
 團隊可從同一份範本發布固定版本。專案使用所選版本的骨架、能力規範與可選模組，建立時由 runner 內建的 studio 鎖定來源版本（`.studio/lock.json`），匯出後仍可追溯。
 
-1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。後端用 .NET 時可改選 [ASP.NET Core 10 + Astro Vue 範例](blueprints/aspnet-astro-vue/architecture.blueprint.json)（`blueprints/aspnet-astro-vue`）：EF Core 搭配 MariaDB、Controller／Service／Repository 分層（以 C# `using` 檢查依賴邊界）、員工登入與權限（HttpOnly Cookie、角色對應權限政策、所有 API 預設要求登入且 Controller 須明確標記權限、登入鎖定與限流、`npm run users:create-admin` 建立第一個管理員）、xUnit 測試，以及 ASP.NET 模組（Controller、Service、契約、Entity、Repository、測試，自動註冊到 DI 與 `AppDbContext`）與 Vue 元件兩個功能範本；規範的外部指令會執行 `dotnet build`、`dotnet test`、`dotnet format` 與前端型別檢查（Studio 驗收不執行外部指令，只在開發者本機與 `npm run check` 執行）。
+1. 在「專案範本」登記團隊的乾淨骨架。第一次可選擇本專案的 [Astro + React + NestJS 範例](blueprints/astro-nestjs/architecture.blueprint.json) 所在資料夾 `blueprints/astro-nestjs`。範例包含分層的狀態 API、前端呼叫封裝、選配公開說明頁，以及 NestJS 模組與共用 UI 元件兩個功能範本。後端用 .NET 時可改選 [ASP.NET Core 10 + Astro Vue 範例](blueprints/aspnet-astro-vue/architecture.blueprint.json)（`blueprints/aspnet-astro-vue`）：EF Core 搭配 MariaDB、Controller／Service／Repository 分層（以 C# `using` 檢查依賴邊界）、員工 token 登入（所有 API 預設要求登入且 Controller 須明確標記權限、登入鎖定與限流、`npm run users:create-admin` 建立第一個管理員）、存在資料庫的角色權限與個人加權／禁止、四級資料範圍、稽核紀錄、帳號與權限管理畫面、可勾選的多公司與部門樹模組、xUnit 測試，以及 ASP.NET 模組與 Vue 元件兩個功能範本；規範的外部指令會執行 `dotnet build`、`dotnet test`、`dotnet format` 與前端型別檢查（Studio 驗收不執行外部指令，只在開發者本機與 `npm run check` 執行）。只需要其中一層時，可改選純後端 [`blueprints/aspnet-api`](blueprints/aspnet-api/architecture.blueprint.json)（ASP.NET Core 10 Web API）或純前端 [`blueprints/astro-vue`](blueprints/astro-vue/architecture.blueprint.json)（Astro + Vue 3，含登入與管理畫面）。兩者由完整範本產生，修改完整範本後執行 `npm run blueprints:sync` 同步，忘記同步時 `npm test` 會失敗。
 2. 儲存範本及能力設定，在「架構藍圖」點「預覽待發布藍圖」。系統會先**試建**一次（見下），通過後確認檔案與模組清單再發布。新增內容時提高宣告中的版本編號，再發布新版本。
 3. 從新聊天選該範本及架構版本，輸入專案代號並勾選能力。確認檔案清單後，由 runner 在 Docker 工作區建立 `project/`。同一版本的來源內容與預設選項以發布當下的資料為準。
 4. 從聊天右上角開啟「架構藍圖」，執行驗收、預覽並新增功能骨架、升級到藍圖新版，或比較其他已發布版本。
