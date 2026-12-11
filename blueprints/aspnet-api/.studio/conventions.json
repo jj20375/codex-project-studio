@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-api",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "ASP.NET Core 10 Web API（EF Core + MariaDB）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫",
   "sync": {},
   "layers": {
