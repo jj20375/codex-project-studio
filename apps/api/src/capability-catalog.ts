@@ -1,7 +1,7 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.4.0';
+export const catalogVersion = '1.5.0';
 /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
 export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
@@ -28,7 +28,7 @@ export interface Capability {
   /** 這項能力的標準資料表；勾選後寫進專案規範，所有專案同一能力使用相同的表名、欄位名、型別與可否為空。 */ dataModel?: DataTable[];
 }
 
-/** 與程式語言無關的欄位型別：bigint／int 整數、string 字串、bool 布林、datetime 時間點（一律 UTC）、date 日期、time 時刻、decimal 金額或比率、uuid 全域識別碼、json 以字串保存的 JSON。 */
+/** 與程式語言無關的欄位型別：bigint／int 整數、string 字串、bool 布林、datetime 時間點（一律 DATETIME(6)、UTC）、date 日期、time 時刻、decimal 金額或比率、uuid 全域識別碼、json 以字串保存的 JSON。 */
 export type DataColumnType = 'bigint' | 'int' | 'string' | 'bool' | 'datetime' | 'date' | 'time' | 'decimal' | 'uuid' | 'json';
 /** 標準資料表的一個欄位。 */
 export interface DataColumn {
@@ -49,15 +49,30 @@ export interface DataTable {
 
 /** 所有資料表共用的建立時間欄位。 */
 const createdAt: DataColumn = { name: 'created_at', type: 'datetime', comment: '建立時間（UTC）' };
+/** 所有資料表共用的最後更新時間欄位；新增時與建立時間相同。 */
+const updatedAt: DataColumn = { name: 'updated_at', type: 'datetime', comment: '最後更新時間（UTC）' };
+/** 每張表都有的時間欄位：建立與最後更新時間。 */
+const timestamps: DataColumn[] = [createdAt, updatedAt];
+/** 業務表（使用者在畫面上建立或維護的資料）另加的操作者欄位；系統自動執行時為空。 */
+const actorColumns: DataColumn[] = [
+  { name: 'created_by', type: 'bigint', nullable: true, comment: '建立者帳號；系統自動建立時為空' },
+  { name: 'updated_by', type: 'bigint', nullable: true, comment: '最後更新者帳號；系統自動更新時為空' },
+];
+/** 業務表的稽核欄位：時間欄位加上操作者。 */
+const businessAudit: DataColumn[] = [...timestamps, ...actorColumns];
 /** 以自動遞增整數作為主鍵的識別碼欄位。 */
 const idColumn: DataColumn = { name: 'id', type: 'bigint', comment: '識別碼' };
 
 /** 共同的資料庫命名規範；所有專案都適用，也是各能力標準資料表遵循的格式。 */
 const dataNamingRules = [
   '資料表名稱用 snake_case 複數（例如 users、audit_logs），欄位名稱用 snake_case；程式內的類別與屬性仍依語言慣例命名，由 ORM 或對應設定統一轉成 snake_case，不逐欄手寫欄位名稱。',
-  '主鍵為 id（bigint 自動遞增）；外鍵為「單數表名_id」（例如 user_id、department_id）；時間點以 _at 結尾、截止時間可用 _until 結尾，一律存 UTC（例如 created_at、revoked_at、locked_until）；日期以 _date 結尾；布林以 is_、has_ 或 can_ 開頭；代號以 _code 結尾；JSON 內容以 _json 結尾；金額與比率用 decimal。',
+  '主鍵為 id（bigint 自動遞增）；外鍵為「單數表名_id」（例如 user_id、department_id）。網址需要不可猜的編號時（公開連結、分享頁），另加 uuid 欄位（例如 public_id，唯一索引）放在網址，不以 id 對外；內部關聯仍用 id。',
+  '時間點欄位以 _at 結尾、截止時間可用 _until 結尾（例如 created_at、revoked_at、locked_until），型別一律 DATETIME(6) 並存 UTC，顯示時才轉成使用者時區；日期以 _date 結尾；布林以 is_、has_ 或 can_ 開頭；代號以 _code 結尾；JSON 內容以 _json 結尾；金額與比率用 decimal。',
+  '每張資料表都有 created_at 與 updated_at（DATETIME(6)、UTC，新增時兩者相同）；業務表（使用者在畫面上建立或維護的資料）另加 created_by 與 updated_by（操作者帳號，系統自動執行時為空）。這些欄位由資料層在儲存時統一寫入，不在各 Service 手動設定。',
+  '需要保留刪除紀錄時一律用 deleted_at 軟刪除（NULL 代表未刪除），需要記錄操作者時加 deleted_by；不使用 is_deleted 等布林旗標。查詢預設排除已刪除資料，唯一鍵要考慮已刪除的資料是否仍佔用。',
   '狀態與列舉存英文小寫 snake_case 字串（例如 open、department_tree），不存數字，也不存程式列舉的原名大小寫。',
-  '每張資料表與每個欄位都要有繁體中文的資料庫註解，說明業務意義、單位與可為空的條件。',
+  '每張資料表與每個欄位都要有繁體中文的資料庫註解（COMMENT），說明業務意義、單位與可為空的條件；新增的 migration 或 SQL 由規範檢查自動確認。',
+  '預設資料庫為 MariaDB、資料存取用 EF Core；要改用其他資料庫或存取方式（例如 PostgreSQL、Dapper）時，先向使用者確認並寫進 AGENTS.md。',
   '權限代號格式為「資源.操作」：資源用單數 snake_case，操作用 read、create、update、delete 或具名的子功能（例如 user.read、table_session.update）；資料範圍的值固定為 own、department、department_tree、tenant。',
   '勾選的能力附有「標準資料表」時，必須使用規格中的表名、欄位名、型別與可否為空，同一能力的資料表一起建立；可以增加欄位，但不可改名、刪除或改變語意。規格沒有涵蓋的新資料表同樣遵守上述命名。',
 ];
@@ -65,8 +80,15 @@ const dataNamingRules = [
 /** 能力目錄。順序即畫面與指示的顯示順序；被依賴的項目排在依賴它的項目之前。 */
 export const catalog: Capability[] = [
   { id: 'naming-zh', name: '繁體中文與檔案命名', group: 'rules', level: 'required', status: 'rules_ready', summary: '文字用繁體中文、識別字用英文，檔案命名沿用範本慣例。', requires: [], conflicts: [],
-    rules: ['介面文字、註解、錯誤訊息、文件與 commit 訊息使用繁體中文；程式識別字、API 路徑、資料表與環境變數保留英文。', '新增檔案與目錄前先比對範本中同類檔案的命名方式並沿用，不自創第二種慣例。'],
-    verification: ['抽查新增檔案的命名與範本同類檔案一致'] },
+    rules: [
+      '介面文字、註解、錯誤訊息、文件與 commit 訊息使用繁體中文；程式識別字、API 路徑、資料表與環境變數保留英文。',
+      '新增檔案與目錄前先比對範本中同類檔案的命名方式並沿用，不自創第二種慣例。',
+      '倉庫頂層以 apps/<應用> 放各應用（例如 apps/api、apps/web），其他可獨立啟動的服務也放在 apps/ 下；檔案與媒體服務統一命名為 apps/media-server；同一專案有多個前端站台時統一放在 sites/<站台>/。',
+      '環境變數檔：本機開發用 .env.<模式>-<應用>.local（例如 .env.development-api.local），部署用 deploy/.env.<環境>（例如 deploy/.env.production）；真正的環境變數檔都不進版控，另附同名加 .example 的範本（例如 .env.development-api.local.example）。',
+      'AGENTS.md 是唯一的規範來源；CLAUDE.md 只放一行 @AGENTS.md 指向它，不另寫規則，避免兩份規範不一致。',
+      '單一程式檔原則上不超過 1000 行，超過時依職責拆分；規範檢查會對超過的檔案提出警告。',
+    ],
+    verification: ['抽查新增檔案的命名與範本同類檔案一致', '規範檢查的「檔案行數」沒有警告，或已說明保留原因'] },
   { id: 'semantic-comments', name: '完整語意註解', group: 'rules', level: 'required', status: 'rules_ready', summary: '檔案、函式、參數、型別欄位、狀態與元件契約都說明用途，方便其他 AI 與同事接手。', requires: [], conflicts: [],
     rules: ['每個檔案以檔頭註解說明負責的功能、所屬流程與安全邊界。', '公開與內部函式都說明用途；有參數或回傳值時補充業務意義、限制與必要的副作用（TS/JS 用 JSDoc，C# 用 XML Doc）。', '型別、interface、DTO、entity 與 enum 逐欄位或逐值說明語意、合法值、單位、關聯，以及可省略或為 null 的條件；資料庫欄位說明同步維護。', '前端狀態（state、ref、computed 等）說明影響的畫面或流程與資料來源；元件的每個 prop 與事件說明由誰提供、觸發時機與 payload 語意。', '內部邏輯只在涉及不明顯的限制、授權、時區、取整、併發或相容處理時補上原因，不逐行翻譯語法；註解不可只重述名稱、捏造業務意義或寫尚未實作的保證。'],
     verification: ['抽查新增的函式、型別欄位、狀態與元件契約都有說明用途的註解'] },
@@ -74,7 +96,18 @@ export const catalog: Capability[] = [
     rules: dataNamingRules,
     verification: ['藍圖附的資料模型檢查（例如資料庫命名與標準資料表測試）通過', '抽查新增資料表與欄位的命名、型別與資料庫註解符合規範'] },
   { id: 'layering-contracts', name: '分層、契約同步與驗證', group: 'rules', level: 'required', status: 'rules_ready', summary: '前後端責任分工、契約與文件同步更新，交付時附驗證結果。', requires: [], conflicts: [],
-    rules: ['HTTP 層只處理請求、回應與授權，業務邏輯放在 service，資料存取集中在資料層；頁面私有的元件與服務就近存放，真正跨頁使用才提升到共用區。', 'API、DTO、狀態、migration 或設定變更時，同步更新前端型別與呼叫封裝、契約文件及相關說明。', '列表的搜尋、篩選、排序與分頁由後端處理並回傳總數；所有外部輸入在後端驗證。', '每個新 endpoint 至少有成功與越權或無效輸入兩種測試案例；畫面處理載入、錯誤與空狀態。', '交付時逐項回報驗證結果（通過、失敗、略過及原因），不以頁面可載入或範例數字宣稱完成。'],
+    rules: [
+      'HTTP 層只處理請求、回應與授權，業務邏輯放在 service，資料存取集中在資料層；頁面私有的元件與服務就近存放，真正跨頁使用才提升到共用區。',
+      '後端每個業務功能一個 Modules/<功能>/（Controller、Service、契約），Repository 與 Entity 放在該模組的 Data/；跨模組的基礎設施放 Infrastructure/。',
+      'API 路由為 api/<複數資源>，路徑用 kebab-case（例如 api/audit-logs、api/users/{id}/grants），不加版本號。',
+      '錯誤一律回 ProblemDetails，並固定帶 errorCode 擴充欄位，格式為「資源.原因」的 snake_case（例如 quote.not_found、user.email_taken、request.invalid）；title 是給使用者看的繁中說明，前端依 errorCode 決定顯示的文案與處理方式，不比對 title 文字。',
+      '會持續成長的資料列表統一用 ListQuery：keyword（關鍵字）、page（從 1 開始）、pageSize（預設 20、上限 200），排序用 sort（欄位代號）與 desc（是否遞減）；回傳 { total, page, pageSize, items }。搜尋、篩選、排序與分頁都在後端的資料庫查詢處理，前端只送條件；數量固定且很少的清單（例如角色、選項）可直接回傳陣列。',
+      'API、DTO、狀態、migration 或設定變更時，同步更新前端型別與呼叫封裝、契約文件及相關說明。',
+      '所有外部輸入在後端驗證。',
+      '每個新 endpoint 至少有成功與越權或無效輸入兩種測試案例；畫面處理載入、錯誤與空狀態。',
+      'Vue 單檔元件與 TS／JS 的多行區塊註解內不可出現 */ 字樣（例如 glob 的 **/ 或正規式），會提早閉合註解讓 Vite 建置失敗；這類內容改用 // 註解，規範檢查會自動抓出。',
+      '交付時逐項回報驗證結果（通過、失敗、略過及原因），不以頁面可載入或範例數字宣稱完成。',
+    ],
     verification: ['型別檢查通過', '建置通過', '測試通過，並列出略過項目與原因'] },
   { id: 'reusable-ui', name: '重複 UI 元件化', group: 'rules', level: 'required', status: 'rules_ready', summary: '重複出現的介面抽成元件，改一處即全站一致，不必逐頁連帶修改。', appliesTo: 'frontend', requires: [], conflicts: [],
     rules: [
@@ -83,8 +116,10 @@ export const catalog: Capability[] = [
       '抽出元件後，所有既有使用處都改用該元件，不留下舊的複製版本；同一份資料重複渲染時用陣列與 map，不逐項手寫。',
       '修改共用元件前先搜尋所有使用處，評估影響並一併驗證；需要只影響單一處的差異時新增 prop，不在共用元件內判斷呼叫端身分。',
       '只出現一次、或只是外觀碰巧相似但業務意義不同的介面不預先抽象。元件存放位置依分層規範：單一頁面私有的就近存放，跨頁使用才放共用元件區。',
+      '前端頁面依功能分資料夾：pages/<功能>/ 放頁面入口，頁面私有的元件放 pages/<功能>/_components/；跨頁共用的元件放 app/components/（版面放 app/layouts/），API 呼叫、型別與表格設定等共用程式放 shared/（例如 shared/api、shared/types、shared/table）。',
+      '資料列表一律使用共用的 DataTable 元件（TanStack Table），排序與分頁事件交給頁面帶著 ListQuery 重新呼叫 API；頁面不可直接使用 a-table 或自己寫 <table>。',
     ],
-    verification: ['交付時列出新增或修改的共用元件及其使用處', '藍圖驗收的「重複 UI」檢查沒有未處理項目，或已說明保留原因'] },
+    verification: ['交付時列出新增或修改的共用元件及其使用處', '藍圖驗收的「重複 UI」檢查沒有未處理項目，或已說明保留原因', '列表頁都使用共用 DataTable，沒有頁面自寫表格'] },
   { id: 'auth-login', name: '帳號登入', group: 'modules', level: 'default', status: 'rules_ready', summary: '帳號密碼登入、可輪替與撤銷的 refresh token、登入狀態失效。', requires: [], conflicts: [],
     rules: ['access token 短效；refresh token 存於 HttpOnly cookie，伺服器只保存雜湊，可輪替、可撤銷，並處理舊 token 重用。token 時效依產品需求設定。', '帳號停用、密碼或授權異動時遞增授權版本，使舊登入失效並更新相關快取；長連線與背景工作要有自己的重新驗證或斷線策略。', '拒絕回應採一致策略，區分需要登入與缺少權限；不洩漏不可見資料是否存在，也不記錄密碼與完整 token。'],
     verification: ['登入、換發、登出與帳號停用後舊 token 失效的 API 測試'],
@@ -98,7 +133,7 @@ export const catalog: Capability[] = [
         { name: 'auth_version', type: 'int', comment: '授權版本；停用、改密碼或改權限時遞增，使舊 access token 失效' },
         { name: 'failed_login_count', type: 'int', comment: '連續登入失敗次數' },
         { name: 'locked_until', type: 'datetime', nullable: true, comment: '登入鎖定到期時間（UTC），未鎖定為空' },
-        createdAt,
+        ...businessAudit,
       ] },
       { name: 'refresh_tokens', comment: 'refresh token，只存雜湊', unique: [['token_hash']], columns: [
         idColumn,
@@ -109,6 +144,7 @@ export const catalog: Capability[] = [
         { name: 'expires_at', type: 'datetime', comment: '到期時間（UTC）' },
         { name: 'used_at', type: 'datetime', nullable: true, comment: '已換發的時間（UTC），未使用為空' },
         { name: 'revoked_at', type: 'datetime', nullable: true, comment: '撤銷時間（UTC），未撤銷為空' },
+        updatedAt,
       ] },
     ] },
   { id: 'audit-log', name: '稽核紀錄', group: 'modules', level: 'optional', status: 'rules_ready', summary: '帳號、授權與關鍵業務異動可追溯。', requires: ['auth-login'], conflicts: [],
@@ -125,7 +161,7 @@ export const catalog: Capability[] = [
         { name: 'summary', type: 'string', comment: '給人看的異動摘要' },
         { name: 'before_json', type: 'json', nullable: true, comment: '變更前內容，不含秘密' },
         { name: 'after_json', type: 'json', nullable: true, comment: '變更後內容，不含秘密' },
-        createdAt,
+        ...timestamps,
       ] },
     ] },
   { id: 'permissions', name: '角色權限與資料範圍', group: 'modules', level: 'default', status: 'rules_ready', summary: '採報價系統模式：角色、個人加權／禁止與期限、功能權限與資料範圍分離。', requires: ['auth-login', 'audit-log'], conflicts: [],
@@ -137,11 +173,12 @@ export const catalog: Capability[] = [
         { name: 'name', type: 'string', comment: '角色名稱' },
         { name: 'description', type: 'string', nullable: true, comment: '角色說明' },
         { name: 'seed_key', type: 'string', nullable: true, comment: '由預設角色產生時的代號；自訂角色為空' },
-        createdAt,
+        ...businessAudit,
       ] },
       { name: 'role_permissions', comment: '角色擁有的功能權限', tenant: 'required', unique: [['role_id', 'permission_code']], columns: [
         { name: 'role_id', type: 'bigint', comment: '所屬角色' },
         { name: 'permission_code', type: 'string', comment: '權限代號，格式為「資源.操作」' },
+        ...timestamps,
       ] },
       { name: 'user_grants', comment: '個人加權與禁止', tenant: 'required', columns: [
         idColumn,
@@ -152,7 +189,7 @@ export const catalog: Capability[] = [
         { name: 'granted_by_user_id', type: 'bigint', comment: '設定者帳號' },
         { name: 'expires_at', type: 'datetime', nullable: true, comment: '到期時間（UTC），永久有效為空' },
         { name: 'revoked_at', type: 'datetime', nullable: true, comment: '撤銷時間（UTC），未撤銷為空' },
-        createdAt,
+        ...businessAudit,
       ] },
       { name: 'users', comment: '帳號的角色與資料範圍', extend: true, columns: [
         { name: 'role_id', type: 'bigint', nullable: true, comment: '角色；尚未指派為空' },
@@ -168,7 +205,7 @@ export const catalog: Capability[] = [
         { name: 'name', type: 'string', comment: '租戶名稱' },
         { name: 'is_active', type: 'bool', comment: '是否啟用；停用後該租戶的帳號不能登入' },
         { name: 'permission_ceiling_json', type: 'json', nullable: true, comment: '租戶可使用的權限上限（權限代號清單）；為空代表不限制' },
-        createdAt,
+        ...businessAudit,
       ] },
     ] },
   { id: 'department-tree', name: '部門樹', group: 'modules', level: 'optional', status: 'rules_ready', summary: '樹狀部門結構，供 department 與 department_tree 資料範圍使用。', requires: ['permissions'], conflicts: [],
@@ -181,7 +218,7 @@ export const catalog: Capability[] = [
         { name: 'type', type: 'string', comment: '部門類型代號（例如 region、store），值由專案定義' },
         { name: 'name', type: 'string', comment: '部門名稱，同一上層內不可重複' },
         { name: 'is_active', type: 'bool', comment: '是否啟用' },
-        createdAt,
+        ...businessAudit,
       ] },
       { name: 'users', comment: '帳號所屬部門', extend: true, columns: [
         { name: 'department_id', type: 'bigint', nullable: true, comment: '所屬部門；沒有部門的帳號資料範圍退回 own' },
@@ -200,7 +237,7 @@ export const catalog: Capability[] = [
     rules: ['公開網站與管理後台分離路由、內容與建置產物；公開產物不得夾帶管理入口或管理 API 的憑證。'],
     verification: ['公開建置產物中沒有管理頁面與管理路由'] },
   { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '單一入口的容器部署，以反向代理維持同源。', requires: [], conflicts: ['topology-multisite'],
-    rules: ['各應用以獨立 Dockerfile 分離建置與執行階段；瀏覽器經反向代理以同源路徑呼叫 API 與檔案服務。', '秘密只放 .env 並提供 .env.example；容器以非 root 執行，資料庫帳號與資料依專案隔離，不寫死其他專案的網路、port 或容器名稱。'],
+    rules: ['各應用以獨立 Dockerfile 分離建置與執行階段；瀏覽器經反向代理以同源路徑呼叫 API 與檔案服務。', '秘密只放環境變數檔（部署為 deploy/.env.<環境>）並提供同名的 .example 範本；容器以非 root 執行，資料庫帳號與資料依專案隔離，不寫死其他專案的網路、port 或容器名稱。'],
     verification: ['容器可建置並啟動，健康檢查端點有回應'] },
   { id: 'topology-multisite', name: '多站單一入口／IIS', group: 'topology', level: 'optional', status: 'planned', summary: '多個站台共用一個入口，以路徑前綴或 IIS 轉送。', requires: [], conflicts: ['topology-single'],
     rules: ['先向使用者確認入口拓撲、各站路徑前綴與是否經 IIS，再設計路由與靜態資源的基底路徑；附回退步驟與部署檢查表。'],

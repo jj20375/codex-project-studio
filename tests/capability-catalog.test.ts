@@ -61,6 +61,33 @@ test('標準資料表的表名與欄位都是 snake_case，同表欄位不重複
     for (const keys of table.unique ?? []) for (const key of keys) assert.ok(names.includes(key), `${table.name} 唯一鍵 ${key} 不在欄位中`);
   }
 });
+test('每張標準資料表都有 created_at 與 updated_at；業務表另有可為空的 created_by、updated_by；不用 is_deleted', () => {
+  const businessTables = ['users', 'roles', 'user_grants', 'tenants', 'departments'];
+  for (const item of catalog) for (const table of item.dataModel ?? []) {
+    if (table.extend) continue;
+    const columns = new Map(table.columns.map(column => [column.name, column]));
+    for (const name of ['created_at', 'updated_at']) assert.equal(columns.get(name)?.type, 'datetime', `${table.name}.${name}`);
+    for (const name of ['created_by', 'updated_by']) {
+      if (businessTables.includes(table.name)) assert.deepEqual([columns.get(name)?.type, columns.get(name)?.nullable], ['bigint', true], `${table.name}.${name}`);
+      else assert.ok(!columns.has(name), `${table.name} 是系統表，不加 ${name}`);
+    }
+    assert.ok(!columns.has('is_deleted'), table.name);
+  }
+});
+test('規範條文涵蓋統一標準：DATETIME(6)、軟刪除、ProblemDetails errorCode、ListQuery、頁面排法與 DataTable、AGENTS.md 唯一來源', () => {
+  const text = (id: string) => catalog.find(item => item.id === id)!.rules.join('\n');
+  assert.match(text('data-naming'), /DATETIME\(6\)/);
+  assert.match(text('data-naming'), /deleted_at/);
+  assert.match(text('data-naming'), /uuid/);
+  assert.match(text('layering-contracts'), /errorCode/);
+  assert.match(text('layering-contracts'), /ListQuery/);
+  assert.match(text('layering-contracts'), /api\/<複數資源>/);
+  assert.match(text('reusable-ui'), /_components/);
+  assert.match(text('reusable-ui'), /DataTable/);
+  assert.match(text('naming-zh'), /CLAUDE\.md 只放一行/);
+  assert.match(text('naming-zh'), /apps\/media-server/);
+  assert.match(text('naming-zh'), /1000 行/);
+});
 test('資料庫命名是共同必要規範；未啟用多組織時標準資料表不含 tenant_id', () => {
   assert.ok(defaultSelection().includes('data-naming'));
   const model = resolveDataModel({ items: catalog, selected: resolveSelection({ selected: ['permissions', 'department-tree'] }).capabilities });
