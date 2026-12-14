@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 
 namespace {{projectName.pascal}}.Api.Modules.Access;
 
@@ -12,7 +13,7 @@ public static class AccessProblems
     /// </summary>
     /// <param name="controller">目前的 Controller。</param>
     /// <param name="result">失敗結果。</param>
-    /// <returns>404、403、409 或 400 的錯誤回應。</returns>
+    /// <returns>404、403、409 或 400 的錯誤回應，帶結果的錯誤代號（未指定時依狀態碼給通用代號）。</returns>
     public static ObjectResult ToProblem(this ControllerBase controller, AccessResult result)
     {
         ArgumentNullException.ThrowIfNull(controller);
@@ -24,6 +25,6 @@ public static class AccessProblems
             AccessOutcome.Conflict => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
         };
-        return controller.Problem(statusCode: status, title: result.Message ?? "無法完成這個操作");
+        return controller.Fail(status, result.ErrorCode ?? ApiProblems.DefaultCode(status), result.Message ?? "無法完成這個操作");
     }
 }

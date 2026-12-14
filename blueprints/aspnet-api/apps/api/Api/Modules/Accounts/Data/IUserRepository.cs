@@ -1,3 +1,5 @@
+using {{projectName.pascal}}.Api.Infrastructure.Http;
+
 namespace {{projectName.pascal}}.Api.Modules.Accounts.Data;
 
 /// <summary>
@@ -31,11 +33,12 @@ public interface IUserRepository
     Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 依建立順序列出目前租戶的帳號與角色名稱（不追蹤）。
+    /// 依列表條件查詢目前租戶的帳號與角色名稱（不追蹤）；關鍵字比對電子郵件與顯示名稱，可排序 id、email、display_name、created_at，預設依 id。
     /// </summary>
+    /// <param name="query">列表條件。</param>
     /// <param name="cancellationToken">要求取消時停止查詢。</param>
-    /// <returns>帳號清單。</returns>
-    Task<IReadOnlyList<UserWithRole>> ListAsync(CancellationToken cancellationToken);
+    /// <returns>這一頁的帳號與總筆數。</returns>
+    Task<PagedResult<UserWithRole>> ListAsync(ListQuery query, CancellationToken cancellationToken);
 
     /// <summary>
     /// 取得目前租戶內角色的名稱，新增帳號時用來確認角色存在。

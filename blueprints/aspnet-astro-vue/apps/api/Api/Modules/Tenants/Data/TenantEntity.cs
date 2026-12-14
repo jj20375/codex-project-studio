@@ -1,12 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 
 namespace {{projectName.pascal}}.Api.Modules.Tenants.Data;
 
 /// <summary>
 /// 租戶（公司或組織）資料表的對應類別；平台層資料，本身不屬於任何租戶，只有平台管理員能維護。
 /// </summary>
-public sealed class TenantEntity
+public sealed class TenantEntity : IHasTimestamps, IHasActors
 {
     /// <summary>識別碼。</summary>
     public long Id { get; set; }
@@ -22,6 +23,15 @@ public sealed class TenantEntity
 
     /// <summary>建立時間（UTC）。</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
+
+    /// <inheritdoc />
+    public long? CreatedBy { get; set; }
+
+    /// <inheritdoc />
+    public long? UpdatedBy { get; set; }
 }
 
 /// <summary>

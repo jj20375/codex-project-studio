@@ -2,12 +2,23 @@
   "schemaVersion": 1,
   "id": "ui-component",
   "name": "共用 UI 元件",
-  "description": "在 components 建立沿用 Card 外框的元件，頁面只傳入內容",
+  "description": "建立沿用 Card 外框的元件：頁面私有的放 pages/<頁面>/_components/，跨頁共用的放 app/components/",
   "files": [
-    { "template": "Component.tsx.tpl", "target": "apps/web/src/components/{{name.pascal}}.tsx" }
+    {
+      "template": "Component.tsx.tpl",
+      "target": "apps/web/src/{{param.dir}}/{{name.pascal}}.tsx"
+    }
   ],
   "next": [
-    "把重複出現的 {{name.kebab}} 區塊改用 <{{name.pascal}}> 元件",
-    "若 {{name.pascal}} 會跨頁共用，改放到 apps/web/src/components/ui/"
-  ]
+    "把重複出現的 {{name.kebab}} 區塊改用 <{{name.pascal}}> 元件，所有使用處一起改",
+    "外觀差異用 props 或 variant 表達，不要複製一份元件再改樣式"
+  ],
+  "params": {
+    "dir": {
+      "type": "string",
+      "default": "pages/_components",
+      "pattern": "^(?:app/components|pages(?:/[a-z0-9-]+)*/_components)$",
+      "description": "放在哪裡：頁面私有的放該頁的 pages/<頁面>/_components（預設為首頁），跨頁共用的放 app/components"
+    }
+  }
 }

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 using {{projectName.pascal}}.Api.Infrastructure.Tenancy;
 
 namespace {{projectName.pascal}}.Api.Modules.Departments.Data;
@@ -8,7 +9,7 @@ namespace {{projectName.pascal}}.Api.Modules.Departments.Data;
 /// 部門樹（例如區域、門市）的一個節點；供 department 與 department_tree 資料範圍使用。
 /// </summary>
 [TenantScoped(TenantScope.Required)]
-public sealed class DepartmentEntity
+public sealed class DepartmentEntity : IHasTimestamps, IHasActors
 {
     /// <summary>識別碼。</summary>
     public long Id { get; set; }
@@ -27,6 +28,15 @@ public sealed class DepartmentEntity
 
     /// <summary>建立時間（UTC）。</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
+
+    /// <inheritdoc />
+    public long? CreatedBy { get; set; }
+
+    /// <inheritdoc />
+    public long? UpdatedBy { get; set; }
 }
 
 /// <summary>

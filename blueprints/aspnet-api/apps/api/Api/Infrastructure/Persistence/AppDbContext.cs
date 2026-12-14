@@ -41,6 +41,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ICurren
 
         // 資料庫名稱一律 snake_case；正式環境、migration 與測試都經過這裡，三者的表名與欄位名一致
         configurationBuilder.Conventions.Add(_ => new SnakeCaseNamingConvention());
+        // 時間點一律 DATETIME(6) 存 UTC；讀回時標成 UTC，序列化成 JSON 才會帶 Z，前端不會誤當成本地時間
+        configurationBuilder.Properties<DateTime>().HavePrecision(6).HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTimeOffset>().HavePrecision(6);
     }
 
     /// <inheritdoc />

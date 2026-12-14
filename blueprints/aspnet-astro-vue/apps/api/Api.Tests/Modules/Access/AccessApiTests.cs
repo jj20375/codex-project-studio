@@ -120,7 +120,7 @@ public sealed class AccessApiTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await (await StaffAsync()).SendJsonAsync(HttpMethod.Get, "/api/audit-logs")).StatusCode);
 
         Assert.Equal(HttpStatusCode.Conflict, (await admin.SendJsonAsync(HttpMethod.Delete, $"/api/roles/{reader}")).StatusCode);
-        var actions = (await (await admin.SendJsonAsync(HttpMethod.Get, "/api/audit-logs")).ReadJsonAsync()).EnumerateArray().Select(row => row.GetProperty("action").GetString()).ToList();
+        var actions = (await (await admin.SendJsonAsync(HttpMethod.Get, "/api/audit-logs")).ReadJsonAsync()).GetProperty("items").EnumerateArray().Select(row => row.GetProperty("action").GetString()).ToList();
         Assert.Equal(["role.update", "user_access.update", "role.create"], actions.Take(3));
     }
 

@@ -18,8 +18,7 @@ public static class SeedRoles
 /// 建立目前租戶缺少的預設角色。可重複執行：只補建不存在的角色，不修改既有角色，也不補回管理員已收回的權限。
 /// </summary>
 /// <param name="repository">角色資料。</param>
-/// <param name="timeProvider">時間來源。</param>
-public sealed class RoleSeeder(IAccessRepository repository, TimeProvider timeProvider)
+public sealed class RoleSeeder(IAccessRepository repository)
 {
     /// <summary>預設角色：代號、名稱與說明。</summary>
     private static readonly (string Key, string Name, string Description)[] _roles =
@@ -41,7 +40,7 @@ public sealed class RoleSeeder(IAccessRepository repository, TimeProvider timePr
             var role = await repository.FindRoleBySeedKeyAsync(key, cancellationToken);
             if (role is null)
             {
-                role = new RoleEntity { Name = name, Description = description, SeedKey = key, CreatedAt = timeProvider.GetUtcNow().UtcDateTime };
+                role = new RoleEntity { Name = name, Description = description, SeedKey = key };
                 await repository.AddRoleAsync(role, [], cancellationToken);
             }
 

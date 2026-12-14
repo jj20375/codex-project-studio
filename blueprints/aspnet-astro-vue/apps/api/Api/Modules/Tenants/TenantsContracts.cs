@@ -62,4 +62,5 @@ public enum TenantOutcome
 /// <param name="Outcome">結果類型。</param>
 /// <param name="Tenant">成功時的租戶。</param>
 /// <param name="Message">失敗時給使用者看的說明。</param>
-public sealed record TenantResult(TenantOutcome Outcome, TenantResponse? Tenant = null, string? Message = null);
+/// <param name="ErrorCode">失敗時的錯誤代號（「資源.原因」），寫進 ProblemDetails 的 errorCode。</param>
+public sealed record TenantResult(TenantOutcome Outcome, TenantResponse? Tenant = null, string? Message = null, string? ErrorCode = null);

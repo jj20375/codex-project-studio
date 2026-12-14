@@ -2,13 +2,19 @@
   "schemaVersion": 1,
   "id": "api-module",
   "name": "ASP.NET API 模組",
-  "description": "建立 Controller、Service、契約、Entity 與 Repository，註冊到 DI 與 AppDbContext，並附 Service 測試",
+  "description": "建立 Controller、Service、契約、Entity 與 Repository（含稽核欄位、ListQuery 列表與 errorCode 錯誤），註冊到 DI 與 AppDbContext，並附 Service 測試",
   "params": {
     "route": {
       "type": "string",
       "default": "{{name.kebab}}",
       "pattern": "^[a-z0-9-]+(?:/[a-z0-9-]+)*$",
-      "description": "路由（api/ 之後的路徑）"
+      "description": "路由（api/ 之後的路徑）：kebab-case 複數，不加版本號；預設與功能代號相同，所以功能代號請用複數英文（例如 order-items）"
+    },
+    "table": {
+      "type": "string",
+      "default": "{{name.snake}}",
+      "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+      "description": "資料表名稱：snake_case 複數；預設由功能代號轉換（order-items → order_items）"
     },
     "withTests": {
       "type": "boolean",
@@ -60,8 +66,9 @@
     }
   ],
   "next": [
-    "依需求調整 {{name.pascal}}Entity 的欄位與 {{name.pascal}}EntityConfiguration 的資料表設定（資料表與欄位都要有繁體中文 Comment）",
-    "執行 npm run migrations:add -- Add{{name.pascal}} 產生 migration，再以 npm run migrations:apply 套用",
+    "依需求調整 {{name.pascal}}Entity 的欄位與 {{name.pascal}}EntityConfiguration 的資料表設定（資料表與欄位都要有繁體中文 Comment；時間欄位用 DateTime 並以 _at 結尾）",
+    "執行 npm run migrations:add -- Add{{name.pascal}} 產生 migration（studio check 會確認每個欄位都有 COMMENT），再以 npm run migrations:apply 套用",
+    "業務錯誤用 this.Fail(狀態碼, \"{{name.snake}}.原因\", 繁中說明) 回傳，前端依 errorCode 處理",
     "把 {{name.pascal}}Service 的業務規則補進 apps/api/Api.Tests/Modules/{{name.pascal}}/ 的測試"
   ]
 }

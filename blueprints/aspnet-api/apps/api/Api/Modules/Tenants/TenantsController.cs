@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Modules.Access;
 
 namespace {{projectName.pascal}}.Api.Modules.Tenants;
@@ -71,12 +72,14 @@ public sealed class TenantsController(TenantsService service) : ControllerBase
     }
 
     /// <summary>把失敗結果轉成錯誤回應。</summary>
-    private ObjectResult Failure(TenantResult result) => Problem(
-        statusCode: result.Outcome switch
+    private ObjectResult Failure(TenantResult result)
+    {
+        var status = result.Outcome switch
         {
             TenantOutcome.NotFound => StatusCodes.Status404NotFound,
             TenantOutcome.Conflict => StatusCodes.Status409Conflict,
             _ => StatusCodes.Status400BadRequest,
-        },
-        title: result.Message ?? "無法完成這個操作");
+        };
+        return this.Fail(status, result.ErrorCode ?? ApiProblems.DefaultCode(status), result.Message ?? "無法完成這個操作");
+    }
 }

@@ -1,12 +1,13 @@
 # 專案慣例
 
-下列是規則檢查無法表達的手寫慣例；命名、檔頭、分層與依賴邊界等可檢查的規範由 `.studio/conventions.json` 定義，交付前執行 `node .studio/studio.mjs check` 驗收（會一併執行 dotnet build、dotnet test 與 dotnet format）。
+本檔是這個專案唯一的規範來源；`CLAUDE.md` 只有一行 `@AGENTS.md` 指向這裡，不要在其他檔案另寫一份規範。下列是規則檢查無法表達的手寫慣例；命名、檔頭、分層、依賴邊界、資料庫註解與檔案行數等可檢查的規範由 `.studio/conventions.json` 定義，交付前執行 `node .studio/studio.mjs check` 驗收（會一併執行 dotnet build、dotnet test 與 dotnet format）。
 
 ## 專案結構
 
-- `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配 MariaDB（Pomelo）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架。
+- `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配 MariaDB（Pomelo）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架（功能代號用複數英文，例如 `order-items`，路由與表名預設由它而來）。
 - `apps/api/Api.Tests/`：xUnit 測試，目錄結構對應 `Modules/`。
-- 這是純後端專案，畫面由另一個前端專案（例如 astro-vue 範本）呼叫本 API；API 的契約與錯誤格式就是前後端的約定，變更時同步通知前端。
+- 這是純後端專案，畫面由另一個前端專案（例如 astro-vue 範本）呼叫本 API；API 的契約與錯誤格式（含 `errorCode`）就是前後端的約定，變更時同步通知前端。
+- 每個可獨立執行的程式放 `apps/<應用>/`；之後加入的服務也放在 `apps/` 底下，例如媒體服務一律叫 `apps/media-server`。同一套程式服務多個站台時，站台各自的設定放 `sites/<站台>/`。
 - `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫、登入與權限）。業務規則不放這裡。
 - `Modules/Accounts/`：員工帳號、登入與帳號管理。`Modules/Access/`：角色、個人授權與有效權限計算。`Modules/Audit/`：稽核紀錄。勾選能力時另有 `Modules/Tenants/`（多組織）與 `Modules/Departments/`（部門樹）。
 - 選配模組以 `IAppModule` 自行註冊服務、以 `IModelContributor` 調整資料模型、以 `IPermissionGroup` 宣告權限，啟動時自動發現；基礎程式不引用選配模組，移除模組資料夾即可移除能力。
@@ -17,9 +18,16 @@
 - Service 透過 Repository 介面取得資料，不直接使用 `DbContext` 或 EF Core，也不回傳 `IActionResult`；這樣 Service 可以用假資料測試。
 - 對外只回傳契約（`*Contracts.cs` 的 record），不把 Entity 直接序列化給前端。
 - 外部輸入在 API 邊界驗證（DataAnnotations 或明確檢查），錯誤以 ProblemDetails 回應；錯誤訊息使用者看得懂，且不洩漏路徑、連線字串或 SQL。
+- 每個錯誤回應都帶固定的 `errorCode`，格式為「資源.原因」的 snake_case（例如 `user.not_found`、`role.name_taken`）。Controller 以 `this.Fail(狀態碼, "資源.原因", 繁中說明)`（`Infrastructure/Http/ApiProblems.cs`）回傳；框架產生的錯誤（驗證失敗、未登入、沒有權限）自動補上 `request.invalid`、`auth.unauthenticated`、`auth.forbidden` 等通用代號。代號一經使用就不改名；前端依 `errorCode` 決定處理方式，不比對訊息文字。
+- 路由一律 `api/<資源複數>`，kebab-case、不加版本號（例如 `api/audit-logs`、`api/users/{id}/grants`）。
+- 會持續成長的資料列表（帳號、稽核紀錄、訂單等）以 `[FromQuery] ListQuery` 接收條件：`keyword`、`page`（從 1 起算）、`pageSize`（預設 20、上限 200）、`sort`（欄位代號，snake_case）、`desc`；回傳 `PagedResult<T>`，即 `{ total, page, pageSize, items }`。Repository 以 `SortColumns<T>` 登記可排序的欄位、`ToPageAsync` 分頁，排序最後再加上 id 讓分頁穩定。數量固定且不多的清單（角色、部門樹、租戶）可以直接回傳陣列。
 - 業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本。資料表變更一律以 `npm run migrations:add -- <名稱>` 產生 migration，只新增、不改舊 migration。
 - 資料庫命名由 `SnakeCaseNamingConvention` 統一轉成 snake_case：C# 屬性照常寫 PascalCase，不逐欄寫 `HasColumnName`，`ToTable` 只用 snake_case 複數表名。命名細則（`_at`／`_until`、`_date`、`is_`、`_id`、`_code`、`_json`）見開發準則的「資料庫命名與標準資料表」。
-- 資料表與欄位都要以 `HasComment` 寫上繁體中文業務說明。
+- 資料表與欄位都要以 `HasComment` 寫上繁體中文業務說明；studio check 會掃描 migration，缺少表或欄位註解的 `CREATE TABLE`／`AddColumn` 會被擋下。
+- 主鍵一律 `long Id`（bigint 自動遞增）。網址或對外分享需要不可猜的編號時，另加 `Guid` 屬性（欄位名 `uuid`、唯一索引），主鍵仍是 id。
+- 時間一律存 UTC：屬性用 `DateTime`，資料庫為 `DATETIME(6)`；精度與 UTC 轉換由 `AppDbContext` 統一設定，Entity 不逐欄設定。
+- 每張表都有 `created_at`、`updated_at`（Entity 實作 `IHasTimestamps`）；業務資料表另加 `created_by`、`updated_by`（實作 `IHasActors`）。這四個欄位由 `AuditStampInterceptor` 在儲存時寫入，欄位註解由資料層補上，Service 不手動設定。
+- 需要保留刪除紀錄的資料以 `ISoftDeletable` 軟刪除：只用 `deleted_at`（與 `deleted_by`），不加 `is_deleted`；呼叫 `Remove` 會自動改成填入刪除時間，查詢也會自動排除已刪除的資料，需要看到已刪除資料時明確使用 `IgnoreQueryFilters` 並說明原因。
 - 列舉屬性一律加上 `.HasConversion<SnakeCaseEnumConverter<TEnum>>().HasMaxLength(50)`，存成英文小寫 snake_case 字串。
 - 勾選的能力附有標準資料表時，表名、欄位名、型別與可否為空必須照規格；`Api.Tests/Infrastructure/DataModelConventionTests.cs` 會依 `.studio/conventions.json` 檢查命名、資料庫註解與標準資料表，這三個檔案都是規範固定檔。
 - 列表的搜尋、篩選、排序、分頁一律由後端在資料庫查詢處理，前端只送條件，不拿整批資料自己過濾。
@@ -42,19 +50,20 @@
 - 不記錄密碼、雜湊、access token 或 refresh token；登入失敗訊息不區分「帳號不存在」與「密碼錯誤」。
 - 換發與登出靠 Cookie 驗證，所以必須帶自訂標頭 `X-Requested-With`，且 `Origin` 要是本站或 `Auth__AllowedOrigins` 列出的來源（擋跨站請求偽造）；CORS 只允許列出的來源，不使用萬用字元。
 - 舊的 refresh token 在寬限秒數後又被使用，視為盜用：整次登入撤銷並寫警告紀錄（加上稽核紀錄能力後改寫稽核）；寬限時間內（多個分頁同時換發）只回 409 請重試。
-- access token 的簽章金鑰 `Auth__AccessTokenKey` 是秘密，只放 `.env`，不可使用範例值。
-- 第一個管理員以 `npm run users:create-admin -- <電子郵件>` 建立，密碼在終端機輸入，不放進參數或 `.env`。
+- access token 的簽章金鑰 `Auth__AccessTokenKey` 是秘密，只放環境變數檔（見「安全與設定」），不可使用範例值。
+- 第一個管理員以 `npm run users:create-admin -- <電子郵件>` 建立，密碼在終端機輸入，不放進參數或環境變數檔。
 
 ## 註解與文件
 
 - 介面、註解、錯誤文案與開發文件用繁體中文，程式識別字用英文。
 - 契約層要完整文件化：C# 的公開 Controller、Service、契約、Entity 與列舉使用 XML 文件註解（`/// <summary>`、`<param>`、`<returns>`），列舉常數逐一說明。
 - 內部實作只寫「為什麼」，不寫「做什麼」：只在隱藏限制、不明顯的業務決策、繞過問題的寫法或會讓人意外的行為時才寫註解。
-- 單一程式檔原則上不超過 1000 行。
+- 單一程式檔原則上不超過 1000 行；超過時 studio check 會提出警告（不擋提交），請依職責拆檔。
 
 ## 安全與設定
 
-- 秘密（連線字串、金鑰）只放 `.env`，並同步更新 `.env.example`；`.env` 不進版控，也不寫進 `appsettings*.json`。
+- 環境變數檔：本機開發用 `.env.<模式>-<應用>.local`（本專案為 `.env.development-api.local`），部署用 `deploy/.env.<環境>`（例如 `deploy/.env.production`）。這些檔案都不進版控；每個檔案都附同名加 `.example` 的範本並隨設定一起更新。npm 指令以 `scripts/run-with-env.mjs <檔案> -- <指令>` 載入對應的檔案。
+- 秘密（連線字串、金鑰）只放環境變數檔，不寫進 `appsettings*.json`、程式碼或範本。
 - `Directory.Build.props`、`.editorconfig`、`global.json` 是規範固定檔，修改需由負責人審查後重新執行 `studio lock`。
 
 ## 驗證

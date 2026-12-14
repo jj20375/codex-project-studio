@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts.Data;
 
@@ -8,7 +9,7 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts.Data;
 /// 登出或偵測到舊 token 被重複使用時整個家族一起撤銷。這張表以 token 雜湊查詢，換發時還不知道是誰，
 /// 所以沒有對使用者資料表的外鍵；之後加上多租戶時，這張表也不套用租戶過濾，避免影響換發流程。
 /// </summary>
-public sealed class RefreshTokenEntity
+public sealed class RefreshTokenEntity : IHasTimestamps
 {
     /// <summary>識別碼。</summary>
     public long Id { get; set; }
@@ -24,6 +25,9 @@ public sealed class RefreshTokenEntity
 
     /// <summary>簽發時間（UTC）。</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
 
     /// <summary>到期時間（UTC）。</summary>
     public DateTime ExpiresAt { get; set; }

@@ -12,7 +12,7 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts.Data;
 /// 啟用多組織時屬於租戶，平台管理員的帳號不屬於任何租戶。
 /// </summary>
 [TenantScoped(TenantScope.Optional)]
-public sealed partial class UserEntity
+public sealed partial class UserEntity : IHasTimestamps, IHasActors
 {
     /// <summary>識別碼。</summary>
     public long Id { get; set; }
@@ -44,8 +44,17 @@ public sealed partial class UserEntity
     /// <summary>授權版本；帳號停用、改密碼或改授權時遞增，access token 內的版本不符就失效；從 1 開始。</summary>
     public int AuthVersion { get; set; } = 1;
 
-    /// <summary>建立時間（UTC）。</summary>
-    public DateTimeOffset CreatedAt { get; set; }
+    /// <inheritdoc />
+    public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
+
+    /// <inheritdoc />
+    public long? CreatedBy { get; set; }
+
+    /// <inheritdoc />
+    public long? UpdatedBy { get; set; }
 }
 
 /// <summary>

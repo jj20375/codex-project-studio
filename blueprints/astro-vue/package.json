@@ -10,7 +10,7 @@
   },
   "scripts": {
     "check": "node .studio/studio.mjs check",
-    "build": "node scripts/run-with-env.mjs -- npm run build --workspace apps/web",
-    "dev": "node scripts/run-with-env.mjs -- npm run dev --workspace apps/web"
+    "build": "node scripts/run-with-env.mjs .env.development-web.local -- npm run build --workspace apps/web",
+    "dev": "node scripts/run-with-env.mjs .env.development-web.local -- npm run dev --workspace apps/web"
   }
 }

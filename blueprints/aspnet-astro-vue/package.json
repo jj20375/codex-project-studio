@@ -12,11 +12,11 @@
     "check": "node .studio/studio.mjs check",
     "build": "dotnet build App.slnx --nologo && npm run build --workspace apps/web",
     "test": "dotnet test --solution App.slnx",
-    "dev:api": "node scripts/run-with-env.mjs -- dotnet watch --project apps/api/Api run --no-launch-profile",
-    "dev:web": "npm run dev --workspace apps/web",
-    "db:up": "docker compose up -d db",
-    "migrations:add": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef migrations add --project apps/api/Api --output-dir Migrations",
-    "migrations:apply": "dotnet tool restore && node scripts/run-with-env.mjs -- dotnet ef database update --project apps/api/Api",
-    "users:create-admin": "node scripts/run-with-env.mjs -- dotnet run --project apps/api/Api --no-launch-profile -- create-admin"
+    "dev:api": "node scripts/run-with-env.mjs .env.development-api.local -- dotnet watch --project apps/api/Api run --no-launch-profile",
+    "dev:web": "node scripts/run-with-env.mjs .env.development-web.local -- npm run dev --workspace apps/web",
+    "db:up": "docker compose --env-file .env.development-api.local up -d db",
+    "migrations:add": "dotnet tool restore && node scripts/run-with-env.mjs .env.development-api.local -- dotnet ef migrations add --project apps/api/Api --output-dir Migrations",
+    "migrations:apply": "dotnet tool restore && node scripts/run-with-env.mjs .env.development-api.local -- dotnet ef database update --project apps/api/Api",
+    "users:create-admin": "node scripts/run-with-env.mjs .env.development-api.local -- dotnet run --project apps/api/Api --no-launch-profile -- create-admin"
   }
 }

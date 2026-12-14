@@ -14,4 +14,5 @@ public sealed record {{name.pascal}}Request([Required(ErrorMessage = "請填寫�
 /// <param name="Id">識別碼。</param>
 /// <param name="Name">名稱。</param>
 /// <param name="CreatedAt">建立時間（UTC）。</param>
-public sealed record {{name.pascal}}Response(long Id, string Name, DateTimeOffset CreatedAt);
+/// <param name="UpdatedAt">最後更新時間（UTC）。</param>
+public sealed record {{name.pascal}}Response(long Id, string Name, DateTime CreatedAt, DateTime UpdatedAt);

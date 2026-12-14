@@ -8,8 +8,7 @@ namespace {{projectName.pascal}}.Api.Modules.Audit.Data;
 /// 把稽核紀錄加進目前的資料庫內容，隨呼叫端下一次儲存一起寫入。
 /// </summary>
 /// <param name="db">與業務資料共用的資料庫內容。</param>
-/// <param name="timeProvider">時間來源。</param>
-public sealed class AuditTrail(AppDbContext db, TimeProvider timeProvider) : IAuditTrail
+public sealed class AuditTrail(AppDbContext db) : IAuditTrail
 {
     /// <summary>變更內容的 JSON 格式：與 API 回應一致（camelCase、列舉存成字串）。</summary>
     private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) } };
@@ -28,7 +27,6 @@ public sealed class AuditTrail(AppDbContext db, TimeProvider timeProvider) : IAu
             Summary = entry.Summary,
             BeforeJson = entry.Before is null ? null : JsonSerializer.Serialize(entry.Before, _json),
             AfterJson = entry.After is null ? null : JsonSerializer.Serialize(entry.After, _json),
-            CreatedAt = timeProvider.GetUtcNow().UtcDateTime,
         });
     }
 }

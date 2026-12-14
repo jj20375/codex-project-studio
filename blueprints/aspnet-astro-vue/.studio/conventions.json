@@ -1,64 +1,260 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-astro-vue",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "ASP.NET Core 10 + EF Core（MariaDB）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
   "sync": {},
   "layers": {
-    "api-controllers": { "include": "apps/api/Api/Modules/**/*Controller.cs", "description": "HTTP 端點：路由、輸入驗證與回應格式" },
-    "api-services": { "include": "apps/api/Api/Modules/**/*Service.cs", "description": "業務規則" },
-    "api-data": { "include": "apps/api/Api/Modules/*/Data/**", "modules": ["*.Modules.*.Data"], "description": "各模組的 Repository 與 Entity" },
+    "api-controllers": {
+      "include": "apps/api/Api/Modules/**/*Controller.cs",
+      "description": "HTTP 端點：路由、輸入驗證與回應格式"
+    },
+    "api-services": {
+      "include": "apps/api/Api/Modules/**/*Service.cs",
+      "description": "業務規則"
+    },
+    "api-data": {
+      "include": "apps/api/Api/Modules/*/Data/**",
+      "modules": [
+        "*.Modules.*.Data"
+      ],
+      "description": "各模組的 Repository 與 Entity"
+    },
     "ef-core": {
       "include": "apps/api/Api/Infrastructure/Persistence/**",
-      "modules": ["*.Infrastructure.Persistence", "Microsoft.EntityFrameworkCore", "Microsoft.EntityFrameworkCore.*", "Pomelo.*", "MySqlConnector", "MySqlConnector.*"],
+      "modules": [
+        "*.Infrastructure.Persistence",
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.EntityFrameworkCore.*",
+        "Pomelo.*",
+        "MySqlConnector",
+        "MySqlConnector.*"
+      ],
       "description": "EF Core、DbContext 與資料庫驅動"
     },
     "aspnet-http": {
       "include": "apps/api/Api/Modules/**/*Controller.cs",
-      "modules": ["Microsoft.AspNetCore.Mvc", "Microsoft.AspNetCore.Mvc.*", "Microsoft.AspNetCore.Http", "Microsoft.AspNetCore.Http.*", "Microsoft.AspNetCore.Authentication", "Microsoft.AspNetCore.Authentication.*"],
+      "modules": [
+        "Microsoft.AspNetCore.Mvc",
+        "Microsoft.AspNetCore.Mvc.*",
+        "Microsoft.AspNetCore.Http",
+        "Microsoft.AspNetCore.Http.*",
+        "Microsoft.AspNetCore.Authentication",
+        "Microsoft.AspNetCore.Authentication.*"
+      ],
       "description": "ASP.NET HTTP 型別與登入 Cookie"
     }
   },
   "boundaries": [
-    { "from": "api-controllers", "forbid": ["api-data", "ef-core"], "message": "Controller 只能透過 Service 取得資料，不可直接使用 Repository、Entity 或 DbContext" },
-    { "from": "api-services", "forbid": ["ef-core", "aspnet-http"], "message": "Service 只放業務規則，不碰 HTTP、登入 Cookie 與 EF Core；資料一律透過 Repository 介面" }
+    {
+      "from": "api-controllers",
+      "forbid": [
+        "api-data",
+        "ef-core"
+      ],
+      "message": "Controller 只能透過 Service 取得資料，不可直接使用 Repository、Entity 或 DbContext"
+    },
+    {
+      "from": "api-services",
+      "forbid": [
+        "ef-core",
+        "aspnet-http"
+      ],
+      "message": "Service 只放業務規則，不碰 HTTP、登入 Cookie 與 EF Core；資料一律透過 Repository 介面"
+    }
   ],
   "required": {
-    "directories": ["apps/api/Api/Modules", "apps/api/Api/Infrastructure", "apps/api/Api/Infrastructure/Auth", "apps/api/Api.Tests", "apps/web/src/components", "apps/web/src/components/ui", "apps/web/src/pages"],
-    "files": [".editorconfig", ".gitignore", ".env.example", "global.json", "App.slnx", "Directory.Build.props", "package.json", "apps/api/Api/Api.csproj", "apps/api/Api.Tests/Api.Tests.csproj", "apps/web/package.json", "apps/web/tsconfig.json"]
+    "directories": [
+      "apps/api/Api/Modules",
+      "apps/api/Api/Infrastructure",
+      "apps/api/Api/Infrastructure/Auth",
+      "apps/api/Api.Tests",
+      "apps/web/src/app/components",
+      "apps/web/src/shared/api",
+      "apps/web/src/shared/table",
+      "apps/web/src/pages"
+    ],
+    "files": [
+      ".editorconfig",
+      ".gitignore",
+      ".env.development-api.local.example",
+      ".env.development-web.local.example",
+      "global.json",
+      "App.slnx",
+      "Directory.Build.props",
+      "package.json",
+      "apps/api/Api/Api.csproj",
+      "apps/api/Api.Tests/Api.Tests.csproj",
+      "apps/web/package.json",
+      "apps/web/tsconfig.json"
+    ]
   },
   "naming": [
-    { "include": "apps/api/**/*.cs", "pattern": "^(?:[A-Z][A-Za-z0-9]*|\\d{14}_[A-Z][A-Za-z0-9]*)$", "message": "C# 檔名須為 PascalCase（migration 為 時間戳_PascalCase）" },
-    { "include": "apps/api/*/**", "target": "directory", "pattern": "^[A-Z][A-Za-z0-9]*(?:\\.[A-Z][A-Za-z0-9]*)*$", "message": "C# 專案與資料夾名稱須為 PascalCase，可用 . 分段（例如 Api.Tests）" },
-    { "include": "apps/web/src/components/**/*.vue", "style": "PascalCase" },
-    { "include": "apps/web/src/components/**/*.ts", "style": "camelCase" },
-    { "include": "apps/web/src/pages/**/*.astro", "style": "kebab-case" },
-    { "include": "apps/web/src/layouts/**/*.astro", "style": "PascalCase" }
+    {
+      "include": "apps/api/**/*.cs",
+      "pattern": "^(?:[A-Z][A-Za-z0-9]*|\\d{14}_[A-Z][A-Za-z0-9]*)$",
+      "message": "C# 檔名須為 PascalCase（migration 為 時間戳_PascalCase）"
+    },
+    {
+      "include": "apps/api/*/**",
+      "target": "directory",
+      "pattern": "^[A-Z][A-Za-z0-9]*(?:\\.[A-Z][A-Za-z0-9]*)*$",
+      "message": "C# 專案與資料夾名稱須為 PascalCase，可用 . 分段（例如 Api.Tests）"
+    },
+    {
+      "include": "apps/web/src/{app,pages,shared}/**/*.vue",
+      "style": "PascalCase"
+    },
+    {
+      "include": "apps/web/src/{app,shared}/**/*.ts",
+      "style": "camelCase"
+    },
+    {
+      "include": "apps/web/src/pages/**/_components/*.ts",
+      "style": "camelCase"
+    },
+    {
+      "include": "apps/web/src/pages/**/*.astro",
+      "style": "kebab-case"
+    },
+    {
+      "include": "apps/web/src/app/layouts/**/*.astro",
+      "style": "PascalCase"
+    },
+    {
+      "include": "apps/web/src/pages/**",
+      "target": "directory",
+      "pattern": "^(?:_components|[a-z0-9]+(?:-[a-z0-9]+)*|\\[[a-zA-Z]+\\])$",
+      "message": "pages 下的資料夾即網址路徑，須為 kebab-case（或動態路由 [id]）；頁面私有的元件放在 _components/"
+    }
   ],
   "headers": [
-    { "include": "apps/api/Api/{Modules,Infrastructure}/**/*.cs", "pattern": "///\\s*<summary>", "message": "公開型別須有 XML 文件註解（/// <summary>），說明用途或原因" },
-    { "include": "apps/api/Api/Modules/**/*Controller.cs", "pattern": "\\[(?:Authorize|AllowAnonymous)\\b", "message": "Controller 須明確宣告權限：[Authorize]、[Authorize(Policy = Permissions.X)]，或公開端點的 [AllowAnonymous]" },
-    { "include": "apps/web/src/**/*.ts", "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/", "message": "第一行須有 @file 文件註解" },
-    { "include": "apps/web/src/**/*.vue", "pattern": "^<!-- @file [^\\r\\n]+-->", "message": "第一行須有 <!-- @file 說明 --> 註解" },
-    { "include": "apps/**/*.{cs,ts,vue,astro}", "pattern": "\\n$", "message": "檔案結尾須保留換行" },
-    { "include": "apps/web/tsconfig.json", "pattern": "\"strict\"\\s*:\\s*true", "message": "tsconfig 須明確啟用 strict" }
+    {
+      "include": "apps/api/Api/{Modules,Infrastructure}/**/*.cs",
+      "pattern": "///\\s*<summary>",
+      "message": "公開型別須有 XML 文件註解（/// <summary>），說明用途或原因"
+    },
+    {
+      "include": "apps/api/Api/Modules/**/*Controller.cs",
+      "pattern": "\\[(?:Authorize|AllowAnonymous)\\b",
+      "message": "Controller 須明確宣告權限：[Authorize]、[Authorize(Policy = Permissions.X)]，或公開端點的 [AllowAnonymous]"
+    },
+    {
+      "include": "apps/web/src/**/*.ts",
+      "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/",
+      "message": "第一行須有 @file 文件註解"
+    },
+    {
+      "include": "apps/web/src/**/*.vue",
+      "pattern": "^<!-- @file [^\\r\\n]+-->",
+      "message": "第一行須有 <!-- @file 說明 --> 註解"
+    },
+    {
+      "include": "apps/**/*.{cs,ts,vue,astro}",
+      "pattern": "\\n$",
+      "message": "檔案結尾須保留換行"
+    },
+    {
+      "include": "apps/web/tsconfig.json",
+      "pattern": "\"strict\"\\s*:\\s*true",
+      "message": "tsconfig 須明確啟用 strict"
+    }
   ],
   "content": [
-    { "include": "apps/api/**/*.cs", "forbid": "\\bdynamic\\s+[A-Za-z_]", "message": "請使用明確型別，不用 dynamic" },
-    { "include": "apps/api/**/*.cs", "forbid": "\\.Wait\\(\\)|\\.GetAwaiter\\(\\)\\.GetResult\\(\\)", "message": "請用 await，不可同步等待非同步工作" },
-    { "include": "apps/api/Api/Modules/**/*.cs", "forbid": "\\b(?:FromSqlRaw|FromSqlInterpolated|ExecuteSqlRaw|ExecuteSqlInterpolated|SqlQueryRaw)\\b", "message": "業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本" },
-    { "include": "apps/api/Api/Modules/**/*.cs", "forbid": "\\b(?:float|double)\\??\\s+\\w*(?:amount|price|total|cost|fee|tax|subtotal|discount)\\b", "flags": "i", "message": "金額使用 decimal，不可用 float 或 double" },
-    { "include": "apps/web/src/**/*.{ts,vue}", "forbid": ":\\s*any\\b", "message": "請使用明確型別或 unknown" },
-    { "include": "apps/**/*.{cs,ts,vue,astro}", "forbid": "[ \\t]+$", "message": "移除行尾空白" }
+    {
+      "include": "apps/api/**/*.cs",
+      "forbid": "\\bdynamic\\s+[A-Za-z_]",
+      "message": "請使用明確型別，不用 dynamic"
+    },
+    {
+      "include": "apps/api/**/*.cs",
+      "forbid": "\\.Wait\\(\\)|\\.GetAwaiter\\(\\)\\.GetResult\\(\\)",
+      "message": "請用 await，不可同步等待非同步工作"
+    },
+    {
+      "include": "apps/api/Api/Modules/**/*.cs",
+      "forbid": "\\b(?:FromSqlRaw|FromSqlInterpolated|ExecuteSqlRaw|ExecuteSqlInterpolated|SqlQueryRaw)\\b",
+      "message": "業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本"
+    },
+    {
+      "include": "apps/api/Api/Modules/**/*.cs",
+      "forbid": "\\b(?:float|double)\\??\\s+\\w*(?:amount|price|total|cost|fee|tax|subtotal|discount)\\b",
+      "flags": "i",
+      "message": "金額使用 decimal，不可用 float 或 double"
+    },
+    {
+      "include": "apps/web/src/**/*.{ts,vue}",
+      "forbid": ":\\s*any\\b",
+      "message": "請使用明確型別或 unknown"
+    },
+    {
+      "include": "apps/**/*.{cs,ts,vue,astro}",
+      "forbid": "[ \\t]+$",
+      "message": "移除行尾空白"
+    },
+    {
+      "include": "apps/web/src/pages/**/*.vue",
+      "forbid": "<(?:a-table|table)\\b",
+      "message": "資料列表一律使用共用的 DataTable 元件（app/components/DataTable.vue，TanStack Table），頁面不可直接使用 a-table 或自己寫 <table>"
+    }
   ],
-  "fixed": [".editorconfig", "Directory.Build.props", "global.json", "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs", "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs", "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs"],
+  "fixed": [
+    ".editorconfig",
+    "Directory.Build.props",
+    "global.json",
+    "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
+    "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
+    "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs"
+  ],
   "commands": [
-    { "id": "dotnet-build", "name": "後端建置（警告視為錯誤）", "run": "dotnet build App.slnx --nologo", "timeoutSeconds": 900 },
-    { "id": "dotnet-test", "name": "後端測試", "run": "dotnet test --solution App.slnx", "timeoutSeconds": 900 },
-    { "id": "dotnet-format", "name": "C# 格式", "run": "dotnet format App.slnx --verify-no-changes --no-restore", "timeoutSeconds": 600 },
-    { "id": "web-check", "name": "前端型別檢查（astro check + vue-tsc）", "run": "npm run check --workspace apps/web", "timeoutSeconds": 600 }
+    {
+      "id": "dotnet-build",
+      "name": "後端建置（警告視為錯誤）",
+      "run": "dotnet build App.slnx --nologo",
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "dotnet-test",
+      "name": "後端測試",
+      "run": "dotnet test --solution App.slnx",
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "dotnet-format",
+      "name": "C# 格式",
+      "run": "dotnet format App.slnx --verify-no-changes --no-restore",
+      "timeoutSeconds": 600
+    },
+    {
+      "id": "web-check",
+      "name": "前端型別檢查（astro check + vue-tsc）",
+      "run": "npm run check --workspace apps/web",
+      "timeoutSeconds": 600
+    }
   ],
   "adapters": {
-    "vue-duplicate-ui": { "include": ["apps/web/src/**/*.vue"], "minRepeats": 3 }
+    "vue-duplicate-ui": {
+      "include": [
+        "apps/web/src/**/*.vue"
+      ],
+      "minRepeats": 3
+    },
+    "block-comments": {
+      "include": [
+        "apps/web/src/**/*.{ts,vue}"
+      ]
+    },
+    "ddl": {
+      "include": [
+        "apps/api/Api/Migrations/*.cs",
+        "**/*.sql"
+      ]
+    },
+    "file-length": {
+      "include": [
+        "apps/**/*.{cs,ts,vue,astro}"
+      ],
+      "maxLines": 1000
+    }
   }
 }

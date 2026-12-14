@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 
 namespace {{projectName.pascal}}.Api.Modules.Audit;
 
@@ -14,13 +15,12 @@ namespace {{projectName.pascal}}.Api.Modules.Audit;
 public sealed class AuditLogsController(AuditService service) : ControllerBase
 {
     /// <summary>
-    /// 由新到舊列出稽核紀錄。
+    /// 依列表條件查詢稽核紀錄，預設由新到舊。
     /// </summary>
-    /// <param name="beforeId">往前翻頁的起點（上一頁最後一筆的識別碼）。</param>
-    /// <param name="take">要幾筆，預設 50、最多 200。</param>
+    /// <param name="query">列表條件：keyword 比對動作代號、操作者與摘要；sort 可用 created_at、action。</param>
     /// <param name="cancellationToken">用戶端中斷連線時取消。</param>
-    /// <returns>紀錄清單。</returns>
+    /// <returns>這一頁的紀錄與總筆數；條件超出範圍為 400。</returns>
     [HttpGet]
-    public Task<IReadOnlyList<AuditLogResponse>> List([FromQuery] long? beforeId, [FromQuery] int take = 50, CancellationToken cancellationToken = default) =>
-        service.ListAsync(beforeId, take, cancellationToken);
+    public Task<PagedResult<AuditLogResponse>> List([FromQuery] ListQuery query, CancellationToken cancellationToken) =>
+        service.ListAsync(query, cancellationToken);
 }

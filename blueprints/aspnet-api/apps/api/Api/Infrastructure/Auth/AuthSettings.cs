@@ -2,7 +2,7 @@ namespace {{projectName.pascal}}.Api.Infrastructure.Auth;
 
 /// <summary>
 /// 登入相關設定：access token 的簽章金鑰與時效、refresh token 的時效、允許的前端來源、登入限流。
-/// 金鑰是秘密，只放 .env（<c>Auth__AccessTokenKey</c>），其餘可以放設定檔或環境變數。
+/// 金鑰是秘密，只放環境變數檔（<c>Auth__AccessTokenKey</c>），其餘可以放設定檔或環境變數。
 /// </summary>
 /// <param name="AccessTokenKey">簽章 access token 的金鑰，至少 32 字元；換掉金鑰會讓所有已發出的 access token 失效。</param>
 /// <param name="AccessTokenMinutes">access token 的有效分鐘數，預設 15；越短，權限變更與登出之外的洩漏風險越小。</param>
@@ -39,7 +39,7 @@ public sealed record AuthSettings(
         var key = section["AccessTokenKey"];
         if (string.IsNullOrWhiteSpace(key))
         {
-            throw new InvalidOperationException("缺少登入簽章金鑰：請在 .env 設定 Auth__AccessTokenKey（至少 32 字元的隨機字串，範例見 .env.example）");
+            throw new InvalidOperationException("缺少登入簽章金鑰：請在 .env.development-api.local（部署時為 deploy/.env.<環境>）設定 Auth__AccessTokenKey，至少 32 字元的隨機字串，範例見 .env.development-api.local.example");
         }
 
         if (key.Length < MinKeyLength || key.StartsWith("change-me", StringComparison.OrdinalIgnoreCase))

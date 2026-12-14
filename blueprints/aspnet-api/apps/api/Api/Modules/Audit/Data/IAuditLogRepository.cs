@@ -1,3 +1,5 @@
+using {{projectName.pascal}}.Api.Infrastructure.Http;
+
 namespace {{projectName.pascal}}.Api.Modules.Audit.Data;
 
 /// <summary>
@@ -6,11 +8,10 @@ namespace {{projectName.pascal}}.Api.Modules.Audit.Data;
 public interface IAuditLogRepository
 {
     /// <summary>
-    /// 依時間由新到舊列出目前租戶的紀錄。
+    /// 依列表條件查詢目前租戶的紀錄；關鍵字比對動作代號、操作者名稱與摘要，可排序 created_at、action，預設由新到舊。
     /// </summary>
-    /// <param name="beforeId">只列出識別碼小於它的紀錄（往前翻頁）；第一頁為 null。</param>
-    /// <param name="take">最多幾筆。</param>
+    /// <param name="query">列表條件。</param>
     /// <param name="cancellationToken">取消權杖。</param>
-    /// <returns>紀錄（不追蹤）。</returns>
-    Task<IReadOnlyList<AuditLogEntity>> ListAsync(long? beforeId, int take, CancellationToken cancellationToken);
+    /// <returns>這一頁的紀錄（不追蹤）與總筆數。</returns>
+    Task<PagedResult<AuditLogEntity>> ListAsync(ListQuery query, CancellationToken cancellationToken);
 }

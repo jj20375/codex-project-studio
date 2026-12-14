@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using {{projectName.pascal}}.Api.Infrastructure;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 using {{projectName.pascal}}.Api.Modules.Accounts;
 
@@ -23,7 +24,8 @@ builder.Services.AddModules();
 // 列舉以 camelCase 字串傳遞（例如 "ok"），前後端契約可讀且不依賴數值順序
 builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
-builder.Services.AddProblemDetails();
+// 所有錯誤回應都帶 errorCode；沒有指定的（欄位驗證、未登入、缺少權限、限流、例外）依狀態碼補上通用代號
+builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = ApiProblems.AddDefaultErrorCode);
 
 var app = builder.Build();
 

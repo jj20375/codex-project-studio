@@ -10,7 +10,7 @@ namespace {{projectName.pascal}}.Api.Modules.Access.Data;
 /// 個人加權或禁止；撤銷只填撤銷時間，不刪除，保留誰在什麼時候給過什麼權限。
 /// </summary>
 [TenantScoped(TenantScope.Required)]
-public sealed class UserGrantEntity
+public sealed class UserGrantEntity : IHasTimestamps, IHasActors
 {
     /// <summary>識別碼。</summary>
     public long Id { get; set; }
@@ -38,6 +38,15 @@ public sealed class UserGrantEntity
 
     /// <summary>建立時間（UTC）。</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
+
+    /// <inheritdoc />
+    public long? CreatedBy { get; set; }
+
+    /// <inheritdoc />
+    public long? UpdatedBy { get; set; }
 
     /// <summary>
     /// 在指定時間是否生效：未撤銷且未到期。

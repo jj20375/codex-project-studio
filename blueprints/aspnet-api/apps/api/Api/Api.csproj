@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 驗證 access token（JWT）；簽章金鑰只放 .env -->
+    <!-- 驗證 access token（JWT）；簽章金鑰只放環境變數檔 -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <!-- JwtBearer 經 Microsoft.IdentityModel.Tokens 帶入的 Microsoft.Bcl.Cryptography 10.0.2 有已知弱點（GHSA-jhxf-6qff-p2jg，10.0.16 修正），明確指定修正後的版本 -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />

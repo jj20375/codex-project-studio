@@ -120,7 +120,7 @@ public sealed partial class AuthSessionService(
         var (token, hash) = RefreshTokenCodec.Generate();
         var expires = now.AddDays(settings.RefreshTokenDays);
         await refreshTokens.AddAsync(
-            new RefreshTokenEntity { UserId = user.Id, FamilyId = familyId, TokenHash = hash, CreatedAt = now.UtcDateTime, ExpiresAt = expires.UtcDateTime },
+            new RefreshTokenEntity { UserId = user.Id, FamilyId = familyId, TokenHash = hash, ExpiresAt = expires.UtcDateTime },
             cancellationToken);
         var claims = new List<Claim>();
         foreach (var source in claimSources)

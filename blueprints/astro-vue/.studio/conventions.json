@@ -1,21 +1,22 @@
 {
   "schemaVersion": 1,
   "name": "astro-vue",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Astro + Vue 3 前端：呼叫 token 登入的後端 API（例如 aspnet-api 範本），附登入、帳號、角色權限與稽核管理畫面，並避免重複 UI",
   "sync": {},
   "layers": {},
   "boundaries": [],
   "required": {
     "directories": [
-      "apps/web/src/components",
-      "apps/web/src/components/ui",
+      "apps/web/src/app/components",
+      "apps/web/src/shared/api",
+      "apps/web/src/shared/table",
       "apps/web/src/pages"
     ],
     "files": [
       ".editorconfig",
       ".gitignore",
-      ".env.example",
+      ".env.development-web.local.example",
       "package.json",
       "apps/web/package.json",
       "apps/web/tsconfig.json"
@@ -23,11 +24,15 @@
   },
   "naming": [
     {
-      "include": "apps/web/src/components/**/*.vue",
+      "include": "apps/web/src/{app,pages,shared}/**/*.vue",
       "style": "PascalCase"
     },
     {
-      "include": "apps/web/src/components/**/*.ts",
+      "include": "apps/web/src/{app,shared}/**/*.ts",
+      "style": "camelCase"
+    },
+    {
+      "include": "apps/web/src/pages/**/_components/*.ts",
       "style": "camelCase"
     },
     {
@@ -35,8 +40,14 @@
       "style": "kebab-case"
     },
     {
-      "include": "apps/web/src/layouts/**/*.astro",
+      "include": "apps/web/src/app/layouts/**/*.astro",
       "style": "PascalCase"
+    },
+    {
+      "include": "apps/web/src/pages/**",
+      "target": "directory",
+      "pattern": "^(?:_components|[a-z0-9]+(?:-[a-z0-9]+)*|\\[[a-zA-Z]+\\])$",
+      "message": "pages 下的資料夾即網址路徑，須為 kebab-case（或動態路由 [id]）；頁面私有的元件放在 _components/"
     }
   ],
   "headers": [
@@ -71,6 +82,11 @@
       "include": "apps/**/*.{cs,ts,vue,astro}",
       "forbid": "[ \\t]+$",
       "message": "移除行尾空白"
+    },
+    {
+      "include": "apps/web/src/pages/**/*.vue",
+      "forbid": "<(?:a-table|table)\\b",
+      "message": "資料列表一律使用共用的 DataTable 元件（app/components/DataTable.vue，TanStack Table），頁面不可直接使用 a-table 或自己寫 <table>"
     }
   ],
   "fixed": [
@@ -90,6 +106,17 @@
         "apps/web/src/**/*.vue"
       ],
       "minRepeats": 3
+    },
+    "block-comments": {
+      "include": [
+        "apps/web/src/**/*.{ts,vue}"
+      ]
+    },
+    "file-length": {
+      "include": [
+        "apps/**/*.{cs,ts,vue,astro}"
+      ],
+      "maxLines": 1000
     }
   }
 }

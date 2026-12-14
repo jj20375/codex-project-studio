@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Modules.Accounts.Data;
 using {{projectName.pascal}}.Api.Modules.Audit;
 
@@ -44,8 +45,11 @@ internal sealed class InMemoryUsers(List<UserEntity> users) : IUserRepository
     public Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken) =>
         Task.FromResult(users.SingleOrDefault(user => user.Id == id));
 
-    public Task<IReadOnlyList<UserWithRole>> ListAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<UserWithRole>>([.. users.Select(user => new UserWithRole(user, user.RoleId is { } id ? TestRoles.NameOf(id) : null))]);
+    public Task<PagedResult<UserWithRole>> ListAsync(ListQuery query, CancellationToken cancellationToken)
+    {
+        var rows = users.Select(user => new UserWithRole(user, user.RoleId is { } id ? TestRoles.NameOf(id) : null)).ToList();
+        return Task.FromResult(new PagedResult<UserWithRole>(rows.Count, query.Page, query.PageSize, [.. rows.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize)]));
+    }
 
     public Task<string?> RoleNameAsync(long roleId, CancellationToken cancellationToken) => Task.FromResult(TestRoles.NameOf(roleId));
 

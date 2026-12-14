@@ -36,7 +36,7 @@ public sealed class TenantApiTests : IDisposable
         var a = await _factory.LoginBrowserAsync("a@example.com", Password);
         var b = await _factory.LoginBrowserAsync("b@example.com", Password);
 
-        var usersOfA = (await (await a.SendJsonAsync(HttpMethod.Get, "/api/users")).ReadJsonAsync()).EnumerateArray().Select(user => user.GetProperty("email").GetString()).ToList();
+        var usersOfA = (await (await a.SendJsonAsync(HttpMethod.Get, "/api/users")).ReadJsonAsync()).GetProperty("items").EnumerateArray().Select(user => user.GetProperty("email").GetString()).ToList();
         Assert.Equal(["a@example.com"], usersOfA);
         var bId = (await (await b.SendJsonAsync(HttpMethod.Get, "/api/auth/me")).ReadJsonAsync()).GetProperty("id").GetInt64();
         Assert.Equal(HttpStatusCode.NotFound, (await a.SendJsonAsync(HttpMethod.Get, $"/api/users/{bId}/access")).StatusCode);

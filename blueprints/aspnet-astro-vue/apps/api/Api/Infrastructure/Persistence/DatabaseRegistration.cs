@@ -5,7 +5,7 @@ using {{projectName.pascal}}.Api.Infrastructure.Transactions;
 namespace {{projectName.pascal}}.Api.Infrastructure.Persistence;
 
 /// <summary>
-/// 註冊 MariaDB 連線；連線字串只來自環境變數或 .env（ConnectionStrings__Default），不寫在設定檔。
+/// 註冊 MariaDB 連線；連線字串只來自環境變數或環境變數檔（ConnectionStrings__Default），不寫在設定檔。
 /// </summary>
 public static class DatabaseRegistration
 {
@@ -21,7 +21,7 @@ public static class DatabaseRegistration
         var connectionString = configuration.GetConnectionString("Default");
         if (string.IsNullOrWhiteSpace(connectionString))
         {
-            throw new InvalidOperationException("缺少資料庫連線字串：請在 .env 設定 ConnectionStrings__Default（範例見 .env.example）");
+            throw new InvalidOperationException("缺少資料庫連線字串：請在 .env.development-api.local（部署時為 deploy/.env.<環境>）設定 ConnectionStrings__Default，範例見 .env.development-api.local.example");
         }
 
         if (!Version.TryParse(configuration["Database:ServerVersion"], out var version))
@@ -37,6 +37,8 @@ public static class DatabaseRegistration
         // 租戶只來自已驗證的登入；沒有啟用多組織時永遠是 null
         services.AddHttpContextAccessor();
         services.AddScoped<Tenancy.ICurrentTenant, Tenancy.ClaimsCurrentTenant>();
+        // 建立／更新時間、操作者與軟刪除欄位在儲存時統一寫入，Service 不手動設定
+        services.AddScoped<IInterceptor, AuditStampInterceptor>();
         // 同一個請求的 Repository 共用同一個 DbContext，交易單元讓它們的寫入一起提交或一起還原
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
         return services;

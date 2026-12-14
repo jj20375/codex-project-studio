@@ -10,7 +10,7 @@ ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨�
 
 ## 開始
 
-1. 複製 `.env.example` 為 `.env`，填入資料庫帳號密碼與連線字串，並產生新的 `Auth__AccessTokenKey`（範例值不能使用，API 會拒絕啟動）。
+1. 複製 `.env.development-api.local.example` 為 `.env.development-api.local`，填入資料庫帳號密碼與連線字串，並產生新的 `Auth__AccessTokenKey`（範例值不能使用，API 會拒絕啟動）。前端需要指定 API 位址時，同樣複製 `.env.development-web.local.example` 為 `.env.development-web.local`。這些檔案不進版控。
 2. 執行 `npm ci` 安裝前端依賴。
 3. 需要本機資料庫時執行 `npm run db:up`。
 4. 第一次執行時建立資料表：`npm run migrations:add -- InitialCreate`，再執行 `npm run migrations:apply`。
@@ -37,8 +37,15 @@ ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨�
 - `npm run check`：規範檢查，並執行 dotnet build、dotnet test、dotnet format 與前端型別檢查。
 - `npm run build`、`npm test`：建置全部與執行後端測試。
 - `node .studio/studio.mjs new api-module <功能代號>`：產生新的後端模組（Controller、Service、契約、Entity、Repository、測試），並註冊到 DI 與 `AppDbContext`。
-- `node .studio/studio.mjs new ui-component <元件代號>`：產生 Vue 元件。
-- `npm run migrations:add -- <名稱>`、`npm run migrations:apply`：產生與套用 EF Core migration（會先載入 `.env`）。
+- `node .studio/studio.mjs new ui-component <元件代號> --dir pages/<頁面>/_components`：在頁面的 `_components/` 產生 Vue 元件；跨頁共用時改用 `--dir app/components`。
+- `npm run migrations:add -- <名稱>`、`npm run migrations:apply`：產生與套用 EF Core migration（會先載入 `.env.development-api.local`）。
 - `npm run users:create-admin -- <電子郵件> [顯示名稱]`：建立管理員帳號。
 
-部署時在反向代理提供同源的 `/api` 路由，API 以 `ASPNETCORE_URLS` 指定監聽位址，連線字串以環境變數 `ConnectionStrings__Default` 提供。
+## 統一規範重點
+
+- 資料庫：表名 snake_case 複數、欄位由 EF Core 轉成 snake_case；主鍵 bigint 自動遞增；時間為 UTC 的 `DATETIME(6)`；每張表都有 `created_at`、`updated_at`，業務表另有 `created_by`、`updated_by`，由資料層自動寫入；軟刪除只用 `deleted_at`／`deleted_by`；表與欄位都有繁中註解，studio check 會檢查 migration。
+- API：路由 `api/<資源複數>`；錯誤回應都帶 `errorCode`（例如 `user.not_found`）；列表以 `keyword`、`page`、`pageSize`（預設 20、上限 200）、`sort`、`desc` 查詢，回傳 `{ total, page, pageSize, items }`。
+- 前端：頁面在 `pages/<功能>/`、頁面私有元件在 `_components/`、共用元件在 `app/components/`、API 與型別在 `shared/`；資料列表一律用 `DataTable`。
+- 完整規範見 `AGENTS.md`。
+
+部署時在反向代理提供同源的 `/api` 路由，API 以 `ASPNETCORE_URLS` 指定監聽位址，連線字串以環境變數 `ConnectionStrings__Default` 提供；部署用的環境變數檔放 `deploy/.env.<環境>`（例如 `deploy/.env.production`），不進版控。

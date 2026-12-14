@@ -1,12 +1,12 @@
-# 本機開發用的 MariaDB；只開放在 127.0.0.1。帳號密碼由 .env 提供。
+# 本機開發用的 MariaDB；只開放在 127.0.0.1。帳號密碼由 .env.development-api.local 提供（npm run db:up 會帶入）。
 services:
   db:
     image: mariadb:11.4
     environment:
-      MARIADB_DATABASE: ${DB_NAME:?請在 .env 設定 DB_NAME}
-      MARIADB_USER: ${DB_USER:?請在 .env 設定 DB_USER}
-      MARIADB_PASSWORD: ${DB_PASSWORD:?請在 .env 設定 DB_PASSWORD}
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?請在 .env 設定 DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${DB_NAME:?請在 .env.development-api.local 設定 DB_NAME}
+      MARIADB_USER: ${DB_USER:?請在 .env.development-api.local 設定 DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?請在 .env.development-api.local 設定 DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?請在 .env.development-api.local 設定 DB_ROOT_PASSWORD}
     ports:
       - "127.0.0.1:${DB_PORT:-3306}:3306"
     volumes:

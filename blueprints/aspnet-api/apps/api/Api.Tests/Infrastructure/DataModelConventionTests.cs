@@ -19,6 +19,9 @@ public sealed partial class DataModelConventionTests
     /// <summary>規範檔相對於專案根目錄的位置。</summary>
     private const string ConventionsPath = ".studio/conventions.json";
 
+    /// <summary>每張資料表都要有的時間欄位。</summary>
+    private static readonly string[] _requiredTimestamps = ["created_at", "updated_at"];
+
     [Fact]
     public void TablesAndColumns_FollowNamingRules()
     {
@@ -134,6 +137,15 @@ public sealed partial class DataModelConventionTests
                 problems.Add($"資料表 {table} 缺少資料庫註解（HasComment）");
             }
 
+            if (entityType.FindOwnership() is null && entityType.BaseType is null)
+            {
+                var columns = entityType.GetProperties().Select(property => property.GetColumnName(store)).ToHashSet(StringComparer.Ordinal);
+                foreach (var required in _requiredTimestamps.Where(required => !columns.Contains(required)))
+                {
+                    problems.Add($"資料表 {table} 缺少 {required}（每張表都要有建立與最後更新時間，Entity 實作 IHasTimestamps）");
+                }
+            }
+
             var foreignKeyProperties = entityType.GetForeignKeys().SelectMany(foreignKey => foreignKey.Properties).ToHashSet();
             foreach (var property in entityType.GetDeclaredProperties())
             {
@@ -162,6 +174,21 @@ public sealed partial class DataModelConventionTests
                 if ((type == typeof(DateTime) || type == typeof(DateTimeOffset)) && !TimeName().IsMatch(column))
                 {
                     problems.Add($"時間欄位 {where} 須以 _at（截止時間可用 _until）結尾並存 UTC");
+                }
+
+                if ((type == typeof(DateTime) || type == typeof(DateTimeOffset)) && property.GetPrecision() != 6)
+                {
+                    problems.Add($"時間欄位 {where} 須為 DATETIME(6)（精確到微秒）");
+                }
+
+                if (column == "is_deleted")
+                {
+                    problems.Add($"欄位 {where}：軟刪除只用 deleted_at（NULL 代表未刪除），不用 is_deleted");
+                }
+
+                if (column == "deleted_at" && (type != typeof(DateTime) || !property.IsNullable))
+                {
+                    problems.Add($"欄位 {where} 須為可為空的時間（Entity 實作 ISoftDeletable）");
                 }
 
                 if (type == typeof(DateOnly) && !column.EndsWith("_date", StringComparison.Ordinal))

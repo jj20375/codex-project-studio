@@ -7,7 +7,7 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
 /// <summary>
 /// 建立第一個管理員帳號的命令列指令（npm run users:create-admin -- &lt;電子郵件&gt; [顯示名稱]）。
-/// 密碼從終端機以不回顯方式輸入，不放在參數或 .env，避免留在 shell 歷史與設定檔裡。
+/// 密碼從終端機以不回顯方式輸入，不放在參數或環境變數檔，避免留在 shell 歷史與設定檔裡。
 /// </summary>
 public static class CreateAdminCommand
 {

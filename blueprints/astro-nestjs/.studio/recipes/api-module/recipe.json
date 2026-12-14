@@ -2,21 +2,45 @@
   "schemaVersion": 1,
   "id": "api-module",
   "name": "NestJS API 模組",
-  "description": "建立 controller、service、module 並註冊到 AppModule",
+  "description": "建立 controller、service、module 並註冊到 AppModule；列表使用 ListQuery，錯誤以 ApiProblem 帶 errorCode",
   "params": {
-    "route": { "type": "string", "default": "{{name.kebab}}", "pattern": "^[a-z0-9-]+(?:/[a-z0-9-]+)*$", "description": "路由前綴" }
+    "route": {
+      "type": "string",
+      "default": "{{name.kebab}}",
+      "pattern": "^[a-z0-9-]+(?:/[a-z0-9-]+)*$",
+      "description": "路由（api/ 之後的路徑）：kebab-case 複數，不加版本號；預設與功能代號相同，所以功能代號請用複數英文（例如 order-items）"
+    }
   },
   "files": [
-    { "template": "controller.ts.tpl", "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.controller.ts" },
-    { "template": "service.ts.tpl", "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.service.ts" },
-    { "template": "module.ts.tpl", "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.module.ts" }
+    {
+      "template": "controller.ts.tpl",
+      "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.controller.ts"
+    },
+    {
+      "template": "service.ts.tpl",
+      "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.service.ts"
+    },
+    {
+      "template": "module.ts.tpl",
+      "target": "apps/api/src/modules/{{name.kebab}}/{{name.kebab}}.module.ts"
+    }
   ],
   "inserts": [
-    { "target": "apps/api/src/app.module.ts", "marker": "studio:module-imports", "text": "import { {{name.pascal}}Module } from './modules/{{name.kebab}}/{{name.kebab}}.module';" },
-    { "target": "apps/api/src/app.module.ts", "marker": "studio:module-list", "text": "{{name.pascal}}Module," }
+    {
+      "target": "apps/api/src/app.module.ts",
+      "marker": "studio:module-imports",
+      "text": "import { {{name.pascal}}Module } from './modules/{{name.kebab}}/{{name.kebab}}.module';"
+    },
+    {
+      "target": "apps/api/src/app.module.ts",
+      "marker": "studio:module-list",
+      "text": "{{name.pascal}}Module,"
+    }
   ],
   "next": [
-    "若 {{name.pascal}} 需要資料表，請新增 migration",
+    "執行 npm run format，讓產生的檔案符合 Prettier 格式（功能名稱較長時換行位置會不同）",
+    "若 {{name.pascal}} 需要資料表，請新增 migration：表名 snake_case 複數，每張表都有 created_at、updated_at，表與欄位都有繁中註解",
+    "業務錯誤以 new ApiProblem({ status, errorCode: '{{name.snake}}.原因', title }) 拋出，前端依 errorCode 處理",
     "為 {{name.pascal}}Service 的業務規則在 tests/ 補上測試"
   ]
 }

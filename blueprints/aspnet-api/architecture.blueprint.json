@@ -1,5 +1,5 @@
 {
-  "version": "1.3.1",
+  "version": "1.4.0",
   "layers": [
     "backend"
   ],
@@ -10,7 +10,7 @@
   ],
   "files": [
     ".editorconfig",
-    ".env.example",
+    ".env.development-api.local.example",
     ".gitattributes",
     ".gitignore",
     ".studio/conventions.json",
@@ -28,8 +28,11 @@
     "README.md",
     "apps/api/Api.Tests/Api.Tests.csproj",
     "apps/api/Api.Tests/Infrastructure/AccessScopeTests.cs",
+    "apps/api/Api.Tests/Infrastructure/AuditColumnsTests.cs",
     "apps/api/Api.Tests/Infrastructure/AuthInfrastructureTests.cs",
     "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs",
+    "apps/api/Api.Tests/Infrastructure/ListQueryTests.cs",
+    "apps/api/Api.Tests/Infrastructure/ProblemDetailsTests.cs",
     "apps/api/Api.Tests/Modules/Access/AccessApiTests.cs",
     "apps/api/Api.Tests/Modules/Accounts/AccountsServiceTests.cs",
     "apps/api/Api.Tests/Modules/Accounts/AuthApiFixture.cs",
@@ -65,14 +68,21 @@
     "apps/api/Api/Infrastructure/Auth/RefreshRequestGuard.cs",
     "apps/api/Api/Infrastructure/Auth/RefreshTokenCodec.cs",
     "apps/api/Api/Infrastructure/Auth/RefreshTokenCookie.cs",
+    "apps/api/Api/Infrastructure/Http/ApiProblems.cs",
+    "apps/api/Api/Infrastructure/Http/ListQuery.cs",
     "apps/api/Api/Infrastructure/IAppModule.cs",
     "apps/api/Api/Infrastructure/ModuleRegistration.cs",
     "apps/api/Api/Infrastructure/Persistence/AppDbContext.cs",
+    "apps/api/Api/Infrastructure/Persistence/AuditColumns.cs",
+    "apps/api/Api/Infrastructure/Persistence/AuditColumnsModelContributor.cs",
+    "apps/api/Api/Infrastructure/Persistence/AuditStampInterceptor.cs",
     "apps/api/Api/Infrastructure/Persistence/DatabaseRegistration.cs",
     "apps/api/Api/Infrastructure/Persistence/EfUnitOfWork.cs",
     "apps/api/Api/Infrastructure/Persistence/IModelContributor.cs",
+    "apps/api/Api/Infrastructure/Persistence/ListQueryable.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
+    "apps/api/Api/Infrastructure/Persistence/UtcDateTimeConverter.cs",
     "apps/api/Api/Infrastructure/Tenancy/ClaimsCurrentTenant.cs",
     "apps/api/Api/Infrastructure/Tenancy/ICurrentTenant.cs",
     "apps/api/Api/Infrastructure/Tenancy/ITenantProvisioner.cs",
@@ -128,7 +138,7 @@
   ],
   "modules": {
     "multi-tenant": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "files": [
         "apps/api/Api.Tests/Modules/Tenants/TenantApiTests.cs",
         "apps/api/Api/Modules/Tenants/Data/ITenantRepository.cs",
@@ -144,7 +154,7 @@
       ]
     },
     "department-tree": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "files": [
         "apps/api/Api.Tests/Modules/Departments/DepartmentApiTests.cs",
         "apps/api/Api/Modules/Departments/Data/DepartmentEntity.cs",

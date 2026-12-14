@@ -28,4 +28,10 @@ internal static class JsonClientExtensions
     /// <returns>標題。</returns>
     public static async Task<string?> ReadProblemTitleAsync(this HttpResponseMessage response) =>
         (await response.ReadJsonAsync()).GetProperty("title").GetString();
+
+    /// <summary>讀出 ProblemDetails 的錯誤代號（前端依它決定處理方式）。</summary>
+    /// <param name="response">回應。</param>
+    /// <returns>錯誤代號；缺少時為 null。</returns>
+    public static async Task<string?> ReadErrorCodeAsync(this HttpResponseMessage response) =>
+        (await response.ReadJsonAsync()).TryGetProperty("errorCode", out var code) ? code.GetString() : null;
 }

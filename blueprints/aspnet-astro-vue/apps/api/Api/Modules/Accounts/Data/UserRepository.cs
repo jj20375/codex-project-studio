@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts.Data;
@@ -22,15 +23,28 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
     public Task<UserEntity?> FindForSessionAsync(long id, CancellationToken cancellationToken) =>
         db.Users.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(user => user.Id == id, cancellationToken);
 
+    /// <summary>帳號列表可排序的欄位。</summary>
+    private static readonly SortColumns<UserEntity> _sortColumns = new SortColumns<UserEntity>("id", defaultDesc: false)
+        .Add("id", user => user.Id)
+        .Add("email", user => user.Email)
+        .Add("display_name", user => user.DisplayName)
+        .Add("created_at", user => user.CreatedAt);
+
     /// <inheritdoc />
-    public async Task<IReadOnlyList<UserWithRole>> ListAsync(CancellationToken cancellationToken)
+    public async Task<PagedResult<UserWithRole>> ListAsync(ListQuery query, CancellationToken cancellationToken)
     {
-        var rows = await (from user in db.Users.AsNoTracking()
-                          join role in db.Roles on user.RoleId equals role.Id into roles
-                          from role in roles.DefaultIfEmpty()
-                          orderby user.Id
-                          select new { user, RoleName = role == null ? null : role.Name }).ToListAsync(cancellationToken);
-        return [.. rows.Select(row => new UserWithRole(row.user, row.RoleName))];
+        ArgumentNullException.ThrowIfNull(query);
+        var users = db.Users.AsNoTracking();
+        if (query.Term is { } term)
+        {
+            users = users.Where(user => user.Email.Contains(term) || user.DisplayName.Contains(term));
+        }
+
+        var page = await _sortColumns.Apply(users, query).ThenBy(user => user.Id).ToPageAsync(query, cancellationToken);
+        // 角色名稱只查這一頁用到的角色，不把排序與分頁搬到記憶體
+        var roleIds = page.Items.Select(user => user.RoleId).OfType<long>().Distinct().ToList();
+        var roles = await db.Roles.AsNoTracking().Where(role => roleIds.Contains(role.Id)).ToDictionaryAsync(role => role.Id, role => role.Name, cancellationToken);
+        return page.Map(user => new UserWithRole(user, user.RoleId is { } id && roles.TryGetValue(id, out var name) ? name : null));
     }
 
     /// <inheritdoc />

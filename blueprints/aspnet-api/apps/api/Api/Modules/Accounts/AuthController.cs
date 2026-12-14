@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
 
@@ -32,8 +33,8 @@ public sealed class AuthController(AuthSessionService sessions, AccountsService 
         if (result.Issued is not { } issued)
         {
             return result.Outcome == LoginOutcome.LockedOut
-                ? Problem(statusCode: StatusCodes.Status423Locked, title: "登入失敗次數過多，帳號暫時鎖定，請稍後再試")
-                : Problem(statusCode: StatusCodes.Status401Unauthorized, title: "電子郵件或密碼不正確");
+                ? this.Fail(StatusCodes.Status423Locked, "auth.locked_out", "登入失敗次數過多，帳號暫時鎖定，請稍後再試")
+                : this.Fail(StatusCodes.Status401Unauthorized, "auth.invalid_credentials", "電子郵件或密碼不正確");
         }
 
         RefreshTokenCookie.Write(Request, Response, issued.RefreshToken, issued.RefreshExpiresAt);
@@ -53,12 +54,12 @@ public sealed class AuthController(AuthSessionService sessions, AccountsService 
     {
         if (!RefreshRequestGuard.IsAllowed(Request, settings))
         {
-            return Problem(statusCode: StatusCodes.Status403Forbidden, title: "請求來源不被允許");
+            return this.Fail(StatusCodes.Status403Forbidden, "auth.origin_rejected", "請求來源不被允許");
         }
 
         if (RefreshTokenCookie.Read(Request) is not { } token)
         {
-            return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "尚未登入或登入已失效，請重新登入");
+            return this.Fail(StatusCodes.Status401Unauthorized, "auth.session_expired", "尚未登入或登入已失效，請重新登入");
         }
 
         var result = await sessions.RefreshAsync(token, cancellationToken);
@@ -68,10 +69,10 @@ public sealed class AuthController(AuthSessionService sessions, AccountsService 
                 RefreshTokenCookie.Write(Request, Response, issued.RefreshToken, issued.RefreshExpiresAt);
                 return issued.Session;
             case { Outcome: RefreshOutcome.Retry }:
-                return Problem(statusCode: StatusCodes.Status409Conflict, title: "登入狀態正在更新，請稍後再試");
+                return this.Fail(StatusCodes.Status409Conflict, "auth.refresh_in_progress", "登入狀態正在更新，請稍後再試");
             default:
                 RefreshTokenCookie.Delete(Request, Response);
-                return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "尚未登入或登入已失效，請重新登入");
+                return this.Fail(StatusCodes.Status401Unauthorized, "auth.session_expired", "尚未登入或登入已失效，請重新登入");
         }
     }
 
@@ -87,7 +88,7 @@ public sealed class AuthController(AuthSessionService sessions, AccountsService 
     {
         if (!RefreshRequestGuard.IsAllowed(Request, settings))
         {
-            return Problem(statusCode: StatusCodes.Status403Forbidden, title: "請求來源不被允許");
+            return this.Fail(StatusCodes.Status403Forbidden, "auth.origin_rejected", "請求來源不被允許");
         }
 
         if (RefreshTokenCookie.Read(Request) is { } token)

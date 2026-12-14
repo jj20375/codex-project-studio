@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "files": [
     ".editorconfig",
     ".gitattributes",
@@ -17,6 +17,9 @@
     "README.md",
     "apps/api/package.json",
     "apps/api/src/app.module.ts",
+    "apps/api/src/common/api-problem.ts",
+    "apps/api/src/common/list-query.ts",
+    "apps/api/src/common/problem-details.filter.ts",
     "apps/api/src/main.ts",
     "apps/api/src/modules/status/status.controller.ts",
     "apps/api/src/modules/status/status.module.ts",
@@ -25,13 +28,17 @@
     "apps/api/tsconfig.json",
     "apps/web/astro.config.mjs",
     "apps/web/package.json",
-    "apps/web/src/components/StatusCard.tsx",
-    "apps/web/src/components/statusApi.ts",
-    "apps/web/src/components/ui/Card.tsx",
+    "apps/web/src/app/components/Card.tsx",
+    "apps/web/src/app/components/DataTable.tsx",
+    "apps/web/src/pages/_components/StatusCard.tsx",
     "apps/web/src/pages/index.astro",
+    "apps/web/src/shared/api/apiClient.ts",
+    "apps/web/src/shared/api/statusApi.ts",
+    "apps/web/src/shared/table/dataTable.ts",
     "apps/web/tsconfig.json",
     "package-lock.json",
     "package.json",
+    "tests/api-problem.test.mjs",
     "tests/status-service.test.mjs"
   ],
   "modules": {

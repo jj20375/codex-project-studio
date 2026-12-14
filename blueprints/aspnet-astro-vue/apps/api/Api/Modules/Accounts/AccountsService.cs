@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Identity;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Infrastructure.Transactions;
 using {{projectName.pascal}}.Api.Modules.Accounts.Data;
 using {{projectName.pascal}}.Api.Modules.Audit;
@@ -139,15 +140,13 @@ public sealed class AccountsService(
     }
 
     /// <summary>
-    /// 列出目前租戶的員工帳號。
+    /// 依列表條件查詢目前租戶的員工帳號。
     /// </summary>
-    /// <param name="cancellationToken">要求取消時停止。</param>
-    /// <returns>帳號清單。</returns>
-    public async Task<IReadOnlyList<UserResponse>> ListUsersAsync(CancellationToken cancellationToken)
-    {
-        var users = await repository.ListAsync(cancellationToken);
-        return [.. users.Select(row => ToResponse(row.User, row.RoleName))];
-    }
+    /// <param name="query">列表條件（關鍵字比對電子郵件與顯示名稱）。</param>
+    /// <param name="cancellationToken">要求取消時停止查詢。</param>
+    /// <returns>這一頁的帳號與總筆數。</returns>
+    public async Task<PagedResult<UserResponse>> ListUsersAsync(ListQuery query, CancellationToken cancellationToken) =>
+        (await repository.ListAsync(query, cancellationToken)).Map(row => ToResponse(row.User, row.RoleName));
 
     /// <summary>
     /// 新增員工帳號；API 與建立管理員指令共用，規則只寫在這裡。能否指派這個角色與資料範圍由權限模組在呼叫前檢查。
@@ -182,7 +181,6 @@ public sealed class AccountsService(
             PasswordHash = string.Empty,
             RoleId = request.RoleId,
             DataScope = request.DataScope,
-            CreatedAt = timeProvider.GetUtcNow(),
         };
         user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
         return await unitOfWork.ExecuteAsync(async () =>

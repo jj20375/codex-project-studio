@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 using {{projectName.pascal}}.Api.Infrastructure.Tenancy;
 
 namespace {{projectName.pascal}}.Api.Modules.Audit.Data;
@@ -8,7 +9,7 @@ namespace {{projectName.pascal}}.Api.Modules.Audit.Data;
 /// 稽核紀錄資料表的對應類別；只能新增，不提供修改與刪除。啟用多組織時記錄所屬租戶，平台層操作為空。
 /// </summary>
 [TenantScoped(TenantScope.Optional)]
-public sealed class AuditLogEntity
+public sealed class AuditLogEntity : IHasTimestamps
 {
     /// <summary>識別碼。</summary>
     public long Id { get; set; }
@@ -39,6 +40,9 @@ public sealed class AuditLogEntity
 
     /// <summary>發生時間（UTC）。</summary>
     public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
 }
 
 /// <summary>

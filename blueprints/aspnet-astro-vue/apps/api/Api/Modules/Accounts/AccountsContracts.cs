@@ -110,7 +110,7 @@ public enum LoginOutcome
 /// <param name="DataScope">資料範圍。</param>
 /// <param name="IsActive">是否啟用。</param>
 /// <param name="CreatedAt">建立時間（UTC）。</param>
-public sealed record UserResponse(long Id, string Email, string DisplayName, long? RoleId, string? RoleName, DataScope DataScope, bool IsActive, DateTimeOffset CreatedAt);
+public sealed record UserResponse(long Id, string Email, string DisplayName, long? RoleId, string? RoleName, DataScope DataScope, bool IsActive, DateTime CreatedAt);
 
 /// <summary>
 /// 新增員工帳號的請求。

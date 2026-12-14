@@ -88,7 +88,7 @@ test('expandProjectFile：藍圖的 C# 檔案與功能範本對各種專案名�
   }
   const sample = await readFile(join(blueprint, 'apps/api/Api/Modules/Accounts/AuthController.cs'), 'utf8');
   assert.deepEqual(usingsOf(expandProjectFile({ path: 'apps/api/Api/Modules/Accounts/AuthController.cs', text: sample, name: 'customer-portal' }))[0], 'CustomerPortal.Api.Infrastructure.Auth');
-  assert.equal(usingsOf(expandProjectFile({ path: 'apps/api/Api/Modules/Accounts/AuthController.cs', text: sample, name: 'zoo-portal' })).at(-1), 'ZooPortal.Api.Infrastructure.Auth');
+  assert.equal(usingsOf(expandProjectFile({ path: 'apps/api/Api/Modules/Accounts/AuthController.cs', text: sample, name: 'zoo-portal' })).at(-1), 'ZooPortal.Api.Infrastructure.Http');
   const plain = '{{projectName}} 說明\nusing Z;\nusing A;\n';
   assert.equal(expandProjectFile({ path: 'README.md', text: plain, name: 'acme-portal' }), 'acme-portal 說明\nusing Z;\nusing A;\n');
 });

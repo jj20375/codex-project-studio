@@ -246,13 +246,13 @@ test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不�
     // controller 直接引用 repository（第 2 行違規），同時引用 service（合法，不可被標記）
     'apps/api/src/modules/status/leaky.controller.ts': "/** @file 違規示範：controller 直接使用 repository。 */\nimport { StatusRepository } from './status.repository';\nimport { StatusService } from './status.service';\nexport const used = [StatusRepository, StatusService];\n",
     // 前端引用後端程式碼（第 3 行違規），同時引用前端共用元件（合法）
-    'apps/web/src/components/LeakyPanel.tsx': "/** @file 違規示範：前端引用後端。 */\nimport Card from './ui/Card';\nimport { StatusService } from '../../../api/src/modules/status/status.service';\nexport const used = [Card, StatusService];\n",
+    'apps/web/src/app/components/LeakyPanel.tsx': "/** @file 違規示範：前端引用後端。 */\nimport Card from './Card';\nimport { StatusService } from '../../../../api/src/modules/status/status.service';\nexport const used = [Card, StatusService];\n",
     'apps/api/src/modules/status/Wrong.controller.ts': '/** @file 違規示範：檔名不是 kebab-case。 */\nexport {};\n',
     'apps/api/src/modules/status/no-header.service.ts': 'export const noHeader = 1;\n',
     'apps/api/src/modules/status/no-newline.service.ts': '/** @file 違規示範：結尾沒有換行。 */\nexport const value = 1;',
     'apps/api/src/modules/status/loose.service.ts': '/** @file 違規示範：使用 any。 */\nexport function loose(value: any) {\n  return value;\n}\n',
     'apps/api/src/modules/status/spaces.service.ts': '/** @file 違規示範：行尾空白。 */\nexport const spaced = 1; \n',
-    'apps/web/src/components/Summary.tsx': `/** @file 違規示範：重複區塊。 */\nexport default function Summary() { return <div>${repeatedBlock}${repeatedBlock}${repeatedBlock}</div>; }\n`,
+    'apps/web/src/app/components/Summary.tsx': `/** @file 違規示範：重複區塊。 */\nexport default function Summary() { return <div>${repeatedBlock}${repeatedBlock}${repeatedBlock}</div>; }\n`,
     '.prettierrc': '{ "singleQuote": false }\n',
     'apps/api/tsconfig.json': '{ "compilerOptions": { "strict": false } }\n',
     // tsconfig 也要遵守結尾換行與行尾空白：web 只缺結尾換行，tests 只有行尾空白（strict 皆維持啟用）
@@ -265,7 +265,7 @@ test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不�
   assert.deepEqual(found, [
     'fixed:.prettierrc',
     'boundaries:apps/api/src/modules/status/leaky.controller.ts',
-    'boundaries:apps/web/src/components/LeakyPanel.tsx',
+    'boundaries:apps/web/src/app/components/LeakyPanel.tsx',
     'content:apps/api/src/modules/status/loose.service.ts',
     'content:apps/api/src/modules/status/spaces.service.ts',
     'headers:apps/api/src/modules/status/no-header.service.ts',
@@ -274,12 +274,12 @@ test('astro-nestjs 藍圖：違規各自被對應規則抓到，合法引用不�
     'headers:apps/web/tsconfig.json',
     'content:tests/tsconfig.json',
     'naming:apps/api/src/modules/status/Wrong.controller.ts',
-    'tsx-duplicate-ui:apps/web/src/components/Summary.tsx',
+    'tsx-duplicate-ui:apps/web/src/app/components/Summary.tsx',
   ].sort());
   // 違規只落在引用 repository／apps/api 的那一行，同檔案合法的引用不會被標記
   const line = (rule: string, path: string) => report.findings.find(finding => finding.rule === rule && finding.path === path)?.line;
   assert.equal(line('boundaries', 'apps/api/src/modules/status/leaky.controller.ts'), 2);
-  assert.equal(line('boundaries', 'apps/web/src/components/LeakyPanel.tsx'), 3);
+  assert.equal(line('boundaries', 'apps/web/src/app/components/LeakyPanel.tsx'), 3);
   assert.equal(report.findings.filter(finding => finding.rule === 'boundaries').length, 2);
   assert.equal(line('content', 'tests/tsconfig.json'), 1);
 });
@@ -309,11 +309,15 @@ test('astro-nestjs 藍圖：ui-component 範本建立元件，之後驗收仍通
   const { project, sessionId } = await createBlueprintProject();
   const input = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'stat-card', params: {} };
   const preview = await runNew(input);
-  assert.deepEqual(preview.report.create, ['apps/web/src/components/StatCard.tsx']);
+  assert.deepEqual(preview.report.create, ['apps/web/src/pages/_components/StatCard.tsx']);
   const applied = await runNew({ ...input, digest: preview.digest });
   assert.equal(applied.report.applied, true);
   assert.equal(applied.report.check?.ok, true);
-  assert.ok(existsSync(join(project, 'apps/web/src/components/StatCard.tsx')));
+  assert.ok(existsSync(join(project, 'apps/web/src/pages/_components/StatCard.tsx')));
+  const shared = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'info-box', params: { dir: 'app/components' } };
+  const sharedPreview = await runNew(shared);
+  assert.deepEqual(sharedPreview.report.create, ['apps/web/src/app/components/InfoBox.tsx']);
+  assert.equal((await runNew({ ...shared, digest: sharedPreview.digest })).report.check?.ok, true);
   assert.equal((await check(sessionId)).ok, true);
 });
 
@@ -370,8 +374,8 @@ test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Controller 權限標�
     'apps/api/Api/Modules/Status/SessionService.cs': '/// <summary>違規示範。</summary>\nusing Microsoft.AspNetCore.Authentication.Cookies;\n\nnamespace SampleProject.Api.Modules.Status;\n',
     'apps/api/Api/Modules/Status/NoDoc.cs': 'namespace SampleProject.Api.Modules.Status;\npublic sealed class NoDoc;\n',
     'apps/api/Api/Modules/Status/bad_name.cs': '/// <summary>違規示範。</summary>\nnamespace SampleProject.Api.Modules.Status;\n',
-    'apps/web/src/components/Rows.vue': `<!-- @file 違規示範：重複區塊。 -->\n<template>\n  <div>${row}${row}${row}</div>\n</template>\n`,
-    'apps/web/src/components/NoHeader.vue': '<template><p>x</p></template>\n',
+    'apps/web/src/app/components/Rows.vue': `<!-- @file 違規示範：重複區塊。 -->\n<template>\n  <div>${row}${row}${row}</div>\n</template>\n`,
+    'apps/web/src/app/components/NoHeader.vue': '<template><p>x</p></template>\n',
   } });
   const report = await check(sessionId);
   assert.equal(report.ok, false);
@@ -384,13 +388,13 @@ test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Controller 權限標�
     'content:apps/api/Api/Modules/Status/PriceService.cs:6',
     'headers:apps/api/Api/Modules/Status/LeakyController.cs:1',
     'headers:apps/api/Api/Modules/Status/NoDoc.cs:1',
-    'headers:apps/web/src/components/NoHeader.vue:1',
+    'headers:apps/web/src/app/components/NoHeader.vue:1',
     'naming:apps/api/Api/Modules/Status/bad_name.cs:',
-    'vue-duplicate-ui:apps/web/src/components/Rows.vue:3',
+    'vue-duplicate-ui:apps/web/src/app/components/Rows.vue:3',
   ].sort());
 });
 
-test('aspnet-astro-vue 藍圖：api-module 範本建立七個檔案並註冊到 DI 與 AppDbContext，ui-component 依 shared 決定位置，之後驗收仍通過', async () => {
+test('aspnet-astro-vue 藍圖：api-module 範本建立七個檔案並註冊到 DI 與 AppDbContext，ui-component 依 dir 決定位置，之後驗收仍通過', async () => {
   const { project, sessionId } = await createBlueprintProject(aspnetBlueprint);
   const input = { workspace: workspace.dir, sessionId, recipe: 'api-module', name: 'order-items', params: {} };
   const preview = await runNew(input);
@@ -412,9 +416,9 @@ test('aspnet-astro-vue 藍圖：api-module 範本建立七個檔案並註冊到 
   const context = await readFile(join(project, 'apps/api/Api/Infrastructure/Persistence/AppDbContext.cs'), 'utf8');
   assert.match(context, /public DbSet<Modules\.OrderItems\.Data\.OrderItemsEntity> OrderItems => Set<Modules\.OrderItems\.Data\.OrderItemsEntity>\(\);/);
   assert.match(await readFile(join(project, 'apps/api/Api/Modules/OrderItems/OrderItemsController.cs'), 'utf8'), /namespace SampleProject\.Api\.Modules\.OrderItems;[\s\S]*\[Route\("api\/order-items"\)\]\n\[Authorize\]/);
-  const shared = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'product-card', params: { shared: true } };
+  const shared = { workspace: workspace.dir, sessionId, recipe: 'ui-component', name: 'product-card', params: { dir: 'app/components' } };
   const component = await runNew(shared);
-  assert.deepEqual(component.report.create, ['apps/web/src/components/ui/ProductCard.vue']);
+  assert.deepEqual(component.report.create, ['apps/web/src/app/components/ProductCard.vue']);
   assert.equal((await runNew({ ...shared, digest: component.digest })).report.check?.ok, true);
   assert.equal((await check(sessionId)).ok, true);
 });

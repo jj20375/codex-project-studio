@@ -1,9 +1,0 @@
----
-/** @file 租戶管理頁（多組織能力）；畫面與權限判斷在 TenantsPage.vue，資料一律經後端 API 檢查權限。 */
-import BaseLayout from '../../layouts/BaseLayout.astro';
-import TenantsPage from '../../components/tenants/TenantsPage.vue';
----
-
-<BaseLayout title="租戶">
-  <TenantsPage client:load />
-</BaseLayout>

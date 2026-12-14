@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 using {{projectName.pascal}}.Api.Infrastructure.Tenancy;
 
 namespace {{projectName.pascal}}.Api.Modules.Access.Data;
@@ -8,13 +9,19 @@ namespace {{projectName.pascal}}.Api.Modules.Access.Data;
 /// 角色擁有的一個功能權限。
 /// </summary>
 [TenantScoped(TenantScope.Required)]
-public sealed class RolePermissionEntity
+public sealed class RolePermissionEntity : IHasTimestamps
 {
     /// <summary>所屬角色。</summary>
     public long RoleId { get; set; }
 
     /// <summary>權限代號，格式為「資源.操作」，須在權限目錄內。</summary>
     public required string PermissionCode { get; set; }
+
+    /// <inheritdoc />
+    public DateTime CreatedAt { get; set; }
+
+    /// <inheritdoc />
+    public DateTime UpdatedAt { get; set; }
 }
 
 /// <summary>

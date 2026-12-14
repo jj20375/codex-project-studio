@@ -1,0 +1,9 @@
+---
+/** @file 稽核紀錄頁；畫面與權限判斷在 AuditLogsPage.vue，資料一律經後端 API 檢查權限。 */
+import BaseLayout from '@/app/layouts/BaseLayout.astro';
+import AuditLogsPage from './_components/AuditLogsPage.vue';
+---
+
+<BaseLayout title="稽核紀錄">
+  <AuditLogsPage client:load />
+</BaseLayout>

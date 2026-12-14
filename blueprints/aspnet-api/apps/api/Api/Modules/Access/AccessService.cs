@@ -52,10 +52,10 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var name = request.Name.Trim();
         if (await repository.RoleNameTakenAsync(name, null, cancellationToken))
         {
-            return new(AccessOutcome.Conflict, Message: "已有同名角色");
+            return new(AccessOutcome.Conflict, Message: "已有同名角色", ErrorCode: "role.name_taken");
         }
 
-        var role = new RoleEntity { Name = name, Description = Clean(request.Description), CreatedAt = Now };
+        var role = new RoleEntity { Name = name, Description = Clean(request.Description) };
         return await unitOfWork.ExecuteAsync(async () =>
         {
             await repository.AddRoleAsync(role, permissions, cancellationToken);
@@ -79,12 +79,12 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var role = await repository.FindRoleAsync(roleId, cancellationToken);
         if (role is null)
         {
-            return new(AccessOutcome.NotFound, Message: "找不到這個角色");
+            return new(AccessOutcome.NotFound, Message: "找不到這個角色", ErrorCode: "role.not_found");
         }
 
         if (role.SeedKey == SeedRoles.Admin)
         {
-            return new(AccessOutcome.Invalid, Message: "系統管理員角色不能修改");
+            return new(AccessOutcome.Invalid, Message: "系統管理員角色不能修改", ErrorCode: "role.locked");
         }
 
         var before = (await repository.RolePermissionCodesAsync(roleId, cancellationToken)).ToHashSet(StringComparer.Ordinal);
@@ -100,7 +100,7 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var name = request.Name.Trim();
         if (await repository.RoleNameTakenAsync(name, roleId, cancellationToken))
         {
-            return new(AccessOutcome.Conflict, Message: "已有同名角色");
+            return new(AccessOutcome.Conflict, Message: "已有同名角色", ErrorCode: "role.name_taken");
         }
 
         return await unitOfWork.ExecuteAsync(async () =>
@@ -132,18 +132,18 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var role = await repository.FindRoleAsync(roleId, cancellationToken);
         if (role is null)
         {
-            return new(AccessOutcome.NotFound, "找不到這個角色");
+            return new(AccessOutcome.NotFound, "找不到這個角色", ErrorCode: "role.not_found");
         }
 
         if (role.SeedKey == SeedRoles.Admin)
         {
-            return new(AccessOutcome.Invalid, "系統管理員角色不能刪除");
+            return new(AccessOutcome.Invalid, "系統管理員角色不能刪除", ErrorCode: "role.locked");
         }
 
         var users = await repository.CountUsersWithRoleAsync(roleId, cancellationToken);
         if (users > 0)
         {
-            return new(AccessOutcome.Conflict, $"還有 {users} 個帳號使用這個角色，請先改成其他角色");
+            return new(AccessOutcome.Conflict, $"還有 {users} 個帳號使用這個角色，請先改成其他角色", ErrorCode: "role.in_use");
         }
 
         return await unitOfWork.ExecuteAsync(async () =>
@@ -166,7 +166,7 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var user = await repository.FindUserAsync(userId, cancellationToken);
         if (user is null)
         {
-            return new(AccessOutcome.NotFound, Message: "找不到這個帳號");
+            return new(AccessOutcome.NotFound, Message: "找不到這個帳號", ErrorCode: "user.not_found");
         }
 
         var grants = await repository.ListGrantsAsync(userId, cancellationToken);
@@ -197,12 +197,12 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var mine = await evaluator.GetAsync(actor.UserId, cancellationToken);
         if (mine is null)
         {
-            return new(AccessOutcome.Forbidden, "登入已失效");
+            return new(AccessOutcome.Forbidden, "登入已失效", ErrorCode: "auth.session_expired");
         }
 
         if (dataScope > mine.DataScope)
         {
-            return new(AccessOutcome.Forbidden, "不能指派比自己大的資料範圍");
+            return new(AccessOutcome.Forbidden, "不能指派比自己大的資料範圍", ErrorCode: "access.scope_exceeded");
         }
 
         if (roleId is not { } id)
@@ -213,11 +213,11 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var role = await repository.FindRoleAsync(id, cancellationToken);
         if (role is null)
         {
-            return new(AccessOutcome.Invalid, "角色不存在");
+            return new(AccessOutcome.Invalid, "角色不存在", ErrorCode: "role.not_found");
         }
 
         var missing = (await RolePermissionsAsync(role, cancellationToken)).FirstOrDefault(code => !mine.Permissions.Contains(code));
-        return missing is null ? AccessResult.Ok : new(AccessOutcome.Forbidden, $"這個角色含有您沒有的權限（{missing}），不能指派");
+        return missing is null ? AccessResult.Ok : new(AccessOutcome.Forbidden, $"這個角色含有您沒有的權限（{missing}），不能指派", ErrorCode: "access.permission_exceeded");
     }
 
     /// <summary>
@@ -233,11 +233,11 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var user = await repository.FindUserAsync(userId, cancellationToken);
         if (user is null)
         {
-            return new(AccessOutcome.NotFound, "找不到這個帳號");
+            return new(AccessOutcome.NotFound, "找不到這個帳號", ErrorCode: "user.not_found");
         }
 
         var mine = await evaluator.GetAsync(actor.UserId, cancellationToken);
-        return mine is null ? new(AccessOutcome.Forbidden, "登入已失效") : await CheckTargetAsync(actor, mine, userId, cancellationToken);
+        return mine is null ? new(AccessOutcome.Forbidden, "登入已失效", ErrorCode: "auth.session_expired") : await CheckTargetAsync(actor, mine, userId, cancellationToken);
     }
 
     /// <summary>
@@ -290,7 +290,7 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         ArgumentNullException.ThrowIfNull(request);
         if (request.ExpiresAt is { } expires && expires.ToUniversalTime() <= Now)
         {
-            return new(AccessOutcome.Invalid, Message: "到期時間必須晚於現在");
+            return new(AccessOutcome.Invalid, Message: "到期時間必須晚於現在", ErrorCode: "grant.invalid_expiry");
         }
 
         var check = await CheckManageUserAsync(actor, userId, cancellationToken);
@@ -316,7 +316,6 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
                 Reason = Clean(request.Reason),
                 GrantedByUserId = actor.UserId,
                 ExpiresAt = request.ExpiresAt?.ToUniversalTime(),
-                CreatedAt = Now,
             };
             repository.AddGrant(grant);
             user.AuthVersion++;
@@ -348,7 +347,7 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var grant = await repository.FindGrantAsync(userId, grantId, cancellationToken);
         if (grant is null)
         {
-            return new(AccessOutcome.NotFound, Message: "找不到這筆授權");
+            return new(AccessOutcome.NotFound, Message: "找不到這筆授權", ErrorCode: "grant.not_found");
         }
 
         check = await CheckPermissionsAsync(actor, [grant.PermissionCode], [grant.PermissionCode], cancellationToken);
@@ -392,12 +391,12 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
         var unknown = permissions.FirstOrDefault(code => PermissionCatalog.Find(code) is not { IsPlatform: false });
         if (unknown is not null)
         {
-            return new(AccessOutcome.Invalid, $"權限代號不存在：{unknown}");
+            return new(AccessOutcome.Invalid, $"權限代號不存在：{unknown}", ErrorCode: "permission.unknown");
         }
 
         var mine = await evaluator.GetAsync(actor.UserId, cancellationToken);
         var missing = changed.FirstOrDefault(code => mine is null || !mine.Permissions.Contains(code));
-        return missing is null ? AccessResult.Ok : new(AccessOutcome.Forbidden, $"您沒有 {missing} 權限，不能授予或移除它");
+        return missing is null ? AccessResult.Ok : new(AccessOutcome.Forbidden, $"您沒有 {missing} 權限，不能授予或移除它", ErrorCode: "access.permission_exceeded");
     }
 
     /// <summary>
@@ -407,7 +406,7 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
     {
         if (userId == actor.UserId)
         {
-            return new(AccessOutcome.Forbidden, "不能調整自己的帳號授權");
+            return new(AccessOutcome.Forbidden, "不能調整自己的帳號授權", ErrorCode: "access.self_change");
         }
 
         var target = await evaluator.GetAsync(userId, cancellationToken);
@@ -418,7 +417,7 @@ public sealed class AccessService(IAccessRepository repository, IAccessEvaluator
 
         if (target.DataScope > mine.DataScope || target.Permissions.Any(code => !mine.Permissions.Contains(code)))
         {
-            return new(AccessOutcome.Forbidden, "這個帳號的權限比您大，不能調整");
+            return new(AccessOutcome.Forbidden, "這個帳號的權限比您大，不能調整", ErrorCode: "access.target_exceeds");
         }
 
         return AccessResult.Ok;

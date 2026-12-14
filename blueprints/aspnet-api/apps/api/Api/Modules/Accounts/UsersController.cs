@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using {{projectName.pascal}}.Api.Infrastructure.Auth;
+using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Modules.Access;
 
 namespace {{projectName.pascal}}.Api.Modules.Accounts;
@@ -16,13 +17,14 @@ namespace {{projectName.pascal}}.Api.Modules.Accounts;
 public sealed class UsersController(AccountsService service, AccessService access) : ControllerBase
 {
     /// <summary>
-    /// 列出全部員工帳號。
+    /// 依列表條件查詢員工帳號。
     /// </summary>
+    /// <param name="query">列表條件：keyword 比對電子郵件與顯示名稱；sort 可用 id、email、display_name、created_at。</param>
     /// <param name="cancellationToken">用戶端中斷連線時取消。</param>
-    /// <returns>帳號清單。</returns>
+    /// <returns>這一頁的帳號與總筆數；條件超出範圍為 400。</returns>
     [HttpGet]
     [Authorize(Policy = Permissions.UserRead)]
-    public Task<IReadOnlyList<UserResponse>> List(CancellationToken cancellationToken) => service.ListUsersAsync(cancellationToken);
+    public Task<PagedResult<UserResponse>> List([FromQuery] ListQuery query, CancellationToken cancellationToken) => service.ListUsersAsync(query, cancellationToken);
 
     /// <summary>
     /// 新增員工帳號。
@@ -50,9 +52,9 @@ public sealed class UsersController(AccountsService service, AccessService acces
         return result.Outcome switch
         {
             CreateUserOutcome.Created when result.User is { } user => CreatedAtAction(nameof(List), user),
-            CreateUserOutcome.EmailTaken => Problem(statusCode: StatusCodes.Status409Conflict, title: "這個電子郵件已經有帳號"),
-            CreateUserOutcome.UnknownRole => Problem(statusCode: StatusCodes.Status400BadRequest, title: "角色不存在"),
-            _ => Problem(statusCode: StatusCodes.Status400BadRequest, title: "密碼須為 12 到 128 字"),
+            CreateUserOutcome.EmailTaken => this.Fail(StatusCodes.Status409Conflict, "user.email_taken", "這個電子郵件已經有帳號"),
+            CreateUserOutcome.UnknownRole => this.Fail(StatusCodes.Status400BadRequest, "role.not_found", "角色不存在"),
+            _ => this.Fail(StatusCodes.Status400BadRequest, "user.password_invalid", "密碼須為 12 到 128 字"),
         };
     }
 
@@ -81,8 +83,8 @@ public sealed class UsersController(AccountsService service, AccessService acces
         return await service.SetActiveAsync(id, request.IsActive, actor, cancellationToken) switch
         {
             SetUserActiveOutcome.Updated => NoContent(),
-            SetUserActiveOutcome.NotFound => Problem(statusCode: StatusCodes.Status404NotFound, title: "找不到這個帳號"),
-            _ => Problem(statusCode: StatusCodes.Status400BadRequest, title: "不能停用自己的帳號"),
+            SetUserActiveOutcome.NotFound => this.Fail(StatusCodes.Status404NotFound, "user.not_found", "找不到這個帳號"),
+            _ => this.Fail(StatusCodes.Status400BadRequest, "user.self_deactivate", "不能停用自己的帳號"),
         };
     }
 }

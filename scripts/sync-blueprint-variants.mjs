@@ -23,7 +23,7 @@ export const variants = {
     other: 'apps/web/',
     commands: ['dotnet-build', 'dotnet-test', 'dotnet-format'],
     copy: ['apps/api/', '.editorconfig', '.gitattributes', '.gitignore', 'App.slnx', 'Directory.Build.props', 'global.json', 'dotnet-tools.json', 'compose.yaml', 'scripts/run-with-env.mjs', '.studio/recipes/api-module/'],
-    own: ['package.json', 'package-lock.json', '.env.example', 'README.md', 'AGENTS.md'],
+    own: ['package.json', 'package-lock.json', '.env.development-api.local.example', 'README.md', 'AGENTS.md'],
   },
   'astro-vue': {
     layer: 'frontend',
@@ -31,7 +31,7 @@ export const variants = {
     other: 'apps/api/',
     commands: ['web-check'],
     copy: ['apps/web/', '.editorconfig', '.gitattributes', '.gitignore', 'package-lock.json', 'scripts/run-with-env.mjs', '.studio/recipes/ui-component/'],
-    own: ['package.json', '.env.example', 'README.md', 'AGENTS.md'],
+    own: ['package.json', '.env.development-web.local.example', 'README.md', 'AGENTS.md'],
     verify: { setup: ['npm ci'] },
   },
 };

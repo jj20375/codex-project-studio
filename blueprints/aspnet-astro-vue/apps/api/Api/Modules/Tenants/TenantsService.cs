@@ -19,15 +19,13 @@ namespace {{projectName.pascal}}.Api.Modules.Tenants;
 /// <param name="accounts">帳號規則（電子郵件唯一、密碼長度）。</param>
 /// <param name="audit">稽核紀錄。</param>
 /// <param name="unitOfWork">交易。</param>
-/// <param name="timeProvider">時間來源。</param>
 public sealed class TenantsService(
     ITenantRepository repository,
     ICurrentTenant currentTenant,
     RoleSeeder seeder,
     AccountsService accounts,
     IAuditTrail audit,
-    IUnitOfWork unitOfWork,
-    TimeProvider timeProvider) : ITenantProvisioner
+    IUnitOfWork unitOfWork) : ITenantProvisioner
 {
     /// <summary>
     /// 列出全部租戶。
@@ -50,7 +48,7 @@ public sealed class TenantsService(
         var name = request.Name.Trim();
         if (await repository.NameTakenAsync(name, null, cancellationToken))
         {
-            return new TenantResult(TenantOutcome.Conflict, Message: "已有同名租戶");
+            return new TenantResult(TenantOutcome.Conflict, Message: "已有同名租戶", ErrorCode: "tenant.name_taken");
         }
 
         try
@@ -78,8 +76,8 @@ public sealed class TenantsService(
         catch (TenantCreationAbortedException aborted)
         {
             return aborted.Outcome == CreateUserOutcome.EmailTaken
-                ? new TenantResult(TenantOutcome.Conflict, Message: "這個電子郵件已經有帳號")
-                : new TenantResult(TenantOutcome.Invalid, Message: "管理員密碼須為 12 到 128 字");
+                ? new TenantResult(TenantOutcome.Conflict, Message: "這個電子郵件已經有帳號", ErrorCode: "user.email_taken")
+                : new TenantResult(TenantOutcome.Invalid, Message: "管理員密碼須為 12 到 128 字", ErrorCode: "user.password_invalid");
         }
     }
 
@@ -97,18 +95,18 @@ public sealed class TenantsService(
         var tenant = await repository.FindAsync(tenantId, cancellationToken);
         if (tenant is null)
         {
-            return new TenantResult(TenantOutcome.NotFound, Message: "找不到這個租戶");
+            return new TenantResult(TenantOutcome.NotFound, Message: "找不到這個租戶", ErrorCode: "tenant.not_found");
         }
 
         if (request.PermissionCeiling?.FirstOrDefault(code => PermissionCatalog.Find(code) is not { IsPlatform: false }) is { } unknown)
         {
-            return new TenantResult(TenantOutcome.Invalid, Message: $"權限代號不存在：{unknown}");
+            return new TenantResult(TenantOutcome.Invalid, Message: $"權限代號不存在：{unknown}", ErrorCode: "permission.unknown");
         }
 
         var name = request.Name.Trim();
         if (await repository.NameTakenAsync(name, tenantId, cancellationToken))
         {
-            return new TenantResult(TenantOutcome.Conflict, Message: "已有同名租戶");
+            return new TenantResult(TenantOutcome.Conflict, Message: "已有同名租戶", ErrorCode: "tenant.name_taken");
         }
 
         var before = new { tenant.Name, tenant.IsActive, tenant.PermissionCeilingJson };
@@ -137,7 +135,7 @@ public sealed class TenantsService(
     /// <summary>新增啟用中的租戶。</summary>
     private async Task<TenantEntity> AddTenantAsync(string name, CancellationToken cancellationToken)
     {
-        var tenant = new TenantEntity { Name = name, CreatedAt = timeProvider.GetUtcNow().UtcDateTime };
+        var tenant = new TenantEntity { Name = name };
         await repository.AddAsync(tenant, cancellationToken);
         return tenant;
     }

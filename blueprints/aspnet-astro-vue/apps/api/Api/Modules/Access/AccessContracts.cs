@@ -108,7 +108,8 @@ public enum AccessOutcome
 /// </summary>
 /// <param name="Outcome">結果類型。</param>
 /// <param name="Message">失敗時給使用者看的說明。</param>
-public record AccessResult(AccessOutcome Outcome, string? Message = null)
+/// <param name="ErrorCode">失敗時的錯誤代號（「資源.原因」），寫進 ProblemDetails 的 errorCode；未指定時依結果類型給通用代號。</param>
+public record AccessResult(AccessOutcome Outcome, string? Message = null, string? ErrorCode = null)
 {
     /// <summary>成功。</summary>
     public static AccessResult Ok { get; } = new(AccessOutcome.Succeeded);
@@ -117,9 +118,9 @@ public record AccessResult(AccessOutcome Outcome, string? Message = null)
     /// 把沒有內容的失敗結果轉成帶內容的結果型別。
     /// </summary>
     /// <typeparam name="T">成功時的內容。</typeparam>
-    /// <returns>同樣的結果類型與說明。</returns>
+    /// <returns>同樣的結果類型、說明與錯誤代號。</returns>
     public AccessResult<T> As<T>()
-        where T : class => new(Outcome, null, Message);
+        where T : class => new(Outcome, null, Message, ErrorCode);
 }
 
 /// <summary>
@@ -129,5 +130,6 @@ public record AccessResult(AccessOutcome Outcome, string? Message = null)
 /// <param name="Outcome">結果類型。</param>
 /// <param name="Value">成功時的內容。</param>
 /// <param name="Message">失敗時給使用者看的說明。</param>
-public sealed record AccessResult<T>(AccessOutcome Outcome, T? Value = default, string? Message = null) : AccessResult(Outcome, Message)
+/// <param name="ErrorCode">失敗時的錯誤代號（「資源.原因」）。</param>
+public sealed record AccessResult<T>(AccessOutcome Outcome, T? Value = default, string? Message = null, string? ErrorCode = null) : AccessResult(Outcome, Message, ErrorCode)
     where T : class;

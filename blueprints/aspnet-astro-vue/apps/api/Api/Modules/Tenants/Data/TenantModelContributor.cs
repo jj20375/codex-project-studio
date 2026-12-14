@@ -35,7 +35,8 @@ public sealed class TenantModelContributor : IModelContributor
             builder.Property(required ? typeof(long) : typeof(long?), TenantProperty)
                 .HasComment(required ? "所屬租戶" : "所屬租戶；平台層資料為空");
             builder.HasOne(typeof(TenantEntity)).WithMany().HasForeignKey(TenantProperty).OnDelete(DeleteBehavior.Restrict);
-            builder.HasQueryFilter(Filter(entityType.ClrType, required, context));
+            // 與其他能力的過濾器（例如軟刪除）以 AND 合併，不互相覆蓋
+            QueryFilters.Add(entityType, Filter(entityType.ClrType, required, context));
             if (!required)
             {
                 continue;

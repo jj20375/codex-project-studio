@@ -16,14 +16,12 @@ namespace {{projectName.pascal}}.Api.Modules.Departments;
 /// <param name="scopes">操作者的資料範圍。</param>
 /// <param name="audit">稽核紀錄。</param>
 /// <param name="unitOfWork">交易。</param>
-/// <param name="timeProvider">時間來源。</param>
 public sealed class DepartmentsService(
     IDepartmentRepository repository,
     AccessService access,
     IAccessScopeResolver scopes,
     IAuditTrail audit,
-    IUnitOfWork unitOfWork,
-    TimeProvider timeProvider)
+    IUnitOfWork unitOfWork)
 {
     /// <summary>
     /// 列出目前租戶的部門。
@@ -57,7 +55,7 @@ public sealed class DepartmentsService(
             return check.As<DepartmentResponse>();
         }
 
-        var department = new DepartmentEntity { ParentId = request.ParentId, Type = request.Type, Name = request.Name.Trim(), IsActive = request.IsActive, CreatedAt = timeProvider.GetUtcNow().UtcDateTime };
+        var department = new DepartmentEntity { ParentId = request.ParentId, Type = request.Type, Name = request.Name.Trim(), IsActive = request.IsActive };
         return await unitOfWork.ExecuteAsync(async () =>
         {
             repository.Add(department);
@@ -82,7 +80,7 @@ public sealed class DepartmentsService(
         var department = await repository.FindAsync(departmentId, cancellationToken);
         if (department is null)
         {
-            return new(AccessOutcome.NotFound, Message: "找不到這個部門");
+            return new(AccessOutcome.NotFound, Message: "找不到這個部門", ErrorCode: "department.not_found");
         }
 
         var check = await CheckAsync(request, departmentId, cancellationToken);
@@ -122,13 +120,13 @@ public sealed class DepartmentsService(
         {
             if (await repository.FindAsync(id, cancellationToken) is not { IsActive: true })
             {
-                return new(AccessOutcome.Invalid, "部門不存在或已停用");
+                return new(AccessOutcome.Invalid, "部門不存在或已停用", ErrorCode: "department.unavailable");
             }
 
             var mine = await scopes.ResolveAsync(actor.UserId, cancellationToken);
             if (mine.Scope != DataScope.Tenant && !mine.DepartmentIds.Contains(id))
             {
-                return new(AccessOutcome.Forbidden, "不能指派到您資料範圍以外的部門");
+                return new(AccessOutcome.Forbidden, "不能指派到您資料範圍以外的部門", ErrorCode: "access.scope_exceeded");
             }
         }
 
@@ -154,17 +152,17 @@ public sealed class DepartmentsService(
         {
             if (await repository.FindAsync(parentId, cancellationToken) is null)
             {
-                return new(AccessOutcome.Invalid, "上層部門不存在");
+                return new(AccessOutcome.Invalid, "上層部門不存在", ErrorCode: "department.parent_not_found");
             }
 
             if (selfId is { } self && DepartmentDirectory.Subtree(await repository.ListAsync(cancellationToken), self).Contains(parentId))
             {
-                return new(AccessOutcome.Invalid, "不能把部門移到自己或自己的下層");
+                return new(AccessOutcome.Invalid, "不能把部門移到自己或自己的下層", ErrorCode: "department.cycle");
             }
         }
 
         return await repository.NameTakenAsync(request.ParentId, request.Name.Trim(), selfId, cancellationToken)
-            ? new(AccessOutcome.Conflict, "同一上層內已有同名部門")
+            ? new(AccessOutcome.Conflict, "同一上層內已有同名部門", ErrorCode: "department.name_taken")
             : AccessResult.Ok;
     }
 
