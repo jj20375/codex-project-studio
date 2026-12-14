@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 /** 引擎支援的規則代號，例外與輸出都使用這些值。 */
-export const ruleIds = ['required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'lock', 'tsx-duplicate-ui', 'vue-duplicate-ui', 'sync'] as const;
+export const ruleIds = ['required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'lock', 'tsx-duplicate-ui', 'vue-duplicate-ui', 'sync', 'block-comments', 'ddl', 'file-length'] as const;
 /** 單一規則代號。 */
 export type RuleId = (typeof ruleIds)[number];
 /** 命名規則可選的風格。 */
@@ -92,6 +92,18 @@ const duplicateUiSchema = z.strictObject({
   minRepeats: z.number().int().min(2).max(10).default(3),
 });
 
+/** 區塊註解檢查：只需要指定檢查哪些 TS／JS／Vue 檔案。 */
+const blockCommentsSchema = z.strictObject({ include: z.array(projectPath).min(1).max(32) });
+
+/** 單檔行數檢查：超過上限只警告，不影響結束碼；上限預設 1000 行。 */
+const fileLengthSchema = z.strictObject({
+  include: z.array(projectPath).min(1).max(32),
+  maxLines: z.number().int().min(100).max(100000).default(1000),
+});
+
+/** 資料庫結構檢查：指定 SQL 檔與 EF Core migration 的位置。 */
+const ddlSchema = z.strictObject({ include: z.array(projectPath).min(1).max(32) });
+
 const exceptionSchema = z.strictObject({
   rule: z.enum(ruleIds).refine(rule => rule !== 'lock', { error: '規範檔修改只能由負責人重新執行 studio lock，不能以例外略過' }),
   path: projectPath.refine(path => !/[*?[\]{}]/.test(path), { error: '例外須指定完整路徑，不接受 glob' }),
@@ -144,7 +156,15 @@ export const conventionsSchema = z.strictObject({
   content: z.array(contentSchema).max(128).default([]),
   fixed: z.array(projectPath).max(64).default([]),
   commands: z.array(commandSchema).max(32).default([]),
-  adapters: z.strictObject({ 'tsx-duplicate-ui': duplicateUiSchema.optional(), 'vue-duplicate-ui': duplicateUiSchema.optional() }).default({}),
+  adapters: z
+    .strictObject({
+      'tsx-duplicate-ui': duplicateUiSchema.optional(),
+      'vue-duplicate-ui': duplicateUiSchema.optional(),
+      'block-comments': blockCommentsSchema.optional(),
+      ddl: ddlSchema.optional(),
+      'file-length': fileLengthSchema.optional(),
+    })
+    .default({}),
   exceptions: z.array(exceptionSchema).max(256).default([]),
   variables: z.record(identifier, singleLine).default({}),
   sync: z
@@ -223,6 +243,12 @@ export type ContentRule = Conventions['content'][number];
 export type Command = Conventions['commands'][number];
 /** 重複 UI 選配檢查設定；TSX 與 Vue 兩種檢查格式相同。 */
 export type DuplicateUiAdapter = NonNullable<Conventions['adapters']['tsx-duplicate-ui']>;
+/** 區塊註解檢查設定。 */
+export type BlockCommentsAdapter = NonNullable<Conventions['adapters']['block-comments']>;
+/** 資料庫結構檢查設定。 */
+export type DdlAdapter = NonNullable<Conventions['adapters']['ddl']>;
+/** 單檔行數檢查設定。 */
+export type FileLengthAdapter = NonNullable<Conventions['adapters']['file-length']>;
 /** 驗證後的 lock。 */
 export type Lock = z.output<typeof lockSchema>;
 /** 已啟用的 sync 設定。 */

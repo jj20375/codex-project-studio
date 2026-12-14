@@ -9,7 +9,7 @@ const conventions = parseConventions('{"schemaVersion":1,"name":"aspnet-api","ve
 
 /** 建立引擎結果，測試只覆寫關心的欄位。 @param override 欄位。 @returns 引擎結果。 */
 function result(override: Partial<EngineResult> = {}): EngineResult {
-  return { conventions, configErrors: [], findings: [], skipped: [], staleExceptions: [], notes: [], summary: { files: 214, failed: 0, excepted: 0, skipped: 2, unsupportedImports: 0 }, ...override };
+  return { conventions, configErrors: [], findings: [], skipped: [], staleExceptions: [], notes: [], summary: { files: 214, failed: 0, excepted: 0, warnings: 0, skipped: 2, unsupportedImports: 0 }, ...override };
 }
 /** 建立外部指令結果。 @param override 欄位。 @returns 指令結果。 */
 function command(override: Partial<CommandResult>): CommandResult {
@@ -44,7 +44,7 @@ test('文字輸出列出問題、已核准、過期例外、指令與摘要，�
       ],
       staleExceptions: [{ rule: 'naming', path: 'src/Old.cs' }],
       notes: ['未使用 git，已走訪資料夾並套用預設排除清單'],
-      summary: { files: 214, failed: 1, excepted: 1, skipped: 2, unsupportedImports: 3 },
+      summary: { files: 214, failed: 1, excepted: 1, warnings: 0, skipped: 2, unsupportedImports: 3 },
     }),
     commands: [
       command({ id: 'format', name: '格式檢查', run: 'dotnet format --verify-no-changes' }),

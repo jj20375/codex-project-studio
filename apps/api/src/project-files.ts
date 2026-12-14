@@ -5,8 +5,8 @@ import { resolve } from 'node:path';
 
 /** 不匯出的目錄名稱：相依套件、版控與建置產物。 */
 const skippedDirectories = new Set(['node_modules', '.git', 'dist', '.astro', '.runtime', '.venv', '__pycache__']);
-/** 判斷是否為秘密設定檔；.env.example 是範例，可以匯出。 @param name 檔名。 @returns 是否略過。 */
-function secretFile(name: string) { return (name === '.env' || name.startsWith('.env.')) && name !== '.env.example'; }
+/** 判斷是否為秘密設定檔；.env.example 與 .env.<模式>-<應用>.local.example 等範例檔可以匯出。 @param name 檔名。 @returns 是否略過。 */
+function secretFile(name: string) { return (name === '.env' || name.startsWith('.env.')) && !/^\.env(?:\.[a-z0-9-]+)*\.example$/i.test(name); }
 
 /** 深度優先收集一般檔案，略過 symlink。 @param root 工作區的 project/ 絕對路徑。 @returns 相對路徑與大小。 */
 export async function collectProjectFiles(root: string): Promise<Array<{ path: string; size: number }>> {

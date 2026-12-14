@@ -50,6 +50,9 @@ export const ruleLabels: Record<RuleId, string> = {
   fixed: '固定檔',
   'tsx-duplicate-ui': '重複 UI',
   'vue-duplicate-ui': '重複 UI（Vue）',
+  'block-comments': '區塊註解',
+  ddl: '資料庫結構',
+  'file-length': '檔案行數',
 };
 
 /** 組成報告。 @param input 引擎結果、指令結果、模式與工具版本。 @returns 報告。 */
@@ -93,6 +96,7 @@ export function formatText({ report, color }: { report: CheckReport; color: bool
   for (const finding of report.findings) {
     const where = finding.line ? `${finding.path}:${finding.line}` : finding.path;
     if (finding.exception) lines.push(`${dim('•')} 已核准  ${where} ${ruleLabels[finding.rule]}（${finding.exception.reason}／${finding.exception.approvedBy}）`);
+    else if (finding.severity === 'warning') lines.push(`${yellow('!')} ${ruleLabels[finding.rule]}（警告）  ${where}`, `${indent}${finding.message}`);
     else lines.push(`${red('✗')} ${ruleLabels[finding.rule]}  ${where}`, `${indent}${finding.message}`);
   }
   for (const stale of report.staleExceptions) lines.push(`${yellow('!')} 過期例外  ${stale.path} ${ruleLabels[stale.rule]}：已無對應問題，請從 exceptions 移除`);
@@ -113,7 +117,8 @@ export function formatText({ report, color }: { report: CheckReport; color: bool
     const { summary } = report;
     const failedCommands = report.commands.filter(command => command.status !== 'passed').length;
     const unsupported = summary.unsupportedImports ? `、依賴檢查未支援 ${summary.unsupportedImports} 個` : '';
-    lines.push(`結果：${summary.failed + failedCommands} 項未通過、${summary.excepted} 項已核准、${report.staleExceptions.length} 個過期例外；檢查 ${summary.files} 個檔案、略過 ${summary.skipped} 個${unsupported}`);
+    const warnings = summary.warnings ? `、${summary.warnings} 項警告` : '';
+    lines.push(`結果：${summary.failed + failedCommands} 項未通過、${summary.excepted} 項已核准${warnings}、${report.staleExceptions.length} 個過期例外；檢查 ${summary.files} 個檔案、略過 ${summary.skipped} 個${unsupported}`);
   }
   return lines.join('\n') + '\n';
 }

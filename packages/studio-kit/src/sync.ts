@@ -81,7 +81,7 @@ export function planSync({ conventions, recipes, readText, hooksPath, targetInfo
   }
   if (settings.claude) {
     const before = readText('CLAUDE.md');
-    record({ target: 'claude', path: 'CLAUDE.md', before, result: applyManagedBlock({ text: before, body: renderClaudeBody({ hooks: settings.claudeHooks }) }) });
+    record({ target: 'claude', path: 'CLAUDE.md', before, result: applyManagedBlock({ text: before, body: renderClaudeBody() }) });
   }
   if (settings.claudeHooks) {
     const before = readText(claudeSettingsPath);
@@ -115,7 +115,7 @@ export function syncFindings({ conventions, recipes, readText, targetInfo = regu
   const stale = 'studio 規範區塊已過期，請執行 studio sync';
   const checks: Array<{ key: SyncTarget; enabled: boolean; path: string; current: (text: string | null) => boolean; message: string }> = [
     { key: 'agents', enabled: settings.agents, path: 'AGENTS.md', current: text => blockIsCurrent({ text, body: renderAgentsBody({ conventions, recipes }) }), message: stale },
-    { key: 'claude', enabled: settings.claude, path: 'CLAUDE.md', current: text => blockIsCurrent({ text, body: renderClaudeBody({ hooks: settings.claudeHooks }) }), message: stale },
+    { key: 'claude', enabled: settings.claude, path: 'CLAUDE.md', current: text => blockIsCurrent({ text, body: renderClaudeBody() }), message: stale },
     { key: 'claudeHooks', enabled: settings.claudeHooks, path: claudeSettingsPath, current: claudeSettingsIsCurrent, message: 'studio 的 Claude Code hook 設定已過期，請執行 studio sync' },
     { key: 'gitHook', enabled: settings.gitHook, path: preCommitPath, current: preCommitIsCurrent, message: 'pre-commit hook 已過期，請執行 studio sync' },
   ];

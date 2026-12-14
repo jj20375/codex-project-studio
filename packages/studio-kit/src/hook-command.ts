@@ -46,7 +46,8 @@ function postEdit({ root, input, io }: { root: string; input: ClaudeHookInput; i
     io.stderr(`studio：規範設定有誤，請告知負責人：\n${result.configErrors.map(error => `  ${error.path}：${error.message}`).join('\n')}\n`);
     return 2;
   }
-  const problems = result.findings.filter(finding => finding.path === target && !finding.exception);
+  // 警告（例如檔案行數）只提醒，不阻擋編輯
+  const problems = result.findings.filter(finding => finding.path === target && !finding.exception && finding.severity !== 'warning');
   if (!problems.length) return 0;
   const lines = problems.slice(0, maxFeedback).map(finding => `  ${ruleLabels[finding.rule]}  ${finding.path}${finding.line ? `:${finding.line}` : ''}  ${finding.message}`);
   io.stderr(`studio 檢查發現 ${target} 不符合專案規範，請修正：\n${lines.join('\n')}\n`);
@@ -68,7 +69,7 @@ async function stop({ root, input, io }: { root: string; input: ClaudeHookInput;
   const commands = result.conventions && changed?.length ? await runCommands({ commands: result.conventions.commands, root, changedMode: true }) : [];
   const report = buildReport({ result, commands, mode: changed ? 'changed' : 'full', toolVersion });
   if (exitCodeOf(report) === 0) return 0;
-  const unresolved = report.findings.filter(finding => !finding.exception);
+  const unresolved = report.findings.filter(finding => !finding.exception && finding.severity !== 'warning');
   const ownerOnly = unresolved.filter(finding => ownerOnlyRules.has(finding.rule));
   const failedCommands = report.commands.filter(command => command.status !== 'passed').length;
   if (!report.configErrors.length && unresolved.length === ownerOnly.length && failedCommands === 0) {

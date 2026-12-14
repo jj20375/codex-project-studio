@@ -6,12 +6,16 @@ import { catalog, codeLayers } from './capability-catalog';
 export const blueprintByteLimit = 1024 * 1024;
 /** 架構藍圖的來源檔名。 */
 export const blueprintManifest = 'architecture.blueprint.json';
+/** 環境變數範例檔：.env.example 或依命名規範的 .env.<模式>-<應用>.local.example、.env.<環境>.example；只有範例可以匯入，真正的 .env 檔一律拒絕。 @param name 檔名。 @returns 是否為範例檔。 */
+export function envExample(name: string) {
+  return /^\.env(?:\.[a-z0-9-]+)*\.example$/i.test(name);
+}
 /** 只接受可攜的相對路徑，排除相依套件、建置產物與常見憑證。 */
 export function safeBlueprintPath(path: string) {
   return path.length <= 240 && path.split('/').every(part =>
     /^[a-zA-Z0-9._-]+$/.test(part) && part !== '.' && part !== '..' &&
     !/^(?:node_modules|dist|build|\.git|\.runtime|\.astro|\.venv|\.ssh|\.aws|\.netrc|credentials)$/i.test(part) &&
-    (!/^\.env(?:\.|$)/i.test(part) || part === '.env.example') &&
+    (!/^\.env(?:\.|$)/i.test(part) || envExample(part)) &&
     !/\.(?:pem|key|p12|pfx)$/i.test(part) &&
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part) && !part.endsWith('.'),
   );

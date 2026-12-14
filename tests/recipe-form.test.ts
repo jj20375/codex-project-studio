@@ -64,13 +64,15 @@ test('欄位只屬於編輯當下的範本，切換或範本被移除後回到�
   assert.equal(currentFields({ recipe, edited: null }).owner, '');
 });
 
-test('問題統計：已核准例外不計入未通過', () => {
+test('問題統計：已核准例外與警告都不計入未通過', () => {
   const counts = countFindings([
     { rule: 'naming', path: 'a', message: 'x' },
     { rule: 'naming', path: 'b', message: 'x', exception: { reason: 'r', approvedBy: 'me' } },
     { rule: 'headers', path: 'c', message: 'x' },
+    { rule: 'file-length', path: 'd', message: 'x', severity: 'warning' },
   ]);
   assert.deepEqual(counts.failed, { naming: 1, headers: 1 });
+  assert.deepEqual(counts.warnings, { 'file-length': 1 });
   assert.equal(counts.excepted, 1);
 });
 

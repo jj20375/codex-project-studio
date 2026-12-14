@@ -78,9 +78,13 @@ test('沒有範本時省略 new 的流程說明；空規範只有標題與開發
   ].join('\n'));
 });
 
-test('CLAUDE.md 區塊引用 AGENTS.md，hook 關閉時省略自動檢查說明', () => {
-  assert.equal(renderClaudeBody({ hooks: true }), '@AGENTS.md\n\n- 編輯檔案後與結束回合前，studio 會自動檢查規範；被擋下時請依回報的問題修正後再繼續。');
-  assert.equal(renderClaudeBody({ hooks: false }), '@AGENTS.md');
+test('CLAUDE.md 區塊只有一行引用 AGENTS.md；hook 說明寫在 AGENTS.md 的開發流程，hook 關閉時省略', () => {
+  assert.equal(renderClaudeBody(), '@AGENTS.md', 'CLAUDE.md 只放一行指向 AGENTS.md，規範只有一個來源');
+  const hookNote = '- 編輯檔案後與結束回合前，studio 會自動檢查規範；被擋下時請依回報的問題修正後再繼續';
+  const withHooks = parseConventions(JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', sync: {} })).value as Conventions;
+  assert.ok(renderAgentsBody({ conventions: withHooks, recipes: [] }).includes(hookNote));
+  const withoutHooks = parseConventions(JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0', sync: { claudeHooks: false } })).value as Conventions;
+  assert.ok(!renderAgentsBody({ conventions: withoutHooks, recipes: [] }).includes(hookNote));
 });
 
 test('從專案檔案載入全部範本，依代號排序，壞掉的範本列為錯誤', () => {
@@ -144,4 +148,18 @@ test('開發準則附標準資料表時逐表列出欄位型別、可為空與�
 
 test('沒有開發準則時不出現該標題', () => {
   assert.ok(!renderAgentsBody({ conventions, recipes: [recipe] }).includes('### 開發準則'));
+});
+
+test('有設定區塊註解、資料庫結構與檔案行數檢查時，AGENTS.md 列在「其他自動檢查」', () => {
+  const withChecks = parseConventions(JSON.stringify({
+    schemaVersion: 1, name: 'demo', version: '1.0.0',
+    adapters: { 'block-comments': { include: ['web/**/*.vue'] }, ddl: { include: ['db/**/*.sql'] }, 'file-length': { include: ['**/*.ts'], maxLines: 800 } },
+  })).value as Conventions;
+  const body = renderAgentsBody({ conventions: withChecks, recipes: [] });
+  assert.ok(body.includes('### 其他自動檢查'));
+  assert.ok(body.includes('- `web/**/*.vue`：多行區塊註解內不可出現 `*/`'));
+  assert.ok(body.includes('- `db/**/*.sql`：資料表與欄位都要有繁中 COMMENT'));
+  assert.ok(body.includes('- `**/*.ts`：單一程式檔原則上不超過 800 行'));
+  const minimal = parseConventions(JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0' })).value as Conventions;
+  assert.ok(!renderAgentsBody({ conventions: minimal, recipes: [] }).includes('其他自動檢查'));
 });

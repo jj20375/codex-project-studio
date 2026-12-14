@@ -33,6 +33,7 @@ export function renderAgentsBody({ conventions, recipes }: { conventions: Conven
     ...(recipes.length ? ['- 新增功能前先執行 `node .studio/studio.mjs new --list`；有合適範本就用 `node .studio/studio.mjs new <範本> <名稱> --yes` 產生'] : []),
     '- 修改完成後執行 `node .studio/studio.mjs check`，結束碼為 0 才算完成',
     '- 不可修改 `.studio/` 內的檔案；規範需要調整時請告知負責人',
+    ...(conventions.sync?.claudeHooks ? ['- 編輯檔案後與結束回合前，studio 會自動檢查規範；被擋下時請依回報的問題修正後再繼續'] : []),
   ] });
   section({ title: '說明', items: conventions.description ? [oneLine(conventions.description)] : [] });
   section({ title: '開發準則', items: conventions.guidelines.flatMap(guideline => [
@@ -48,6 +49,12 @@ export function renderAgentsBody({ conventions, recipes }: { conventions: Conven
   section({ title: '命名', items: conventions.naming.map(rule => `- ${code(rule.include)}${rule.target === 'directory' ? '（資料夾）' : ''}：${oneLine(rule.message ?? namingDefault(rule))}`) });
   section({ title: '檔頭', items: conventions.headers.map(rule => `- ${code(rule.include)}：${oneLine(rule.message)}`) });
   section({ title: '禁止寫法', items: conventions.content.map(rule => `- ${code(rule.include)}：${oneLine(rule.message)}`) });
+  const { 'block-comments': blockComments, ddl, 'file-length': fileLength } = conventions.adapters;
+  section({ title: '其他自動檢查', items: [
+    ...(blockComments ? [`- ${blockComments.include.map(code).join('、')}：多行區塊註解內不可出現 \`*/\`（例如 glob 的 \`**/\`），會提早閉合註解讓建置失敗；改用 \`//\` 註解`] : []),
+    ...(ddl ? [`- ${ddl.include.map(code).join('、')}：資料表與欄位都要有繁中 COMMENT、名稱為 snake_case、每張表有 \`created_at\` 與 \`updated_at\`、時間欄位為 DATETIME(6)，軟刪除只用 \`deleted_at\``] : []),
+    ...(fileLength ? [`- ${fileLength.include.map(code).join('、')}：單一程式檔原則上不超過 ${fileLength.maxLines} 行，超過時警告（不影響結果）`] : []),
+  ] });
   section({ title: '必要檔案與資料夾', items: [
     ...conventions.required.files.map(path => `- ${code(path)}`),
     ...conventions.required.directories.map(path => `- ${code(`${path.replace(/\/+$/, '')}/`)}`),
@@ -61,7 +68,7 @@ export function renderAgentsBody({ conventions, recipes }: { conventions: Conven
   return lines.join('\n');
 }
 
-/** 產生 CLAUDE.md 管理區塊的內容：引用 AGENTS.md，讓 Claude Code 與 Codex 讀同一份規則。 @param input 是否啟用 Claude Code hook。 @returns 不含標記與結尾換行的 Markdown。 */
-export function renderClaudeBody({ hooks }: { hooks: boolean }): string {
-  return ['@AGENTS.md', ...(hooks ? ['', '- 編輯檔案後與結束回合前，studio 會自動檢查規範；被擋下時請依回報的問題修正後再繼續。'] : [])].join('\n');
+/** 產生 CLAUDE.md 管理區塊的內容：只有一行引用 AGENTS.md。AGENTS.md 是唯一的規範來源，Claude Code 與 Codex 讀同一份規則，hook 的說明也寫在 AGENTS.md。 @returns 不含標記與結尾換行的 Markdown。 */
+export function renderClaudeBody(): string {
+  return '@AGENTS.md';
 }

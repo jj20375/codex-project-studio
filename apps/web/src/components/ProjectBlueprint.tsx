@@ -19,6 +19,7 @@ interface Comparison {
 const ruleLabels: Record<RuleId, string> = {
   lock: '規範鎖定', sync: 'AI 規則同步', required: '必要項目', naming: '命名', headers: '檔頭',
   content: '禁止寫法', boundaries: '依賴邊界', fixed: '固定檔', 'tsx-duplicate-ui': '重複 UI', 'vue-duplicate-ui': '重複 UI（Vue）',
+  'block-comments': '區塊註解', ddl: '資料庫結構', 'file-length': '檔案行數',
 };
 /** studio 不會自動檢查、一定要由人確認的驗收項目，每次驗收都顯示。 */
 const manualChecks = [
@@ -33,18 +34,18 @@ const changes = { added: '新增', changed: '修改', removed: '移除' };
 
 /** 顯示規範檢查的總結與各規則結果，驗收與套用功能後共用。 */
 function CheckSummary({ report }: { /** 要顯示的檢查報告。 */ report: CheckReport }) {
-  const { failed, excepted } = countFindings(report.findings);
+  const { failed, excepted, warnings } = countFindings(report.findings);
   const shown = report.findings.slice(0, maxFindings);
   return <div>
     <p role="status">{report.ok ? '規範檢查通過' : report.configErrors.length ? '規範設定有錯誤，未執行檢查' : '規範檢查未通過'}，
-      檢查 {report.summary.files} 個檔案，{report.summary.failed} 項未通過、{report.summary.excepted} 項已核准例外</p>
+      檢查 {report.summary.files} 個檔案，{report.summary.failed} 項未通過、{report.summary.excepted} 項已核准例外{report.summary.warnings ? `、${report.summary.warnings} 項警告（不影響結果）` : ''}</p>
     {report.configErrors.length > 0 && <ul aria-label="規範設定錯誤">{report.configErrors.map(error => <li key={error.path + error.message}><code>{error.path}</code> {error.message}</li>)}</ul>}
     {!report.configErrors.length && <ul aria-label="各規則檢查結果">{visibleRules({ rules: Object.keys(ruleLabels) as RuleId[], inactiveRules: report.inactiveRules ?? [] }).map(rule =>
-      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : ruleSkipped({ rule, skippedRules: report.skippedRules ?? [] }) ? '未執行（見補充說明）' : '通過'}</li>)}
+      <li key={rule}>{ruleLabels[rule]}，{failed[rule] ? `未通過（${failed[rule]} 項）` : ruleSkipped({ rule, skippedRules: report.skippedRules ?? [] }) ? '未執行（見補充說明）' : warnings[rule] ? `通過，有 ${warnings[rule]} 項警告` : '通過'}</li>)}
     </ul>}
     {excepted > 0 && <p>已核准的例外 {excepted} 項，不計入未通過。</p>}
     {shown.length > 0 && <ul aria-label="問題清單">{shown.map((entry, index) => <li key={index}>
-      <code>{entry.path}{entry.line ? `:${entry.line}` : ''}</code> {ruleLabels[entry.rule] ?? entry.rule}：{entry.message}
+      <code>{entry.path}{entry.line ? `:${entry.line}` : ''}</code> {ruleLabels[entry.rule] ?? entry.rule}{entry.severity === 'warning' && !entry.exception ? '（警告）' : ''}：{entry.message}
       {entry.exception && <>（核准例外，{entry.exception.approvedBy}，{entry.exception.reason}）</>}
     </li>)}</ul>}
     {report.findings.length > shown.length && <p>顯示前 {shown.length} 項，共 {report.findings.length} 項</p>}

@@ -9,6 +9,7 @@ export interface Finding {
   /** 給 AI 與開發者看的修正說明。 */ message: string;
   /** 依賴邊界問題的來源分層，方便判斷是哪條限制。 */ layer?: string;
   /** 對應的核准例外。 */ exception?: { reason: string; approvedBy: string };
+  /** warning 代表只提醒、不影響結束碼（例如單檔超過行數上限）；省略代表未通過。 */ severity?: 'warning';
 }
 
 /** 無法檢查的檔案，列出原因但不算失敗。 */

@@ -54,15 +54,17 @@ export function buildParams({ params, fields }: { params: Record<string, RecipeP
   return result;
 }
 
-/** 統計驗收問題：已核准例外另計，不算未通過。 @param findings 驗收報告的問題。 @returns 各規則未通過數與已核准例外數。 */
-export function countFindings(findings: CheckReport['findings']): { failed: Partial<Record<RuleId, number>>; excepted: number } {
+/** 統計驗收問題：已核准例外與警告（例如單檔超過行數上限）另計，不算未通過。 @param findings 驗收報告的問題。 @returns 各規則未通過數、各規則警告數與已核准例外數。 */
+export function countFindings(findings: CheckReport['findings']): { failed: Partial<Record<RuleId, number>>; warnings: Partial<Record<RuleId, number>>; excepted: number } {
   const failed: Partial<Record<RuleId, number>> = {};
+  const warnings: Partial<Record<RuleId, number>> = {};
   let excepted = 0;
   for (const finding of findings) {
     if (finding.exception) excepted += 1;
+    else if (finding.severity === 'warning') warnings[finding.rule] = (warnings[finding.rule] ?? 0) + 1;
     else failed[finding.rule] = (failed[finding.rule] ?? 0) + 1;
   }
-  return { failed, excepted };
+  return { failed, warnings, excepted };
 }
 
 /** 規則因缺少條件而沒有執行時（例如缺少 typescript 套件而略過重複 UI 檢查），studio 會在報告的 skippedRules 列出該規則；這種規則不能顯示成「通過」。 @param input 規則代號與報告的 skippedRules。 @returns 是否被略過。 */

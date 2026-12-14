@@ -51,7 +51,7 @@ export interface BlueprintCheck {
   /** 未通過時的說明。 */ detail: string;
 }
 /** studio 規則代號，與 packages/studio-kit 的 RuleId 一致。 */
-export type RuleId = 'lock' | 'sync' | 'required' | 'naming' | 'headers' | 'content' | 'boundaries' | 'fixed' | 'tsx-duplicate-ui' | 'vue-duplicate-ui';
+export type RuleId = 'lock' | 'sync' | 'required' | 'naming' | 'headers' | 'content' | 'boundaries' | 'fixed' | 'tsx-duplicate-ui' | 'vue-duplicate-ui' | 'block-comments' | 'ddl' | 'file-length';
 /** 規範或範本設定的錯誤位置與說明。 */
 export interface ConfigIssue {
   /** 出錯的檔案或欄位路徑。 */ path: string;
@@ -62,14 +62,14 @@ export interface CheckReport {
   /** 沒有未通過項目且規範設定正確時為 true。 */ ok: boolean;
   /** 規範或 lock 的設定錯誤；非空時不會執行檢查。 */ configErrors: ConfigIssue[];
   /** 規範問題，含已核准的例外。 */
-  findings: Array<{ rule: RuleId; path: string; line?: number; message: string; exception?: { reason: string; approvedBy: string } }>;
+  findings: Array<{ rule: RuleId; path: string; line?: number; message: string; exception?: { reason: string; approvedBy: string }; /** warning 只提醒、不算未通過（例如單檔超過行數上限）。 */ severity?: 'warning' }>;
   /** 無法檢查的檔案及原因，不算失敗。 */ skipped: Array<{ path: string; reason: string }>;
   /** 已無對應問題而應移除的例外。 */ staleExceptions: Array<{ rule: RuleId; path: string }>;
   /** 補充說明，例如略過了哪項檢查。 */ notes: string[];
   /** 因缺少條件而沒有執行的規則；顯示「未執行」，不能當成通過。 */ skippedRules: RuleId[];
   /** 規範沒有設定、本來就不適用的選配規則；畫面不列出。舊版 studio 的報告沒有此欄位。 */ inactiveRules?: RuleId[];
-  /** 統計數字：檢查檔案數、未通過、已核准例外、略過及未支援依賴檢查的數量。 */
-  summary: { files: number; failed: number; excepted: number; skipped: number; unsupportedImports: number };
+  /** 統計數字：檢查檔案數、未通過、已核准例外、警告（舊版 studio 沒有此欄位）、略過及未支援依賴檢查的數量。 */
+  summary: { files: number; failed: number; excepted: number; warnings?: number; skipped: number; unsupportedImports: number };
 }
 /** 功能範本的單一參數宣告，由專案的 .studio 定義。 */
 export interface RecipeParam {

@@ -9,7 +9,7 @@ export const visibleDotfiles=new Set(['.gitignore','.dockerignore','.npmrc','.nv
 /** 範本連接一律不參考的建置產物、相依套件與秘密。 */
 export const defaultExcludes=['node_modules/**','**/node_modules/**','.git/**','**/dist/**','**/.astro/**','.runtime/**','**/.env','**/.env.local'];
 /** 判斷名稱在列表時是否可見。 @param name 檔名。 @returns 是否顯示。 */
-function visible(name){return !name.startsWith('.')||visibleDotfiles.has(name);}
+function visible(name){return !name.startsWith('.')||visibleDotfiles.has(name)||/^\.env(?:\.[a-z0-9-]+)*\.example$/i.test(name);}
 /** 將簡化 glob 轉為正規式；`**` 可跨層，`*` 與 `?` 不跨越 `/`。 @param pattern 相對路徑樣式。 @returns 完整比對的正規式。 */
 export function globToRegExp(pattern){
   const body=pattern.replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*\*\//g,'\u0000').replace(/\*\*/g,'\u0001').replace(/\*/g,'[^/]*').replace(/\?/g,'[^/]').replace(/\u0000/g,'(?:.*/)?').replace(/\u0001/g,'.*');
