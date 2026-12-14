@@ -206,7 +206,7 @@ docker compose up -d --build
 1. 準備範本資料夾，根目錄必須有 `AGENTS.md`（給 AI 與開發者的開發規範）。沒有 `AGENTS.md` 的資料夾不能存成範本。
 2. 在「專案範本」頁新增範本，可設定排除樣式，每行一個，例如 `apps/api/src/legacy*`、`docs/**`（`**` 可跨層，`*` 不跨層）。`node_modules`、`.git`、`dist`、`.astro`、`.runtime`、`.env`、`.env.local` 一律排除，被排除的檔案 AI 無法列出或讀取。
 3. 在新聊天畫面點「從『範本名稱』建立新專案」，先在對話框勾選這個專案需要的能力（見下方「能力勾選」）。可在「專案存放位置」選擇上層資料夾與資料夾名稱（選填，名稱預設沿用專案代號），按「建立專案聊天」時會先確認位置存在且資料夾尚未存在。專案仍在工作區的隱藏目錄內開發與驗證（沙盒才能安裝套件並執行建置與測試），完成後按「匯出專案」時預填這個位置，不會自動寫入主機。聊天會以唯讀方式連接範本；Codex 會先讀 `AGENTS.md` 與整棵結構（`local_files` 的 `tree`，最多 6 層、2000 筆），向你確認需求並提出資料夾樹，你同意後才在工作區的 `project/` 建立專案，並寫入 `project/AGENTS.md`。
-4. 完成後按右上角「匯出專案」，選擇位置並輸入新資料夾名稱（小寫英數、點、底線、連字號）。只會建立全新資料夾，已存在就拒絕，不覆寫任何檔案；`node_modules`、`dist`、`.git`、`.env`（`.env.example` 除外）與 symlink 不會匯出。單一專案上限 5000 個檔案、200 MB。
+4. 完成後按右上角「匯出專案」，選擇位置並輸入新資料夾名稱（小寫英數、點、底線、連字號）。只會建立全新資料夾，已存在就拒絕，不覆寫任何檔案；`node_modules`、`dist`、`.git`、`.env` 與 `.env.*` 環境變數檔（`.env.example`、`.env.development-api.local.example` 等 `.example` 範本除外）與 symlink 不會匯出。單一專案上限 5000 個檔案、200 MB。
 
 - 範本設定保存在資料庫 `templates` 資料表（migration `005_templates`）；範本內容仍在你的主機資料夾，修改範本後新建立的聊天就會讀到新版。
 - 模型工具只能讀取範本與在工作區建立檔案；寫入主機只發生在你按下「匯出專案」時。
@@ -225,7 +225,17 @@ docker compose up -d --build
 - 「專案範本」頁可為每個範本設定各項能力是必要、預設啟用、選配或不提供。設定變更會產生新的設定版本；已建立的聊天保留建立當時的快照（能力目錄版本、範本設定版本與能力代號），存於 `sessions.selection`（migration `006_template_capabilities`）。
 - 畫面只負責操作體驗；建立聊天時伺服器會重新解析相依與互斥，不合法的組合回應 400。
 - 勾選結果會連同規範條文與驗證項目注入開發者指示，並要求 Codex 把範本名稱、版本與能力代號寫進新專案的 `AGENTS.md`。
-- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起，帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；受控附件僅有規範，分段上傳、站內通知、公開網站、多站單一入口與離線交付仍在規劃中。
+- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起（最新為 1.4.0），帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；受控附件僅有規範，分段上傳、站內通知、公開網站、多站單一入口與離線交付仍在規劃中。
+
+### 新專案統一規範
+
+能力目錄 1.5.0 與各藍圖新版（ASP.NET 系列 1.4.0、astro-nestjs 2.1.0）把下列規範寫進共同開發規範，讓用到同樣機制的新專案長得一樣。這些規範只套用到之後建立的專案，既有專案不會自動改變（需要時以「升級到藍圖新版」只更新規範層）。
+
+- **資料庫**：表名 snake_case 複數、欄位 snake_case 由 ORM 轉換；主鍵 bigint 自動遞增，網址需要不可猜的編號時另加 `uuid` 欄位；時間一律 UTC 的 `DATETIME(6)`；每張表都有 `created_at`、`updated_at`，業務表另加 `created_by`、`updated_by`；軟刪除只用 `deleted_at`（與 `deleted_by`），不用 `is_deleted`；每張表與每個欄位都有繁中 `COMMENT`；預設 MariaDB + EF Core。ASP.NET 藍圖由資料層自動寫入稽核欄位與軟刪除，並以測試檢查精度、必要欄位與註解。
+- **API**：錯誤一律 ProblemDetails 並帶固定的 `errorCode`（「資源.原因」snake_case，例如 `quote.not_found`），前端依代號處理；路由 `api/<複數>`、kebab-case、不加版本；列表以 `keyword`、`page`、`pageSize`（預設 20、上限 200）、`sort`、`desc` 查詢，回傳 `{ total, page, pageSize, items }`。
+- **檔案結構**：每個應用放 `apps/<應用>/`（媒體服務一律 `apps/media-server`），多站台放 `sites/<站台>/`；後端 `Modules/<功能>/`，Repository 與 Entity 放 `Data/`；前端頁面在 `pages/<功能>/`、頁面私有元件在 `_components/`、共用元件在 `app/components/`、API／型別／表格設定在 `shared/`；資料列表一律用藍圖提供的 `DataTable`（TanStack Table），頁面不可手寫表格。
+- **環境變數檔**：本機開發用 `.env.<模式>-<應用>.local`（例如 `.env.development-api.local`），部署用 `deploy/.env.<環境>`；真正的設定檔不進版控，另附同名加 `.example` 的範本。
+- **AI 規則文件**：`AGENTS.md` 是唯一來源，`studio sync` 產生的 `CLAUDE.md` 只有一行 `@AGENTS.md`。
 
 ### 架構藍圖與驗收
 
@@ -251,7 +261,7 @@ docker compose up -d --build
 
 規範與功能範本放在範本自己的 `.studio/` 資料夾，隨 `files` 一起發布：
 
-- `.studio/conventions.json`：分層（`layers`）、禁止的匯入關係（`boundaries`）、必要資料夾與檔案（`required`）、命名、檔頭與行內容規則（`naming`、`headers`、`content`）、需與鎖定版一致的檔案（`fixed`），以及重複 UI 檢查：`tsx-duplicate-ui`（React 的 `.tsx`，需要 `typescript`）與 `vue-duplicate-ui`（Vue 單檔元件的 `<template>`，內建解析，不需要任何套件）。
+- `.studio/conventions.json`：分層（`layers`）、禁止的匯入關係（`boundaries`）、必要資料夾與檔案（`required`）、命名、檔頭與行內容規則（`naming`、`headers`、`content`）、需與鎖定版一致的檔案（`fixed`），以及 `adapters` 設定的檢查：重複 UI 的 `tsx-duplicate-ui`（React 的 `.tsx`，需要 `typescript`）與 `vue-duplicate-ui`（Vue 單檔元件的 `<template>`，內建解析，不需要任何套件）、`block-comments`（`/* … */` 區塊註解內不可出現 `*/` 樣式）、`ddl`（migration 與 `.sql` 的建表與加欄位都要有註解）、`file-length`（單檔超過 `maxLines` 行，預設 1000，只提出警告）。
 - `.studio/recipes/<id>/`：功能範本。`recipe.json` 宣告參數、要新增的檔案（`*.tpl`）與要插入既有檔案標記處的程式碼，支援 `{{name.kebab}}`、`{{name.pascal}}` 等名稱變體，拒絕覆寫既有檔案。
 
 #### 試建、建案與驗收流程
@@ -312,5 +322,8 @@ runner 在容器內（沙盒外）執行 studio，而專案資料夾是 Codex �
 - `required.files` 只檢查 `conventions.json` 列出的檔案存在，比舊版「manifest 所有檔案都必須存在」窄。
 - 重複 UI 由 `tsx-duplicate-ui`（`.tsx`）與 `vue-duplicate-ui`（`.vue` 的 `<template>`）檢查，只看結構重複，門檻由 `minRepeats` 設定；規範沒有設定的那一種不會出現在驗收結果中。Vue 檢查不展開 `v-for`、`v-if` 與元件內容，`.astro` 檔不檢查。
 - C# 的依賴邊界依 `using` 判斷命名空間：以完整命名空間直接書寫型別（不寫 `using`）不會被抓到。
+- `ddl` 讀取 EF Core migration 的 `CreateTable`／`AddColumn`／`AlterColumn` 與 `.sql` 檔的 `CREATE TABLE`／`ALTER TABLE`，檢查表與欄位都有註解、名稱為 snake_case、新建的表有 `created_at` 與 `updated_at`、`_at`／`_until` 時間欄位為 `DATETIME(6)`，且不使用 `is_deleted`；以其他方式（例如程式組字串）執行的 DDL 不會被抓到。ASP.NET 藍圖另由 `DataModelConventionTests` 在 `dotnet test` 檢查實際模型。
+- `block-comments` 只看 `.ts`、`.tsx`、`.vue` 的 `/* … */` 內是否出現會提早結束註解的樣式（例如 `**/*.ts`）；字串內的 `/*` 可能誤判，請改用 `//` 註解。
+- `file-length` 是**警告**：不會讓驗收失敗或擋下提交，報告與網頁會以警告分開顯示。
 
 已發布藍圖保存在 API 的 `DATA_DIR/blueprints`，Docker 部署由 `api_data` volume 持久保存。備份時請一起保存 API volume 與資料庫。更新版本前需重建服務並重新啟動主機檔案服務，藍圖來源由主機檔案服務提供。
