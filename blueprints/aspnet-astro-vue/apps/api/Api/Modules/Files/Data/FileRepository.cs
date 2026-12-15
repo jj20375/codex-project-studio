@@ -42,7 +42,7 @@ public sealed class FileRepository(AppDbContext db) : IFileRepository
 
         if (query.Term is { } term)
         {
-            rows = rows.Where(row => row.File.OriginalName.Contains(term));
+            rows = rows.Where(row => row.File.OriginalName.ToLower().Contains(term));
         }
 
         return _sortColumns.Apply(rows, query).ToPageAsync(query, cancellationToken);

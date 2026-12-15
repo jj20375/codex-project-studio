@@ -22,7 +22,7 @@ public sealed class AuditLogRepository(AppDbContext db) : IAuditLogRepository
         var logs = db.AuditLogs.AsNoTracking();
         if (query.Term is { } term)
         {
-            logs = logs.Where(log => log.Action.Contains(term) || log.ActorName.Contains(term) || log.Summary.Contains(term));
+            logs = logs.Where(log => log.Action.ToLower().Contains(term) || log.ActorName.ToLower().Contains(term) || log.Summary.ToLower().Contains(term));
         }
 
         return await _sortColumns.Apply(logs, query).ThenByDescending(log => log.Id).ToPageAsync(query, cancellationToken);

@@ -33,8 +33,11 @@ public sealed class ListQuery
     /// <summary>是否由大到小排序；沒有指定 sort 時由列表的預設排序決定方向。</summary>
     public bool Desc { get; init; }
 
-    /// <summary>去除前後空白後的關鍵字；空白時為 null。</summary>
-    public string? Term => string.IsNullOrWhiteSpace(Keyword) ? null : Keyword.Trim();
+    /// <summary>
+    /// 去除前後空白並轉成小寫的關鍵字；空白時為 null。搜尋一律不分大小寫：Repository 把欄位也轉小寫再比對
+    /// （<c>column.ToLower().Contains(term)</c>），PostgreSQL 預設區分大小寫的比較才會與 MariaDB、SQL Server 結果一致。
+    /// </summary>
+    public string? Term => string.IsNullOrWhiteSpace(Keyword) ? null : Keyword.Trim().ToLowerInvariant();
 }
 
 /// <summary>

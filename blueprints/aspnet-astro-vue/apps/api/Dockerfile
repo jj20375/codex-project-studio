@@ -4,6 +4,8 @@ WORKDIR /src
 # .editorconfig 要一起複製：其中把 Migrations 標成產生的程式碼，少了它 Release 建置會把 migration 的分析警告當成錯誤
 COPY global.json Directory.Build.props .editorconfig ./
 COPY apps/api/Api/Api.csproj apps/api/Api/
+# 資料庫 provider 依 Dialects/ 內的實作決定（Api.csproj 的條件），還原套件前要先有這個資料夾
+COPY apps/api/Api/Infrastructure/Persistence/Dialects/ apps/api/Api/Infrastructure/Persistence/Dialects/
 RUN dotnet restore apps/api/Api/Api.csproj
 COPY apps/api/Api/ apps/api/Api/
 RUN dotnet publish apps/api/Api/Api.csproj -c Release -o /app --no-restore

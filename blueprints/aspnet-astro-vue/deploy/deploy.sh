@@ -14,7 +14,7 @@
 #   --migrate                  啟動前套用資料庫 migration（資料庫 schema 落後時腳本會要求加上）
 #   --bootstrap                全新資料庫：套用 migration 並以 BOOTSTRAP_ADMIN_EMAIL／PASSWORD 建立第一個管理員
 #   --restore-backup           啟動前先還原 backups/ 下最新一組備份（只在新機器首次移轉資料時用）
-#   --start-shared-db          主機上還沒有共用 MariaDB 時，用 deploy/shared-db/compose.yaml 啟動一個
+#   --start-shared-db          主機上還沒有共用資料庫時，用 deploy/shared-db/ 的 compose 檔啟動一個
 #
 # --migrate、--bootstrap 以一次性容器執行，執行完就結束，不會留在服務設定裡讓每次重啟都再跑一次。
 set -euo pipefail
@@ -60,7 +60,7 @@ if [[ -n "$environment" ]]; then
   profile_path="${repo_root}/deploy/.env.${environment}"
   if [[ ! -f "$profile_path" ]]; then
     [[ -f "${profile_path}.example" ]] || fail "找不到 deploy/.env.${environment}.example。"
-    # 本專案自己的密碼與金鑰（DB_PASSWORD、*_KEY、*_SECRET）直接產生隨機值；共用 MariaDB 的 root 密碼必須與主機上既有的一致，留給人填。
+    # 本專案自己的密碼與金鑰（DB_PASSWORD、*_KEY、*_SECRET）直接產生隨機值；共用資料庫的管理者密碼必須與主機上既有的一致，留給人填。
     while IFS= read -r line; do
       key="${line%%=*}"
       if [[ "$line" =~ ^[A-Z0-9_]+=change-me && "$key" != DB_ROOT_PASSWORD && "$key" =~ (PASSWORD|SECRET|_KEY)$ ]]; then
@@ -73,7 +73,7 @@ if [[ -n "$environment" ]]; then
     chmod 600 "$profile_path"
     echo "[OK] 已建立 deploy/.env.${environment}，本專案的密碼與金鑰已自動產生隨機值。"
     if uses_db; then
-      echo "[中止] 請確認 DB_ROOT_PASSWORD（共用 MariaDB 的 root 密碼）、WEB_PORT 與其他設定，再重新執行同一個指令。"
+      echo "[中止] 請確認 DB_ROOT_PASSWORD（共用 $(db_label) 的管理者密碼）、WEB_PORT 與其他設定，再重新執行同一個指令。"
     else
       echo "[中止] 請確認 WEB_PORT 與其他設定，再重新執行同一個指令。"
     fi
@@ -110,13 +110,24 @@ if [[ -n "$placeholders" ]]; then
 fi
 
 if uses_db; then
-  for key in DB_PASSWORD DB_ROOT_PASSWORD SHARED_DB_CONTAINER SHARED_DB_NETWORK; do
+  for key in DB_PASSWORD DB_ROOT_PASSWORD; do
     [[ -n "$(envv "$key")" ]] || fail "deploy/.env.${environment} 缺少 ${key}。"
   done
   # 連線字串以 ; 分隔、compose 會展開 $，這些字元出現在密碼裡會在執行期才以難懂的方式失敗。
   for key in DB_PASSWORD DB_ROOT_PASSWORD; do
     [[ "$(envv "$key")" != *[\;\$\'\"\\\`]* ]] || fail "${key} 不可包含 ; \$ ' \" \\ \` 等字元（建議用 openssl rand -hex 24 產生）。"
   done
+  # SQL Server 的 sa 密碼須符合複雜度原則，否則容器啟動失敗或無法登入，錯誤訊息只出現在容器紀錄裡。
+  if [[ "$(db_engine)" == sqlserver ]]; then
+    root_password="$(envv DB_ROOT_PASSWORD)"
+    classes=0
+    [[ "$root_password" =~ [A-Z] ]] && classes=$((classes + 1))
+    [[ "$root_password" =~ [a-z] ]] && classes=$((classes + 1))
+    [[ "$root_password" =~ [0-9] ]] && classes=$((classes + 1))
+    [[ "$root_password" =~ [^A-Za-z0-9] ]] && classes=$((classes + 1))
+    [[ ${#root_password} -ge 8 && "$classes" -ge 3 ]] || [[ "$root_password" == change-me* ]] \
+      || fail "DB_ROOT_PASSWORD（SQL Server 的 sa 密碼）須至少 8 字，且包含大寫、小寫、數字、符號其中三種。"
+  fi
 fi
 
 # nginx 的 set_real_ip_from 只接受單一位址或 CIDR；格式錯誤時 web 起不來，只看得到健康檢查逾時。
@@ -185,7 +196,7 @@ if [[ "$image_error" -ne 0 ]]; then
   fail "映像不齊全。公開映像可用 docker pull 取得：$(conf_list BASE_IMAGES)"
 fi
 
-# ── 共用 MariaDB ─────────────────────────────────────────────
+# ── 共用資料庫 ───────────────────────────────────────────────
 db_is_new=false
 if uses_db; then
   ensure_args=()
@@ -202,7 +213,7 @@ if uses_db; then
   db_name="$(conf DB_NAME)"
   migrations_dir="$(conf MIGRATIONS_DIR)"
   history_table="$(conf MIGRATIONS_TABLE)"; history_table="${history_table:-__EFMigrationsHistory}"
-  has_history="$(db_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${db_name}' AND table_name = '${history_table}';")"
+  has_history="$(db_table_exists "$db_name" "$history_table")"
   if [[ -n "$migrations_dir" && "$has_history" == "0" ]]; then
     db_is_new=true
     info "${db_name} 是全新資料庫。"
@@ -211,7 +222,7 @@ if uses_db; then
     fi
   elif [[ -n "$migrations_dir" ]]; then
     latest_code="$(ls "${repo_root}/${migrations_dir}" 2>/dev/null | grep -E '^[0-9]{14}_.+\.cs$' | grep -v '\.Designer\.cs$' | sort | tail -1 | sed 's/\.cs$//' || true)"
-    latest_db="$(db_query "SELECT COALESCE(MAX(MigrationId), '') FROM \`${history_table}\`;" "$db_name")"
+    latest_db="$(db_latest_migration "$db_name" "$history_table")"
     info "資料庫 schema：${latest_db:-（無）}；程式：${latest_code:-（無）}"
     if [[ "$latest_db" < "$latest_code" && "$migrate" != true ]]; then
       fail "資料庫 schema 落後於這個版本的程式。請先 ./deploy/backup.sh，再加 --migrate 重新執行。"

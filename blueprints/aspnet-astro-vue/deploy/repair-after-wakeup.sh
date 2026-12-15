@@ -23,9 +23,9 @@ else
   docker run --rm --privileged alpine:3.20 hwclock -s >/dev/null 2>&1 || warn "無法校正 Docker VM 的時鐘，略過。"
 fi
 
-# 2. 共用 MariaDB 先起來，應用服務重啟後才連得到。
+# 2. 共用資料庫先起來，應用服務重啟後才連得到。
 if uses_db && ! db_running; then
-  docker start "$(db_container_name)" >/dev/null 2>&1 && info "已啟動共用 MariaDB $(db_container_name)。" || warn "共用 MariaDB $(db_container_name) 沒有在執行，請確認。"
+  docker start "$(db_container_name)" >/dev/null 2>&1 && info "已啟動共用 $(db_label) $(db_container_name)。" || warn "共用 $(db_label) $(db_container_name) 沒有在執行，請確認。"
 fi
 
 # 3. 重新啟動本專案的服務，重建網路監聽與資料庫連線池。

@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using MySqlConnector;
 using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 
@@ -37,7 +36,7 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
         var users = db.Users.AsNoTracking();
         if (query.Term is { } term)
         {
-            users = users.Where(user => user.Email.Contains(term) || user.DisplayName.Contains(term));
+            users = users.Where(user => user.Email.ToLower().Contains(term) || user.DisplayName.ToLower().Contains(term));
         }
 
         var page = await _sortColumns.Apply(users, query).ThenBy(user => user.Id).ToPageAsync(query, cancellationToken);
@@ -60,7 +59,7 @@ public sealed class UserRepository(AppDbContext db) : IUserRepository
             await db.SaveChangesAsync(cancellationToken);
             return true;
         }
-        catch (DbUpdateException error) when (error.InnerException is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry })
+        catch (DbUpdateException error) when (DatabaseDialects.IsUniqueViolation(error))
         {
             // Service 先查過但仍可能同時新增；交給唯一索引判定，並把失敗的實體移出追蹤
             db.Entry(user).State = EntityState.Detached;

@@ -79,8 +79,8 @@ export async function readBlueprintDraft(id: string): Promise<BlueprintRelease> 
   catch { throw new BadRequestException('architecture.blueprint.json 不是有效的 JSON'); }
   const manifest = parse({ schema: blueprintSchema, value });
   const modules = Object.entries(manifest.modules);
-  if (modules.some(([key]) => !catalog.some(item => item.id === key && ['modules', 'topology', 'delivery'].includes(item.group)))) {
-    throw new BadRequestException('藍圖模組須使用能力目錄中的模組、部署或交付代號');
+  if (modules.some(([key]) => !catalog.some(item => item.id === key && ['modules', 'database', 'topology', 'delivery'].includes(item.group)))) {
+    throw new BadRequestException('藍圖模組須使用能力目錄中的模組、資料庫、部署或交付代號');
   }
   const scopeProblem = blueprintScopeProblem(manifest);
   if (scopeProblem) throw new BadRequestException(scopeProblem);

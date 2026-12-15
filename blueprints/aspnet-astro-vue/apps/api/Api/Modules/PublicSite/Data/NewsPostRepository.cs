@@ -23,7 +23,7 @@ public sealed class NewsPostRepository(AppDbContext db) : INewsPostRepository
         var rows = db.Set<NewsPostEntity>().AsNoTracking();
         if (query.Term is { } term)
         {
-            rows = rows.Where(post => post.Title.Contains(term));
+            rows = rows.Where(post => post.Title.ToLower().Contains(term));
         }
 
         return _sortColumns.Apply(rows, query).ToPageAsync(query, cancellationToken);

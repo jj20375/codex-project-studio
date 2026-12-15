@@ -64,7 +64,7 @@ export function blueprintScopeProblem(manifest: BlueprintManifest): string | und
   const layers = manifest.layers ?? codeLayers;
   for (const id of manifest.baseline ?? []) {
     const item = catalog.find(row => row.id === id);
-    if (!item || !['modules', 'topology', 'delivery'].includes(item.group)) return `內建能力「${id}」須是能力目錄中的模組、部署或交付代號`;
+    if (!item || !['modules', 'database', 'topology', 'delivery'].includes(item.group)) return `內建能力「${id}」須是能力目錄中的模組、資料庫、部署或交付代號`;
     if (manifest.modules[id]) return `「${item.name}」已列為內建能力，不可再列為選配模組`;
   }
   for (const id of [...(manifest.baseline ?? []), ...Object.keys(manifest.modules)]) {

@@ -66,7 +66,9 @@ dc() {
   local -a files=(-f "${repo_root}/deploy/compose.yaml") envs=(--env-file "$conf_path")
   while IFS= read -r file; do files+=(-f "$file"); done < <(module_files .compose.yaml)
   while IFS= read -r file; do envs+=(--env-file "$file"); done < <(module_files .conf)
-  docker compose "${files[@]}" --project-directory "$repo_root" "${envs[@]}" --env-file "$env_path" "$@"
+  # 共用資料庫的名稱在 deploy/.env 可留空（用資料庫模組的預設名稱），以環境變數帶入；環境變數的優先順序高於 env-file。
+  SHARED_DB_CONTAINER="$(db_container_name)" SHARED_DB_NETWORK="$(db_network_name)" \
+    docker compose "${files[@]}" --project-directory "$repo_root" "${envs[@]}" --env-file "$env_path" "$@"
 }
 
 # 把各模組 .env.example 裡、環境設定檔還沒有的 key 補進去；本專案自己的密碼與金鑰（*PASSWORD、*SECRET、*_KEY 且值為 change-me）直接產生隨機值。
@@ -121,20 +123,215 @@ build_images() {
   done < <(app_images)
 }
 
-# 是否使用共用 MariaDB。
-uses_db() { [[ "$(conf DB_ENGINE)" == "mariadb" ]]; }
+# ── 共用資料庫 ───────────────────────────────────────────────
+# 資料庫種類 DB_ENGINE：mariadb、postgresql、sqlserver 或 none。建案時選的資料庫把它寫在 deploy/modules/db-*.conf
+# （連同預設的 container 與 network 名稱）；沒有資料庫模組的專案在 deploy.conf 設定。模組的值優先。
 
-# 共用 MariaDB 的 container 名稱與 network 名稱（deploy/.env 設定，預設 mariadb／mariadb-network）。
-db_container_name() { local name; name="$(envv SHARED_DB_CONTAINER)"; echo "${name:-mariadb}"; }
-db_network_name() { local name; name="$(envv SHARED_DB_NETWORK)"; echo "${name:-mariadb-network}"; }
+# 設定值：各模組 .conf 中最後一個非空的值，沒有時用 deploy.conf。用法：conf_value <KEY>
+conf_value() {
+  local key="$1" file value result
+  result="$(conf "$key")"
+  while IFS= read -r file; do
+    value="$(env_value "$key" "$file")"
+    [[ -n "$value" ]] && result="$value"
+  done < <(module_files .conf)
+  printf '%s' "$result"
+}
+
+db_engine() { local engine; engine="$(conf_value DB_ENGINE)"; echo "${engine:-none}"; }
+# 是否使用共用資料庫。
+uses_db() { case "$(db_engine)" in mariadb|postgresql|sqlserver) return 0 ;; *) return 1 ;; esac; }
+# 資料庫的顯示名稱，用在訊息。
+db_label() { case "$(db_engine)" in postgresql) echo "PostgreSQL" ;; sqlserver) echo "SQL Server" ;; *) echo "MariaDB" ;; esac; }
+
+# 共用資料庫的 container 名稱與 network 名稱：deploy/.env 有設定就用它，否則用資料庫模組的預設名稱。
+db_container_name() {
+  local name; name="$(envv SHARED_DB_CONTAINER)"; [[ -n "$name" ]] || name="$(conf_value SHARED_DB_DEFAULT_CONTAINER)"
+  echo "${name:-mariadb}"
+}
+db_network_name() {
+  local name; name="$(envv SHARED_DB_NETWORK)"; [[ -n "$name" ]] || name="$(conf_value SHARED_DB_DEFAULT_NETWORK)"
+  echo "${name:-mariadb-network}"
+}
 db_running() { docker ps --format '{{.Names}}' | grep -qx "$(db_container_name)"; }
 
-# 以 root 在共用 MariaDB 執行指令：db_exec <指令...>。
-# 密碼以「-e MYSQL_PWD」不帶值的形式從環境變數傳入，不出現在主機的處理程序參數裡。
+# 以管理者帳號（MariaDB root、PostgreSQL postgres、SQL Server sa）在共用資料庫執行指令：db_exec <指令...>。
+# 密碼以「-e 變數名」不帶值的形式從環境變數傳入，不出現在主機的處理程序參數裡。
 db_exec() {
-  MYSQL_PWD="$(envv DB_ROOT_PASSWORD)" docker exec -i -e MYSQL_PWD "$(db_container_name)" "$@"
+  local password; password="$(envv DB_ROOT_PASSWORD)"
+  case "$(db_engine)" in
+    postgresql) PGPASSWORD="$password" docker exec -i -e PGPASSWORD "$(db_container_name)" "$@" ;;
+    sqlserver) SQLCMDPASSWORD="$password" docker exec -i -e SQLCMDPASSWORD "$(db_container_name)" "$@" ;;
+    *) MYSQL_PWD="$password" docker exec -i -e MYSQL_PWD "$(db_container_name)" "$@" ;;
+  esac
 }
-db_query() { db_exec mariadb -uroot -N -B -e "$1" "${2:-}"; }
+
+# SQL Server 容器內的 sqlcmd（mssql-tools18；-C 信任容器的自簽憑證，-b 讓錯誤回傳非 0）。
+sqlcmd_path=/opt/mssql-tools18/bin/sqlcmd
+
+# 執行一句查詢並輸出結果（不含欄名，每列一行）：db_query <SQL> [資料庫]。
+db_query() {
+  case "$(db_engine)" in
+    postgresql) db_exec psql -U postgres -X -tA -v ON_ERROR_STOP=1 -d "${2:-postgres}" -c "$1" ;;
+    sqlserver) db_exec "$sqlcmd_path" -C -b -S localhost -U sa -d "${2:-master}" -h -1 -W -Q "SET NOCOUNT ON; $1" | tr -d '\r' ;;
+    *) db_exec mariadb -uroot -N -B -e "$1" ${2:+"$2"} ;;
+  esac
+}
+
+# 從標準輸入執行一段 SQL：db_script [資料庫]。
+db_script() {
+  case "$(db_engine)" in
+    postgresql) db_exec psql -U postgres -X -q -v ON_ERROR_STOP=1 -d "${1:-postgres}" ;;
+    sqlserver) db_exec "$sqlcmd_path" -C -b -S localhost -U sa -d "${1:-master}" ;;
+    *) db_exec mariadb -uroot ${1:+"$1"} ;;
+  esac
+}
+
+# 資料庫是否存在：輸出 1 或 0；無法以管理者登入時回傳非 0。用法：db_exists <資料庫>
+db_exists() {
+  case "$(db_engine)" in
+    postgresql) db_query "SELECT COUNT(*) FROM pg_database WHERE datname = '$1';" ;;
+    sqlserver) db_query "SELECT COUNT(*) FROM sys.databases WHERE name = N'$1';" ;;
+    *) db_query "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '$1';" ;;
+  esac
+}
+
+# 資料表是否存在（EF Core 的 migration 紀錄表）：輸出 1 或 0。用法：db_table_exists <資料庫> <資料表>
+db_table_exists() {
+  case "$(db_engine)" in
+    postgresql) db_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '$2';" "$1" ;;
+    sqlserver) db_query "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = N'$2';" "$1" ;;
+    *) db_query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$1' AND table_name = '$2';" ;;
+  esac
+}
+
+# 資料庫中最新的 migration 代號；沒有時輸出空字串。用法：db_latest_migration <資料庫> <紀錄表>
+db_latest_migration() {
+  case "$(db_engine)" in
+    postgresql) db_query "SELECT COALESCE(MAX(\"MigrationId\"), '') FROM \"$2\";" "$1" ;;
+    sqlserver) db_query "SELECT COALESCE(MAX(MigrationId), '') FROM [$2];" "$1" ;;
+    *) db_query "SELECT COALESCE(MAX(MigrationId), '') FROM \`$2\`;" "$1" ;;
+  esac
+}
+
+# 建立本專案的資料庫與帳號（可重複執行），每次都把帳號密碼重設為 DB_PASSWORD，並確保帳號擁有這個資料庫的全部權限。
+# 名稱已由呼叫端檢查為 snake_case；密碼以 SQL 字串傳入，deploy.sh 已擋下含引號與反斜線的密碼。用法：db_ensure_project <資料庫> <帳號> <密碼>
+db_ensure_project() {
+  local name="$1" user="$2" password="$3"
+  case "$(db_engine)" in
+    postgresql)
+      db_script <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${user}') THEN CREATE ROLE "${user}" LOGIN PASSWORD '${password}';
+  ELSE ALTER ROLE "${user}" WITH LOGIN PASSWORD '${password}'; END IF;
+END \$\$;
+SELECT 'CREATE DATABASE "${name}" OWNER "${user}" ENCODING ''UTF8'' TEMPLATE template0'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${name}')\gexec
+ALTER DATABASE "${name}" OWNER TO "${user}";
+REVOKE ALL ON DATABASE "${name}" FROM PUBLIC;
+SQL
+      ;;
+    sqlserver)
+      # 登入帳號關閉密碼原則檢查：DB_PASSWORD 由部署腳本產生的十六進位亂數不一定含大寫與符號；sa 密碼仍須符合複雜度。
+      db_script <<SQL
+IF DB_ID(N'${name}') IS NULL CREATE DATABASE [${name}] COLLATE Chinese_Taiwan_Stroke_100_CI_AS;
+GO
+IF SUSER_ID(N'${user}') IS NULL CREATE LOGIN [${user}] WITH PASSWORD = N'${password}', CHECK_POLICY = OFF, DEFAULT_DATABASE = [${name}];
+ELSE ALTER LOGIN [${user}] WITH PASSWORD = N'${password}', CHECK_POLICY = OFF;
+GO
+USE [${name}];
+IF USER_ID(N'${user}') IS NULL CREATE USER [${user}] FOR LOGIN [${user}];
+ELSE ALTER USER [${user}] WITH LOGIN = [${user}];
+ALTER ROLE db_owner ADD MEMBER [${user}];
+GO
+SQL
+      ;;
+    *)
+      db_script <<SQL
+CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '${user}'@'%' IDENTIFIED BY '${password}';
+ALTER USER '${user}'@'%' IDENTIFIED BY '${password}';
+GRANT ALL PRIVILEGES ON \`${name}\`.* TO '${user}'@'%';
+FLUSH PRIVILEGES;
+SQL
+      ;;
+  esac
+}
+
+# 備份檔所在的資料夾名稱與副檔名：MariaDB、PostgreSQL 為 SQL 文字（.sql.gz），SQL Server 為 BACKUP DATABASE 的 .bak.gz。
+db_backup_dir() { db_engine; }
+db_backup_suffix() { [[ "$(db_engine)" == sqlserver ]] && echo ".bak.gz" || echo ".sql.gz"; }
+
+# 匯出資料庫並以 gzip 寫到標準輸出：db_dump <資料庫>
+# 不帶 CREATE DATABASE 與帳號授權：還原時由指令指定目標資料庫，可還原到不同名稱或環境。
+db_dump() {
+  local name="$1" inside
+  case "$(db_engine)" in
+    postgresql) db_exec pg_dump -U postgres --no-owner --no-privileges "$name" | gzip -c ;;
+    sqlserver)
+      # BACKUP DATABASE 只能寫到容器內的檔案：寫完以 docker cp 取出後刪除，COPY_ONLY 不影響主機既有的備份鏈。
+      inside="/var/opt/mssql/backup/${name}_$$.bak"
+      docker exec "$(db_container_name)" mkdir -p /var/opt/mssql/backup || return 1
+      db_query "BACKUP DATABASE [${name}] TO DISK = N'${inside}' WITH COPY_ONLY, INIT, FORMAT;" >/dev/null || return 1
+      docker cp "$(db_container_name):${inside}" - | tar -xOf - | gzip -c
+      local status=$?
+      docker exec "$(db_container_name)" rm -f "$inside"
+      return "$status"
+      ;;
+    *) db_exec mariadb-dump -uroot --single-transaction --routines --triggers "$name" | gzip -c ;;
+  esac
+}
+
+# 以備份檔重建資料庫（先刪除再建立），再把擁有權或權限交給本專案帳號：db_restore <備份檔> <資料庫> <帳號>
+db_restore() {
+  local file="$1" name="$2" user="$3" reader=cat inside
+  [[ "$file" == *.gz ]] && reader="gzip -dc"
+  case "$(db_engine)" in
+    postgresql)
+      db_query "DROP DATABASE IF EXISTS \"${name}\" WITH (FORCE);" >/dev/null || return 1
+      db_query "CREATE DATABASE \"${name}\" OWNER \"${user}\" ENCODING 'UTF8' TEMPLATE template0;" >/dev/null || return 1
+      # 以本專案帳號匯入，資料表的擁有者就是它；dump 以 --no-owner 產生，不會改回其他帳號。
+      $reader "$file" | PGPASSWORD="$(envv DB_PASSWORD)" docker exec -i -e PGPASSWORD "$(db_container_name)" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$user" -d "$name" >/dev/null
+      ;;
+    sqlserver)
+      inside="/var/opt/mssql/backup/restore_$$.bak"
+      docker exec "$(db_container_name)" mkdir -p /var/opt/mssql/backup || return 1
+      $reader "$file" | docker exec -i "$(db_container_name)" sh -c "cat > '${inside}'" || return 1
+      # 備份內的邏輯檔名可能來自別台主機，依 FILELISTONLY 的結果搬到這台的預設資料夾。
+      local moves logical type
+      moves=""
+      while IFS='|' read -r logical type; do
+        [[ -z "$logical" ]] && continue
+        if [[ "$type" == "L" ]]; then moves="${moves}, MOVE N'${logical}' TO N'/var/opt/mssql/data/${name}_log.ldf'"
+        else moves="${moves}, MOVE N'${logical}' TO N'/var/opt/mssql/data/${name}.mdf'"; fi
+      done < <(db_exec "$sqlcmd_path" -C -b -S localhost -U sa -h -1 -W -s '|' -Q "SET NOCOUNT ON; RESTORE FILELISTONLY FROM DISK = N'${inside}';" | tr -d '\r' | cut -d'|' -f1,3)
+      db_script <<SQL
+IF DB_ID(N'${name}') IS NOT NULL ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+GO
+RESTORE DATABASE [${name}] FROM DISK = N'${inside}' WITH REPLACE${moves};
+GO
+ALTER DATABASE [${name}] SET MULTI_USER;
+GO
+SQL
+      local status=$?
+      docker exec "$(db_container_name)" rm -f "$inside"
+      [[ "$status" == 0 ]] || return "$status"
+      # 資料庫使用者以 SID 對應登入帳號；從別台主機搬來的備份 SID 不同，重新對應到這台的登入帳號。
+      db_script "$name" <<SQL
+IF USER_ID(N'${user}') IS NULL CREATE USER [${user}] FOR LOGIN [${user}];
+ELSE ALTER USER [${user}] WITH LOGIN = [${user}];
+ALTER ROLE db_owner ADD MEMBER [${user}];
+GO
+SQL
+      ;;
+    *)
+      db_exec mariadb -uroot -e "DROP DATABASE IF EXISTS \`${name}\`; CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" || return 1
+      $reader "$file" | db_exec mariadb -uroot "$name" || return 1
+      # 授權不在 dump 裡；從別台機器搬來的備份，這台的帳號未必有這個庫的權限，一律補授權。
+      db_exec mariadb -uroot -e "GRANT ALL PRIVILEGES ON \`${name}\`.* TO '${user}'@'%'; FLUSH PRIVILEGES;"
+      ;;
+  esac
+}
 
 # 本專案 compose volume 的實際名稱（compose 會加上專案名稱前綴）。用法：volume_name <compose 內的 volume 名稱>
 volume_name() { echo "$(conf PROJECT)_$1"; }

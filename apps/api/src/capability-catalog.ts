@@ -1,9 +1,9 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.8.0';
-/** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
-export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
+export const catalogVersion = '1.9.0';
+/** 畫面分組：共同規範、產品模組、資料庫、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
+export type CapabilityGroup = 'rules' | 'modules' | 'database' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
 export type CapabilityLevel = 'required' | 'default' | 'optional' | 'off';
 /** 實際交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。只有 ready 代表已有通過驗證的可執行模組。 */
@@ -22,13 +22,14 @@ export interface Capability {
   /** 一句話說明用途，顯示在勾選項目下方。 */ summary: string;
   /** 必須同時啟用的能力代號；勾選時自動連帶加入。 */ requires: string[];
   /** 不可同時啟用的能力代號；建立前必須由使用者解決。 */ conflicts: string[];
+  /** 單選群組代號（例如 database）：同一群組恰好啟用一項，畫面以單選呈現；使用者都沒選時自動採用群組中 level 為 default 的項目。 */ choice?: string;
   /** 注入開發者指示的規範條文，建立專案時必須遵守。 */ rules: string[];
   /** 交付時要回報結果的驗證項目。 */ verification: string[];
   /** 只適用於某一層；範本缺少這一層時不提供這項能力。省略代表兩層都適用。 */ appliesTo?: CodeLayer;
   /** 這項能力的標準資料表；勾選後寫進專案規範，所有專案同一能力使用相同的表名、欄位名、型別與可否為空。 */ dataModel?: DataTable[];
 }
 
-/** 與程式語言無關的欄位型別：bigint／int 整數、string 字串、bool 布林、datetime 時間點（一律 DATETIME(6)、UTC）、date 日期、time 時刻、decimal 金額或比率、uuid 全域識別碼、json 以字串保存的 JSON。 */
+/** 與程式語言無關的欄位型別：bigint／int 整數、string 字串、bool 布林、datetime 時間點（6 位小數、存 UTC：MariaDB DATETIME(6)、PostgreSQL timestamptz(6)、SQL Server datetime2(6)）、date 日期、time 時刻、decimal 金額或比率、uuid 全域識別碼、json 以字串保存的 JSON。 */
 export type DataColumnType = 'bigint' | 'int' | 'string' | 'bool' | 'datetime' | 'date' | 'time' | 'decimal' | 'uuid' | 'json';
 /** 標準資料表的一個欄位。 */
 export interface DataColumn {
@@ -67,12 +68,12 @@ const idColumn: DataColumn = { name: 'id', type: 'bigint', comment: '識別碼' 
 const dataNamingRules = [
   '資料表名稱用 snake_case 複數（例如 users、audit_logs），欄位名稱用 snake_case；程式內的類別與屬性仍依語言慣例命名，由 ORM 或對應設定統一轉成 snake_case，不逐欄手寫欄位名稱。',
   '主鍵為 id（bigint 自動遞增）；外鍵為「單數表名_id」（例如 user_id、department_id）。網址需要不可猜的編號時（公開連結、分享頁），另加 uuid 欄位（例如 public_id，唯一索引）放在網址，不以 id 對外；內部關聯仍用 id。',
-  '時間點欄位以 _at 結尾、截止時間可用 _until 結尾（例如 created_at、revoked_at、locked_until），型別一律 DATETIME(6) 並存 UTC，顯示時才轉成使用者時區；日期以 _date 結尾；布林以 is_、has_ 或 can_ 開頭；代號以 _code 結尾；JSON 內容以 _json 結尾；金額與比率用 decimal。',
-  '每張資料表都有 created_at 與 updated_at（DATETIME(6)、UTC，新增時兩者相同）；業務表（使用者在畫面上建立或維護的資料）另加 created_by 與 updated_by（操作者帳號，系統自動執行時為空）。這些欄位由資料層在儲存時統一寫入，不在各 Service 手動設定。',
+  '時間點欄位以 _at 結尾、截止時間可用 _until 結尾（例如 created_at、revoked_at、locked_until），型別一律是 6 位小數、存 UTC 的時間型別（MariaDB DATETIME(6)、PostgreSQL timestamptz(6)、SQL Server datetime2(6)），顯示時才轉成使用者時區；日期以 _date 結尾；布林以 is_、has_ 或 can_ 開頭；代號以 _code 結尾；JSON 內容以 _json 結尾；金額與比率用 decimal。',
+  '每張資料表都有 created_at 與 updated_at（6 位小數的 UTC 時間，新增時兩者相同）；業務表（使用者在畫面上建立或維護的資料）另加 created_by 與 updated_by（操作者帳號，系統自動執行時為空）。這些欄位由資料層在儲存時統一寫入，不在各 Service 手動設定。',
   '需要保留刪除紀錄時一律用 deleted_at 軟刪除（NULL 代表未刪除），需要記錄操作者時加 deleted_by；不使用 is_deleted 等布林旗標。查詢預設排除已刪除資料，唯一鍵要考慮已刪除的資料是否仍佔用。',
   '狀態與列舉存英文小寫 snake_case 字串（例如 open、department_tree），不存數字，也不存程式列舉的原名大小寫。',
-  '每張資料表與每個欄位都要有繁體中文的資料庫註解（COMMENT），說明業務意義、單位與可為空的條件；新增的 migration 或 SQL 由規範檢查自動確認。',
-  '預設資料庫為 MariaDB、資料存取用 EF Core；要改用其他資料庫或存取方式（例如 PostgreSQL、Dapper）時，先向使用者確認並寫進 AGENTS.md。',
+  '每張資料表與每個欄位都要有繁體中文的資料庫註解，說明業務意義、單位與可為空的條件：MariaDB 為 COMMENT，PostgreSQL 為 COMMENT ON TABLE／COLUMN，SQL Server 為 sp_addextendedproperty 的 MS_Description；EF Core 一律寫 HasComment，由 migration 產生對應語法。新增的 migration 或 SQL 由規範檢查自動確認。',
+  '資料庫種類在建案時選定（MariaDB、PostgreSQL 或 SQL Server，未選時為 MariaDB），資料存取用 EF Core（Node 範本為其既有的 ORM）。程式不依賴某一種資料庫的專屬語法或函式，確實需要時集中在資料層的資料庫設定（例如 ASP.NET 範本的 IDatabaseDialect）；建案後要換資料庫或改用其他存取方式（例如 Dapper）時，先向使用者確認並寫進 AGENTS.md。',
   '權限代號格式為「資源.操作」：資源用單數 snake_case，操作用 read、create、update、delete 或具名的子功能（例如 user.read、table_session.update）；資料範圍的值固定為 own、department、department_tree、tenant。',
   '勾選的能力附有「標準資料表」時，必須使用規格中的表名、欄位名、型別與可否為空，同一能力的資料表一起建立；可以增加欄位，但不可改名、刪除或改變語意。規格沒有涵蓋的新資料表同樣遵守上述命名。',
 ];
@@ -325,11 +326,33 @@ export const catalog: Capability[] = [
         { name: 'deleted_by', type: 'bigint', nullable: true, comment: '刪除者帳號；未刪除為空' },
       ] },
     ] },
-  { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '一支部署指令、三個環境；web（nginx）提供前端並以同源 /api 轉給 API，資料庫用主機上的共用 MariaDB。', requires: [], conflicts: ['topology-multisite'],
+  { id: 'db-mariadb', name: 'MariaDB', group: 'database', level: 'default', status: 'rules_ready', summary: '預設資料庫：主機上的共用 MariaDB 11.4，EF Core 使用 Pomelo provider。', appliesTo: 'backend', choice: 'database', requires: [], conflicts: ['db-postgresql', 'db-sqlserver'],
+    rules: [
+      '資料庫為 MariaDB 11.4（EF Core 使用 Pomelo provider）：時間點欄位 DATETIME(6) 存 UTC，資料表與欄位註解以 COMMENT 寫入，字元集 utf8mb4（utf8mb4_unicode_ci，字串比較不分大小寫）。',
+      '部署使用主機上的共用 MariaDB（deploy/modules/db-mariadb.conf 的 DB_ENGINE=mariadb，預設 container mariadb、network mariadb-network），每個專案自己的資料庫與帳號；備份為 mariadb-dump 的 .sql.gz。',
+    ],
+    verification: ['資料庫實作測試（DatabaseDialectTests）通過：時間型別、註解與識別字長度符合 MariaDB', 'Docker 部署後 migration、登入正常；backup.sh 產生 backups/mariadb/*.sql.gz 並能以 restore.sh 還原'] },
+  { id: 'db-postgresql', name: 'PostgreSQL', group: 'database', level: 'optional', status: 'rules_ready', summary: '主機上的共用 PostgreSQL 16，EF Core 使用 Npgsql provider；命名、註解與 UTC 規範與 MariaDB 相同。', appliesTo: 'backend', choice: 'database', requires: [], conflicts: ['db-mariadb', 'db-sqlserver'],
+    rules: [
+      '資料庫為 PostgreSQL 16（EF Core 使用 Npgsql provider）：時間點欄位 timestamp(6) with time zone（timestamptz），寫入的值一律為 UTC；資料表與欄位註解由 migration 產生 COMMENT ON。',
+      'PostgreSQL 的字串比較區分大小寫：關鍵字搜尋把欄位與關鍵字都轉小寫再比對（ListQuery.Term 已轉小寫，查詢寫 column.ToLower().Contains(term)）；要不分大小寫的唯一值（例如電子郵件）在寫入前統一轉小寫。',
+      '識別字（表名、欄位、索引、外鍵名稱）不超過 63 字元；不使用 PostgreSQL 專屬的型別與運算子（陣列、jsonb 運算子、序列函式），JSON 仍以字串保存。',
+      '部署使用主機上的共用 PostgreSQL（deploy/modules/db-postgresql.conf 的 DB_ENGINE=postgresql，預設 container postgres、network postgres-network），每個專案自己的資料庫與擁有者帳號；備份為 pg_dump 的 .sql.gz。',
+    ],
+    verification: ['資料庫實作測試（DatabaseDialectTests）通過：時間型別、註解與識別字長度符合 PostgreSQL', 'Docker 部署後 migration、登入與不分大小寫的搜尋正常；backup.sh 產生 backups/postgresql/*.sql.gz 並能以 restore.sh 還原'] },
+  { id: 'db-sqlserver', name: 'SQL Server', group: 'database', level: 'optional', status: 'rules_ready', summary: '主機上的共用 SQL Server 2022（linux/amd64），EF Core 使用 SqlServer provider；命名、註解與 UTC 規範與 MariaDB 相同。', appliesTo: 'backend', choice: 'database', requires: [], conflicts: ['db-mariadb', 'db-postgresql'],
+    rules: [
+      '資料庫為 SQL Server 2022（EF Core 使用 SqlServer provider）：時間點欄位 datetime2(6) 存 UTC，字串為 nvarchar；資料表與欄位註解由 migration 以 sp_addextendedproperty（MS_Description）寫入。',
+      '有索引或唯一鍵的字串欄位必須設定最大長度（SQL Server 不能替 nvarchar(max) 建索引）；外鍵不可形成多條串聯刪除路徑（multiple cascade paths），遇到時改為 Restrict 並由 Service 處理刪除順序。',
+      '共用 SQL Server 只有 linux/amd64 映像：部署主機須為 x86_64，Apple Silicon 開發機以 Docker 的 Rosetta 模擬執行；sa 密碼須符合 SQL Server 複雜度（8 字以上，大寫、小寫、數字、符號至少三種）。',
+      '部署使用主機上的共用 SQL Server（deploy/modules/db-sqlserver.conf 的 DB_ENGINE=sqlserver，預設 container sqlserver、network sqlserver-network），每個專案自己的資料庫與登入帳號；備份為 BACKUP DATABASE 的 .bak.gz。',
+    ],
+    verification: ['資料庫實作測試（DatabaseDialectTests）通過：時間型別、註解、識別字長度與有索引的字串長度符合 SQL Server', 'Docker 部署（amd64）後 migration、登入正常；backup.sh 產生 backups/sqlserver/*.bak.gz 並能以 restore.sh 還原'] },
+  { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '一支部署指令、三個環境；web（nginx）提供前端並以同源 /api 轉給 API，資料庫用主機上的共用資料庫（依建案時選的種類）。', requires: [], conflicts: ['topology-multisite'],
     rules: [
       '部署機制統一放 deploy/：deploy、dc、compose-lib、backup、restore、ensure-shared-db、repair-after-wakeup 各有 .sh 與 .ps1 兩版且參數相同，是藍圖固定檔；專案差異放 deploy/deploy.conf（不含秘密），環境差異放 deploy/.env.development|demo|production（不進版控，附 .example 範本）。一切操作經這些腳本，不直接下 docker compose。',
       '各應用以獨立 Dockerfile 分離建置與執行階段，容器以非 root 執行；瀏覽器經 web 容器的 nginx 以同源路徑呼叫 API，API 不對外開 port。前置代理只信任 TRUSTED_PROXY_CIDR 帶來的 X-Forwarded-For。',
-      '資料庫使用主機上的共用 MariaDB：ensure-shared-db 以 root 建立本專案自己的資料庫與帳號（名稱由專案代號展開），帳號只授權本專案的資料庫；不寫死其他專案的網路、port、container 或資料庫名稱。schema 變更以 --migrate 用一次性容器套用，全新資料庫用 --bootstrap 建立第一個管理員。',
+      '資料庫使用主機上的共用資料庫（MariaDB、PostgreSQL 或 SQL Server，由建案時選的資料庫決定）：ensure-shared-db 以管理者帳號建立本專案自己的資料庫與帳號（名稱由專案代號展開），帳號只授權本專案的資料庫；不寫死其他專案的網路、port、container 或資料庫名稱。schema 變更以 --migrate 用一次性容器套用，全新資料庫用 --bootstrap 建立第一個管理員。',
       '備份只處理本專案的資料庫與 deploy.conf 列出的 volume，還原前要求確認並在失敗時把服務啟動回來；新增服務、volume 或環境變數時同步更新 compose、三個環境範本與 DEPLOY-FLOW.md。',
     ],
     verification: ['deploy --environment=development 可建置、啟動並等到健康檢查回報資料庫正常', 'backup 產生備份，restore 還原後服務恢復', 'studio check 的部署檢查通過（腳本成對、範本沒有真正的秘密）'] },
@@ -409,6 +432,13 @@ export function resolveSelection({ selected, levels = {}, items }: { selected: s
       if (active.has(dependency)) continue;
       active.add(dependency); queue.push(dependency); added.push({ id: dependency, requiredBy: item.id });
     }
+  }
+  /** 單選群組（例如資料庫種類）都沒有選時，採用群組中預設啟用的項目，避免建出沒有資料庫的專案。 */
+  for (const group of new Set(offered.flatMap(item => item.choice ? [item.choice] : []))) {
+    const members = offered.filter(item => item.choice === group);
+    if (members.some(item => active.has(item.id))) continue;
+    const fallback = members.find(item => item.level === 'default' || item.level === 'required') ?? members[0];
+    active.add(fallback.id);
   }
   const conflicts: Resolution['conflicts'] = [];
   /** 互斥是雙向宣告，只回報目錄順序在前的一方，避免同一組出現兩次。 */

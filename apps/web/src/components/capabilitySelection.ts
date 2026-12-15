@@ -2,7 +2,7 @@
 import type { Capability } from './api';
 
 /** 分組標題與顯示順序。 */
-export const groupNames: Array<{ /** 分組代號。 */ id: Capability['group']; /** 區塊標題。 */ label: string }> = [{ id: 'rules', label: '共同開發規範' }, { id: 'modules', label: '產品模組' }, { id: 'topology', label: '入口拓撲' }, { id: 'delivery', label: '交付方式' }];
+export const groupNames: Array<{ /** 分組代號。 */ id: Capability['group']; /** 區塊標題。 */ label: string }> = [{ id: 'rules', label: '共同開發規範' }, { id: 'modules', label: '產品模組' }, { id: 'database', label: '資料庫' }, { id: 'topology', label: '入口拓撲' }, { id: 'delivery', label: '交付方式' }];
 /** 交付程度的中文顯示，讓使用者知道哪些只有規範、哪些尚在規劃。 */
 export const statusNames: Record<Capability['status'], string> = { planned: '規劃中', rules_ready: '僅規範就緒', template_pending: '程式範本待驗證', ready: '可建立' };
 /** 範本管理頁的設定選項。 */

@@ -20,12 +20,13 @@ export interface Session {
 export interface Capability {
   /** 穩定代號，送回伺服器與寫入專案紀錄。 */ id: string;
   /** 顯示名稱。 */ name: string;
-  /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。 */ group: 'rules' | 'modules' | 'topology' | 'delivery';
+  /** 畫面分組：共同規範、產品模組、資料庫、入口拓撲、交付方式。 */ group: 'rules' | 'modules' | 'database' | 'topology' | 'delivery';
   /** 必要、預設啟用、選配或不提供。 */ level: 'required' | 'default' | 'optional' | 'off';
   /** 實際交付程度；只有 ready 代表已有通過驗證的模組。 */ status: 'planned' | 'rules_ready' | 'template_pending' | 'ready';
   /** 一句話用途說明。 */ summary: string;
   /** 會被連帶啟用的能力代號。 */ requires: string[];
   /** 不可同時啟用的能力代號。 */ conflicts: string[];
+  /** 單選群組代號（例如 database）；同群組恰好一項，畫面以單選按鈕呈現。 */ choice?: string;
   /** 建立專案時導入的規範條文。 */ rules: string[];
   /** 交付時要回報的驗證項目。 */ verification: string[];
 }

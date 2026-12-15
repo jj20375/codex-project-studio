@@ -60,6 +60,13 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
   const label = (id: string) => items.find(item => item.id === id)?.name ?? id;
   /** 勾選直接加入；取消時先列出會連帶取消的能力，由使用者決定一併取消或保留。 */
   function toggle(item: Capability) {
+    // 單選群組（資料庫種類）：選新的一項時移除同群組的其他項目；已選的項目不能直接取消，改選其他項目即可
+    if (item.choice) {
+      if (active.includes(item.id)) return;
+      const siblings = items.filter(row => row.choice === item.choice).map(row => row.id);
+      setChosen([...selected.filter(id => !siblings.includes(id)), item.id]);
+      return;
+    }
     if (!active.includes(item.id)) { setChosen([...selected, item.id]); return; }
     const dependents = dependentsOf({ items, active, id: item.id });
     const locked = dependents.filter(id => items.find(row => row.id === id)?.level === 'required');
@@ -107,7 +114,7 @@ export default function CapabilitySelector({ template, model, effort, onCreated,
       {destinationParent && <label>資料夾名稱<input value={folderName} disabled={busy} onChange={event => setDestinationName(event.target.value)} maxLength={64} pattern="[a-z0-9][a-z0-9._\-]{0,63}" placeholder="my-new-app" /></label>}
       <p className="form-hint">專案在工作區的隱藏目錄內開發與驗證，完成後按「匯出專案」複製到這裡；有指定的話匯出時會預填，不會自動寫入主機。建立前會確認位置存在且資料夾尚未存在。</p>
     </fieldset>
-    {!data ? <p className="form-hint">讀取能力清單中…</p> : groupNames.map(group => { const rows = items.filter(item => item.group === group.id); return rows.length ? <fieldset key={group.id} className="capability-group"><legend>{group.label}</legend>{rows.map(item => { const reason = resolution?.added.find(entry => entry.id === item.id); return <label key={item.id} className="capability-row"><input type="checkbox" checked={active.includes(item.id)} disabled={busy || !resolution || item.level === 'required'} onChange={() => toggle(item)} /><span><strong>{item.name}</strong><em className={'capability-status ' + item.status}>{release?.modules[item.id] ? `附骨架 v${release.modules[item.id].version}` : statusNames[item.status]}</em>{item.level === 'required' && <em className="capability-note">必要</em>}{reason && <em className="capability-note">連帶：由「{label(reason.requiredBy)}」要求</em>}<small>{item.summary}</small></span></label>; })}</fieldset> : null; })}
+    {!data ? <p className="form-hint">讀取能力清單中…</p> : groupNames.map(group => { const rows = items.filter(item => item.group === group.id); return rows.length ? <fieldset key={group.id} className="capability-group"><legend>{group.label}</legend>{rows.map(item => { const reason = resolution?.added.find(entry => entry.id === item.id); return <label key={item.id} className="capability-row"><input type={item.choice ? 'radio' : 'checkbox'} name={item.choice} checked={active.includes(item.id)} disabled={busy || !resolution || item.level === 'required'} onChange={() => toggle(item)} /><span><strong>{item.name}</strong><em className={'capability-status ' + item.status}>{release?.modules[item.id] ? `附骨架 v${release.modules[item.id].version}` : statusNames[item.status]}</em>{item.level === 'required' && <em className="capability-note">必要</em>}{reason && <em className="capability-note">連帶：由「{label(reason.requiredBy)}」要求</em>}<small>{item.summary}</small></span></label>; })}</fieldset> : null; })}
     {resolution && resolution.conflicts.length > 0 && <div role="alert" className="capability-alert">{resolution.conflicts.map(pair => <p key={pair.id + pair.with}>「{label(pair.id)}」與「{label(pair.with)}」不能同時啟用，請取消其中一項。</p>)}</div>}
     {resolution && resolution.unavailable.length > 0 && <div role="alert" className="capability-alert"><p>此範本未提供這些能力或其依賴：{resolution.unavailable.map(label).join('、')}。</p></div>}
     {data && <details className="capability-details"><summary>進階：查看導入的規範與驗證（{activeItems.length} 項）</summary>{activeItems.map(item => <div key={item.id}><strong>{item.name}</strong><ul>{item.rules.map(rule => <li key={rule}>{rule}</li>)}{item.verification.map(check => <li key={check}>驗證：{check}</li>)}</ul></div>)}</details>}
