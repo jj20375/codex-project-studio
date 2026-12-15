@@ -25,6 +25,8 @@ const unread = ref(0);
 const open = ref(false);
 /** 面板中的通知。 */
 const items = ref<AppNotification[]>([]);
+/** 面板第一次展開、清單還沒載入時為 true，避免先閃過「目前沒有通知」。 */
+const loading = ref(false);
 /** 操作失敗時的訊息。 */
 const error = ref('');
 /** 定期查詢的計時器；有即時推送時為 null。 */
@@ -49,7 +51,10 @@ async function refresh() {
 /** 展開或收起面板。 */
 async function toggle() {
   open.value = !open.value;
-  if (open.value) await refresh();
+  if (!open.value) return;
+  loading.value = items.value.length === 0;
+  await refresh();
+  loading.value = false;
 }
 
 /**
@@ -106,6 +111,7 @@ onBeforeUnmount(() => {
     </button>
     <div v-if="open" class="notification-bell__panel" role="dialog" aria-label="最近的通知">
       <p v-if="error" role="alert">{{ error }}</p>
+      <p v-else-if="loading">載入中…</p>
       <p v-else-if="items.length === 0">目前沒有通知</p>
       <ul v-else>
         <li v-for="item in items" :key="item.id" :class="{ 'notification-bell__unread': item.readAt === null }">

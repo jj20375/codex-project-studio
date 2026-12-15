@@ -155,7 +155,7 @@ try {
  assert.equal((await request('/sessions',{method:'POST',body:{...sessionBody,templateId:template.id,capabilities:['no-such']}})).status,400);
  assert.equal((await request('/sessions',{method:'POST',body:{...sessionBody,capabilities:['public-site']}})).status,400);
  const chosenSession=await json('/sessions',{method:'POST',body:{...sessionBody,templateId:template.id,capabilities:['public-site']}});
- assert.deepEqual(chosenSession.selection.capabilities,['naming-zh','semantic-comments','data-naming','layering-contracts','reusable-ui','public-site']);
+ assert.deepEqual(chosenSession.selection.capabilities,['naming-zh','semantic-comments','data-naming','layering-contracts','reusable-ui','auth-login','audit-log','permissions','public-site']);
  const templateBody={name:'測試範本',path:templateRoot,excludes:['apps/api/src/legacy*']};
  assert.equal((await request(`/templates/${template.id}`,{method:'PATCH',body:{...templateBody,capabilities:{'semantic-comments':'off'}}})).status,400);
  assert.equal((await json(`/templates/${template.id}`,{method:'PATCH',body:{...templateBody,capabilities:{permissions:'off','public-site':'off'}}})).version,2);

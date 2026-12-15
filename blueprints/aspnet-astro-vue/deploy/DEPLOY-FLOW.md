@@ -124,6 +124,23 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 - 前置代理在另一台主機時，設定 `WEB_BIND=0.0.0.0`，並把 `TRUSTED_PROXY_CIDR` 設成那一台的 IP 加 `/32`。這樣登入限流與稽核紀錄才拿得到使用者的真實 IP。
 - 只用 `http://<IP>` 直接存取（沒有 HTTPS）時，`REFRESH_COOKIE_SECURE=false`，否則每 15 分鐘就會被登出。
 
+### HTTPS 前置代理（有登入功能的專案必看）
+
+前置代理（IIS、主機上的 nginx、雲端負載平衡）負責 HTTPS、再以 http 轉給 `WEB_PORT` 時，API 看到的是 `http://…`，瀏覽器送來的 `Origin` 卻是 `https://…`。換發登入（`/api/auth/refresh`）為了擋跨站請求會比對兩者，對不上就回 403：
+
+- **症狀**：登入正常，但大約 15 分鐘（access token 到期）後被登出；重新整理頁面也會回到登入頁。瀏覽器開發者工具看得到 `auth/refresh` 回 403。
+- **設定**（每個以 HTTPS 對外的環境都要做）：
+  1. 在 `deploy/.env.<環境>` 設定 `AUTH_ALLOWED_ORIGIN=https://<對外網域>`（有非標準 port 時加上 `:port`；不含路徑前綴、結尾不加 `/`）。
+  2. 取消 `deploy/compose.yaml` 中 api 的 `Auth__AllowedOrigins__0` 那一行的註解（只需做一次，之後各環境都要有 `AUTH_ALLOWED_ORIGIN`，沒設時部署會直接停下來提醒）。
+  3. 重新部署：`./deploy/deploy.sh --environment=<環境>`。
+- **驗證**（不需要登入；`<前綴>` 是 `OUTER_BASE_PATH`，沒有就省略）：
+  ```bash
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'X-Requested-With: fetch' \
+    -H 'Origin: https://<對外網域>' https://<對外網域><前綴>/api/auth/refresh
+  ```
+  回 `401`（沒有登入 Cookie）代表來源檢查已通過；回 `403` 代表還沒設好，或網址與 `AUTH_ALLOWED_ORIGIN` 不一致（http／https、port、有無 www 都要相同）。
+- IIS 的 ARR 預設會改寫 Host；`iis/web.config` 已設定保留原本的 Host，不要關掉。直接以 `http://<IP>:<port>` 存取時不需要這項設定。
+
 ## 備份與還原
 
 ```bash
@@ -157,6 +174,6 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 | `以路徑前綴「…」建置，但 OUTER_BASE_PATH 是「…」` | 改了前綴卻沒有重新建置。用 `--build`，或重新 `export-images --environment=<環境>` |
 | 載入的映像在目標機 `exec format error` | 映像架構不對。用 `export-images` 重新打包，它會強制建出 linux/amd64 |
 | 服務在預期時間內沒有就緒 | `./deploy/dc.sh logs --tail=100 api`。常見原因：登入金鑰仍是範例值（API 拒絕啟動）、資料庫帳號密碼不符 |
-| 經 IIS 登入後過一陣子被登出 | 用 http 存取卻要求 Secure cookie（設 `REFRESH_COOKIE_SECURE=false`），或 `OUTER_BASE_PATH` 與 IIS 別名不同 |
+| 經 IIS 登入後過一陣子被登出 | 以 HTTPS 對外卻沒設 `AUTH_ALLOWED_ORIGIN`（見「HTTPS 前置代理」，`auth/refresh` 回 403）；用 http 存取卻要求 Secure cookie（設 `REFRESH_COOKIE_SECURE=false`）；或 `OUTER_BASE_PATH` 與 IIS 別名不同 |
 | 即時推送一直顯示重新連線、通知要等很久才出現 | 前置代理沒有放行 WebSocket，或讀取逾時太短。依上面「能力模組」的說明設定前置代理的 `/api/hubs/` |
 | 稽核紀錄的 IP 都一樣 | `TRUSTED_PROXY_CIDR` 沒有涵蓋前置代理的來源 IP。看 `./deploy/dc.sh logs web` 每行開頭的 IP，填回來（加 `/32`） |

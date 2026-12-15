@@ -28,6 +28,9 @@ services:
       App__PublicBasePath: ${OUTER_BASE_PATH:-}
       # 留空＝自動（本機位址不要求 HTTPS，其他一律 Secure）；經前置代理以 http 存取時才設 false
       App__RefreshCookieSecure: ${REFRESH_COOKIE_SECURE:-}
+      # 站台掛在 HTTPS 前置代理（IIS、主機 nginx、雲端負載平衡）後面時，取消下一行的註解，並在 deploy/.env.<環境> 設定 AUTH_ALLOWED_ORIGIN。
+      # API 收到的是 http，與瀏覽器的 https Origin 對不上，換發登入會被拒絕，約 15 分鐘就被登出；說明見 DEPLOY-FLOW.md「HTTPS 前置代理」。
+      # Auth__AllowedOrigins__0: ${AUTH_ALLOWED_ORIGIN:?請在 deploy/.env 設定 AUTH_ALLOWED_ORIGIN（https://對外網域，不含路徑）}
       # API 只在 compose 內網被 web（nginx）呼叫，採信 nginx 帶的 X-Forwarded-For 作為使用者 IP（登入限流用）
       App__TrustForwardedHeaders: "true"
     networks:
