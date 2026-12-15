@@ -1,5 +1,5 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "layers": [
     "backend",
     "frontend"
@@ -201,6 +201,7 @@
     "deploy/ensure-shared-db.ps1",
     "deploy/ensure-shared-db.sh",
     "deploy/nginx/default.conf.template",
+    "deploy/nginx/locations/README.md",
     "deploy/repair-after-wakeup.ps1",
     "deploy/repair-after-wakeup.sh",
     "deploy/restore.ps1",
@@ -272,10 +273,70 @@
       ]
     },
     "offline-delivery": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "files": [
         "deploy/export-images.sh",
         "deploy/export-images.ps1"
+      ]
+    },
+    "controlled-files": {
+      "version": "1.0.0",
+      "files": [
+        ".env.development-media.local.example",
+        "apps/api/Api.Tests/Modules/Files/FileApiTests.cs",
+        "apps/api/Api.Tests/Modules/Files/FileTypesConsistencyTests.cs",
+        "apps/api/Api/Modules/Files/Data/FileAttachmentEntity.cs",
+        "apps/api/Api/Modules/Files/Data/FileEntity.cs",
+        "apps/api/Api/Modules/Files/Data/FileRepository.cs",
+        "apps/api/Api/Modules/Files/Data/IFileRepository.cs",
+        "apps/api/Api/Modules/Files/FileCallbackController.cs",
+        "apps/api/Api/Modules/Files/FileCleanupService.cs",
+        "apps/api/Api/Modules/Files/FileOwners.cs",
+        "apps/api/Api/Modules/Files/FileStates.cs",
+        "apps/api/Api/Modules/Files/FileTokenService.cs",
+        "apps/api/Api/Modules/Files/FileTypes.cs",
+        "apps/api/Api/Modules/Files/FilesContracts.cs",
+        "apps/api/Api/Modules/Files/FilesController.cs",
+        "apps/api/Api/Modules/Files/FilesModule.cs",
+        "apps/api/Api/Modules/Files/FilesService.cs",
+        "apps/api/Api/Modules/Files/MediaSettings.cs",
+        "apps/media-server/Dockerfile",
+        "apps/media-server/README.md",
+        "apps/media-server/package-lock.json",
+        "apps/media-server/package.json",
+        "apps/media-server/src/cleanup.ts",
+        "apps/media-server/src/completion.ts",
+        "apps/media-server/src/config.ts",
+        "apps/media-server/src/file-types.ts",
+        "apps/media-server/src/http-utils.ts",
+        "apps/media-server/src/main.ts",
+        "apps/media-server/src/server.ts",
+        "apps/media-server/src/storage-filesystem.ts",
+        "apps/media-server/src/storage-s3.ts",
+        "apps/media-server/src/storage.ts",
+        "apps/media-server/src/tokens.ts",
+        "apps/media-server/test/helpers.ts",
+        "apps/media-server/test/media-server.test.ts",
+        "apps/media-server/tsconfig.json",
+        "apps/web/src/app/components/FileUpload.vue",
+        "apps/web/src/pages/admin/files/_components/FilesPage.vue",
+        "apps/web/src/pages/admin/files/_components/navEntry.ts",
+        "apps/web/src/pages/admin/files/index.astro",
+        "apps/web/src/shared/api/filesApi.ts",
+        "deploy/modules/media.compose.yaml",
+        "deploy/modules/media.conf",
+        "deploy/modules/media.env.example",
+        "deploy/nginx/locations/media.conf.template"
+      ]
+    },
+    "chunked-upload": {
+      "version": "1.0.0",
+      "files": [
+        "apps/api/Api.Tests/Modules/Files/ChunkedUploadApiTests.cs",
+        "apps/api/Api/Modules/Files/ChunkedUploadsController.cs",
+        "apps/media-server/src/chunked-upload.ts",
+        "apps/media-server/test/chunked-upload.test.ts",
+        "apps/web/src/shared/api/chunkedUpload.ts"
       ]
     }
   }

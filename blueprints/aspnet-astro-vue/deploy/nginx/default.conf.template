@@ -19,6 +19,9 @@ server {
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
 
+    # 勾選的能力（例如受控附件的檔案服務 /media/）把自己的轉送規則放在 deploy/nginx/locations/，建置時一起放進映像
+    include /etc/nginx/conf.d/locations/*.conf;
+
     location /api/ {
         proxy_pass http://api:8080;
         proxy_http_version 1.1;

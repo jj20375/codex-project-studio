@@ -39,14 +39,18 @@ if ($Environment) {
     if (-not (Test-Path -LiteralPath "$profilePath.example")) { Fail "找不到 deploy/.env.$Environment.example。" }
     # 本專案自己的密碼與金鑰直接產生隨機值；共用 MariaDB 的 root 密碼必須與主機上既有的一致，留給人填。
     $lines = foreach ($line in [System.IO.File]::ReadAllLines("$profilePath.example")) {
-      if ($line -match '^([A-Z_]+)=change-me' -and $Matches[1] -ne 'DB_ROOT_PASSWORD' -and $Matches[1] -match '(PASSWORD|SECRET|_KEY)$') { "$($Matches[1])=$(New-RandomSecret)" } else { $line }
+      if ($line -match '^([A-Z0-9_]+)=change-me' -and $Matches[1] -ne 'DB_ROOT_PASSWORD' -and $Matches[1] -match '(PASSWORD|SECRET|_KEY)$') { "$($Matches[1])=$(New-RandomSecret)" } else { $line }
     }
     Write-TextFile $profilePath $lines
+    [void](Merge-ModuleEnv $profilePath)
     Write-Host "[OK] 已建立 deploy/.env.$Environment，本專案的密碼與金鑰已自動產生隨機值。"
     if (Test-UsesDb) { Write-Host '[中止] 請確認 DB_ROOT_PASSWORD（共用 MariaDB 的 root 密碼）、WEB_PORT 與其他設定，再重新執行同一個指令。' }
     else { Write-Host '[中止] 請確認 WEB_PORT 與其他設定，再重新執行同一個指令。' }
     exit 1
   }
+  # 勾選能力後才加入的模組設定（例如升級後多了檔案服務）補進既有的環境設定檔
+  $addedKeys = @(Merge-ModuleEnv $profilePath)
+  if ($addedKeys.Count -gt 0) { Info "已在 deploy/.env.$Environment 補上模組需要的設定：$($addedKeys -join ' ')" }
   # 每次部署都會覆寫 deploy/.env；檔頭註明來源，避免有人直接改 deploy/.env 後被下次部署蓋掉。
   $content = @("# 由 deploy/deploy.ps1 從 deploy/.env.$Environment 複製產生；要改設定請改 deploy/.env.$Environment。", "DEPLOY_ENVIRONMENT=$Environment") + [System.IO.File]::ReadAllLines($profilePath)
   Write-TextFile $script:EnvPath $content

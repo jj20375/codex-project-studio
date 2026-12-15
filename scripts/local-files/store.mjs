@@ -100,7 +100,7 @@ export class LocalFiles {
   /** 封閉的藍圖匯入，只讀已登記根目錄內明列的文字檔，整批受容量限制。 */
   async blueprintRead({ root, paths, excludes }) {
     validateExcludes(excludes);
-    if (typeof root !== 'string' || !isAbsolute(root) || !Array.isArray(paths) || !paths.length || paths.length > 300) throw Error('無效的藍圖檔案清單');
+    if (typeof root !== 'string' || !isAbsolute(root) || !Array.isArray(paths) || !paths.length || paths.length > 600) throw Error('無效的藍圖檔案清單');
     const info = await lstat(root);
     const connection = { root, device: info.dev, inode: info.ino, excludes };
     const files = [];
@@ -114,7 +114,7 @@ export class LocalFiles {
         const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
           const stat = await file.stat();
-          if (!stat.isFile() || stat.nlink !== 1 || bytes + stat.size > 1024 * 1024) throw Error('檔案超出限制');
+          if (!stat.isFile() || stat.nlink !== 1 || bytes + stat.size > 4 * 1024 * 1024) throw Error('檔案超出限制');
           const buffer = Buffer.alloc(stat.size + 1);
           const { bytesRead } = await file.read({ buffer });
           if (bytesRead !== stat.size || (await file.stat()).mtimeMs !== stat.mtimeMs) throw Error('檔案已改變');
@@ -125,7 +125,7 @@ export class LocalFiles {
           files.push({ path, text });
         } finally { await file.close(); }
       } catch {
-        throw Error(`無法讀取藍圖檔案 ${path}，請確認檔案存在、未排除、是一般 UTF-8 文字檔且整批不超過 1 MiB`);
+        throw Error(`無法讀取藍圖檔案 ${path}，請確認檔案存在、未排除、是一般 UTF-8 文字檔且整批不超過 4 MiB`);
       }
     }
     return files;

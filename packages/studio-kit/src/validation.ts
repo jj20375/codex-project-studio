@@ -85,6 +85,8 @@ const commandSchema = z.strictObject({
   cwd: projectPath.optional(),
   timeoutSeconds: z.number().int().min(1).max(3600).default(600),
   changed: z.boolean().default(false),
+  /** 只在這個路徑存在時執行；可勾選模組（例如檔案服務）的檢查寫在基礎規範裡，沒勾選的專案自動略過。 */
+  when: projectPath.optional(),
 });
 
 const duplicateUiSchema = z.strictObject({

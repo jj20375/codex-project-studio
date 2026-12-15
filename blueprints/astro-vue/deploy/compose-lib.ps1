@@ -1,5 +1,6 @@
 ﻿# deploy/*.ps1 的共用函式庫，由其他腳本以 . "$PSScriptRoot\compose-lib.ps1" 載入，不直接執行。本檔為藍圖固定檔。
 # 與 compose-lib.sh 對應：所有腳本都透過 Invoke-Dc 呼叫 docker compose，一律帶上 deploy/compose.yaml、deploy/deploy.conf 與 deploy/.env。
+# 勾選的能力把自己的部署設定放在 deploy/modules/（.conf、.compose.yaml、.env.example），用法與 compose-lib.sh 的說明相同。
 # 相容 Windows PowerShell 5.1 與 PowerShell 7；檔案以 UTF-8 BOM 儲存，5.1 才不會把中文當成系統編碼。
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,7 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:ConfPath = Join-Path $script:RepoRoot 'deploy/deploy.conf'
 $script:EnvPath = Join-Path $script:RepoRoot 'deploy/.env'
+$script:ModulesDir = Join-Path $script:RepoRoot 'deploy/modules'
 
 function Fail([string]$Message) { Write-Host "[錯誤] $Message" -ForegroundColor Red; exit 1 }
 function Info([string]$Message) { Write-Host "[INFO] $Message" }
@@ -28,6 +30,18 @@ function Get-EnvValue([string]$Key, [string]$File) {
 function Conf([string]$Key) { return Get-EnvValue $Key $script:ConfPath }
 function EnvV([string]$Key) { return Get-EnvValue $Key $script:EnvPath }
 
+# 模組設定檔，依檔名排序回傳完整路徑。
+function Get-ModuleFiles([string]$Suffix) {
+  if (-not (Test-Path -LiteralPath $script:ModulesDir)) { return @() }
+  return @(Get-ChildItem -LiteralPath $script:ModulesDir -File | Where-Object { $_.Name.EndsWith($Suffix) } | Sort-Object Name | ForEach-Object { $_.FullName })
+}
+# 清單型設定：deploy.conf 的值加上各模組 .conf 的值。
+function Get-ConfList([string]$Key) {
+  $values = @((Conf $Key) -split '\s+')
+  foreach ($file in Get-ModuleFiles '.conf') { $values += @((Get-EnvValue $Key $file) -split '\s+') }
+  return @($values | Where-Object { $_ })
+}
+
 # 以 UTF-8（無 BOM）、LF 換行寫入文字檔；docker compose 讀到 BOM 會把第一個設定名稱當成不同的 key。
 function Write-TextFile([string]$Path, [string[]]$Lines) {
   [System.IO.File]::WriteAllText($Path, (($Lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
@@ -38,6 +52,27 @@ function New-RandomSecret {
   $bytes = New-Object byte[] 24
   [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+# 把各模組 .env.example 裡、環境設定檔還沒有的 key 補進去；本專案自己的密碼與金鑰直接產生隨機值。回傳補上的 key。
+function Merge-ModuleEnv([string]$ProfilePath) {
+  $added = @()
+  $lines = [System.Collections.Generic.List[string]]::new()
+  foreach ($line in [System.IO.File]::ReadAllLines($ProfilePath)) { $lines.Add($line) }
+  foreach ($file in Get-ModuleFiles '.env.example') {
+    $header = $false
+    foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+      if ($line -notmatch '^([A-Z][A-Z0-9_]*)=') { continue }
+      $key = $Matches[1]
+      if (@($lines | Where-Object { $_ -match "^\s*$([regex]::Escape($key))=" }).Count -gt 0) { continue }
+      if ($line -match '^[A-Z0-9_]+=change-me' -and $key -match '(PASSWORD|SECRET|_KEY)$') { $line = "$key=$(New-RandomSecret)" }
+      if (-not $header) { $lines.Add(''); $lines.Add("# 由 deploy/modules/$(Split-Path $file -Leaf) 補上（說明見該檔）"); $header = $true }
+      $lines.Add($line)
+      $added += $key
+    }
+  }
+  if ($added.Count -gt 0) { Write-TextFile $ProfilePath $lines.ToArray() }
+  return $added
 }
 
 # 執行外部程式並把輸出顯示在畫面上，回傳結束碼。暫時把錯誤處理改為 Continue：
@@ -55,8 +90,11 @@ function Invoke-Quiet([string]$File, [string[]]$Arguments) {
 }
 
 function Get-DcArgs([string[]]$Arguments) {
-  return @('compose', '-f', (Join-Path $script:RepoRoot 'deploy/compose.yaml'), '--project-directory', $script:RepoRoot,
-    '--env-file', $script:ConfPath, '--env-file', $script:EnvPath) + $Arguments
+  $result = @('compose', '-f', (Join-Path $script:RepoRoot 'deploy/compose.yaml'))
+  foreach ($file in Get-ModuleFiles '.compose.yaml') { $result += @('-f', $file) }
+  $result += @('--project-directory', $script:RepoRoot, '--env-file', $script:ConfPath)
+  foreach ($file in Get-ModuleFiles '.conf') { $result += @('--env-file', $file) }
+  return $result + @('--env-file', $script:EnvPath) + $Arguments
 }
 # compose 指令；檔案路徑以專案根目錄為準，呼叫端不必先切換資料夾。
 function Invoke-Dc([string[]]$Arguments, $InputText = $null) {
@@ -74,13 +112,13 @@ function Get-ImageTag { $tag = EnvV 'IMAGE_TAG'; if ($tag) { return $tag } else 
 # 自建映像清單：每項為 @{ Dockerfile; Name }。
 function Get-AppImages {
   $items = @()
-  foreach ($item in ((Conf 'APP_IMAGES') -split '\s+' | Where-Object { $_ })) {
+  foreach ($item in Get-ConfList 'APP_IMAGES') {
     $parts = $item -split '=', 2
     $items += [pscustomobject]@{ Dockerfile = $parts[0]; Name = $parts[1] }
   }
   return $items
 }
-function Get-BaseImages { return @((Conf 'BASE_IMAGES') -split '\s+' | Where-Object { $_ }) }
+function Get-BaseImages { return @(Get-ConfList 'BASE_IMAGES') }
 
 # 建置所有自建映像；不用 docker compose build，原因見 compose-lib.sh。
 function Build-Images([string]$Tag, [string]$BasePath, [string]$Platform = '') {

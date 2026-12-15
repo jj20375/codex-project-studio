@@ -1,5 +1,6 @@
 /** @file 驗證 WorkspaceService 的專案操作（建案、功能範本、功能骨架、驗收）如何呼叫 runner、如何加鎖與轉換錯誤；runner 以 fetch mock 取代，資料庫模型以 mock 取代，測試只操作暫存資料。 */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,9 @@ const passingExec = async () => ({ exitCode: 0, stdout: '', stderr: '' });
 
 /** 範例藍圖資料夾。 */
 const sample = 'blueprints/astro-nestjs';
+/** 升級測試的目標版本：範例藍圖的下一個次版號，範例藍圖本身升版時不用跟著改。 */
+const nextVersion = (JSON.parse(readFileSync(join(sample, 'architecture.blueprint.json'), 'utf8')) as { version: string }).version
+  .replace(/^(\d+)\.(\d+)\.\d+$/, (_, major: string, minor: string) => `${major}.${Number(minor) + 1}.0`);
 /** runner 對功能預覽過期的訊息；API 只看錯誤代碼，不比對這段文字。 */
 const staleMessage = '功能清單已變更，請重新預覽';
 /** 一個有效的 64 位十六進位指紋，用於套用功能。 */
@@ -339,10 +343,10 @@ test('升級預覽：只送 .studio 規範、功能範本與規範宣告的固�
     return { report: { applied: false, errors: [], files: [], sync: [] }, digest };
   } });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const { session, updates } = await upgradeSession({ context, templateId, version, pending: 1, latest: 'running' });
   sessionId = session.id;
-  const result = await service.upgradeProject({ id: session.id, value: { version: '2.3.0' } });
+  const result = await service.upgradeProject({ id: session.id, value: { version: nextVersion } });
   const call = calls.find(entry => entry.method === 'runner/projectUpgrade');
   assert.ok(call);
   assert.deepEqual(Object.keys(call.params).sort(), ['files', 'sessionId']);
@@ -353,7 +357,7 @@ test('升級預覽：只送 .studio 規範、功能範本與規範宣告的固�
   const conventions = JSON.parse(files.find(file => file.path === '.studio/conventions.json')!.text) as { version: string; guidelines: unknown[]; fixed: string[] };
   assert.ok(files.every(file => file.path === '.studio/conventions.json' || file.path.startsWith('.studio/recipes/') || conventions.fixed.includes(file.path)), files.map(file => file.path).join());
   assert.ok(conventions.fixed.length > 0 && conventions.fixed.every(path => files.some(file => file.path === path)), '規範宣告的固定檔都要帶入');
-  assert.equal(conventions.version, '2.3.0');
+  assert.equal(conventions.version, nextVersion);
   assert.ok(conventions.guidelines.length > 0, '所選能力的開發準則必須注入');
   assert.equal(result.digest, digest);
   assert.ok(Array.isArray(result.addedCapabilities) && Array.isArray(result.removedCapabilities));
@@ -365,18 +369,18 @@ test('升級版本與輸入：目標不高於快照回 400 且不呼叫 runner�
   const service = new api.WorkspaceService();
   const calls = mockRunner({ context });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const { session } = await upgradeSession({ context, templateId, version });
   for (const target of [version, '1.0.0']) {
     await assert.rejects(service.upgradeProject({ id: session.id, value: { version: target } }), (error: unknown) => error instanceof BadRequestException && error.message === '只能升級到比目前更新的藍圖版本', target);
   }
   await assert.rejects(service.upgradeProject({ id: session.id, value: { version: '9.9.9' } }), (error: unknown) => error instanceof NotFoundException);
-  for (const value of [{ version: '2.2' }, { version: '2.3.0', digest: 'xyz' }, { version: '2.3.0', extra: 1 }, {}]) {
+  for (const value of [{ version: '2.2' }, { version: nextVersion, digest: 'xyz' }, { version: nextVersion, extra: 1 }, {}]) {
     await assert.rejects(service.upgradeProject({ id: session.id, value }), (error: unknown) => error instanceof BadRequestException, JSON.stringify(value));
   }
   assert.ok(!calls.some(entry => entry.method === 'runner/projectUpgrade'), '前面的拒絕都不能呼叫 runner');
   const unlocked = mockSession({ context, locked: false });
-  await assert.rejects(service.upgradeProject({ id: unlocked.id, value: { version: '2.3.0' } }), (error: unknown) => error instanceof BadRequestException && /沒有鎖定架構藍圖/.test(error.message));
+  await assert.rejects(service.upgradeProject({ id: unlocked.id, value: { version: nextVersion } }), (error: unknown) => error instanceof BadRequestException && /沒有鎖定架構藍圖/.test(error.message));
 });
 
 test('升級套用成功：期間加鎖，成功後以目標版本更新聊天快照並通知畫面，鎖釋放', async context => {
@@ -389,15 +393,15 @@ test('升級套用成功：期間加鎖，成功後以目標版本更新聊天�
     return { report: { applied: true, errors: [] }, digest };
   } });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const { session, updates } = await upgradeSession({ context, templateId, version });
   sessionId = session.id;
-  const expected = await api.planProjectUpgrade({ session, version: '2.3.0' });
-  const release = await api.loadBlueprint({ id: templateId, version: '2.3.0' });
+  const expected = await api.planProjectUpgrade({ session, version: nextVersion });
+  const release = await api.loadBlueprint({ id: templateId, version: nextVersion });
   const events: unknown[] = [];
   const subscription = service.events.subscribe(event => events.push(event.data));
   try {
-    const result = await service.upgradeProject({ id: session.id, value: { version: '2.3.0', digest } });
+    const result = await service.upgradeProject({ id: session.id, value: { version: nextVersion, digest } });
     assert.equal(result.report.applied, true);
   } finally { subscription.unsubscribe(); }
   const call = calls.find(entry => entry.method === 'runner/projectUpgrade');
@@ -405,7 +409,7 @@ test('升級套用成功：期間加鎖，成功後以目標版本更新聊天�
   assert.deepEqual(states, [{ ticking: true, operating: true }]);
   assert.equal(updates.length, 1);
   const selection = updates[0].selection as { blueprint: unknown; capabilities: string[] };
-  assert.deepEqual(selection.blueprint, { name: 'demo-portal', version: '2.3.0', digest: release.digest });
+  assert.deepEqual(selection.blueprint, { name: 'demo-portal', version: nextVersion, digest: release.digest });
   assert.deepEqual(selection.capabilities, expected.selection.capabilities);
   assert.deepEqual(events, [{ type: 'refresh', sessionId: session.id }]);
   assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
@@ -415,8 +419,8 @@ test('升級套用：有排隊或執行中任務、最新任務被取消、已�
   const service = new api.WorkspaceService();
   const calls = mockRunner({ context });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
-  const value = { version: '2.3.0', digest };
+  await publishNext({ templateId, root, version: nextVersion });
+  const value = { version: nextVersion, digest };
   for (const scenario of [{ pending: 1, latest: 'running' }, { pending: 0, latest: 'cancelled' }]) {
     const { session } = await upgradeSession({ context, templateId, version, ...scenario });
     await assert.rejects(service.upgradeProject({ id: session.id, value }), (error: unknown) => error instanceof ConflictException && error.message === '請在任務停止後再升級藍圖', JSON.stringify(scenario));
@@ -434,16 +438,16 @@ test('升級套用失敗：預覽過期（錯誤代碼）為 409，一般失敗�
   let failure: Error = new api.SafeError('升級清單已變更，請重新預覽', 'stale-digest');
   mockRunner({ context, handler: call => { if (call.method === 'runner/projectUpgrade') throw failure; } });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const { session, updates } = await upgradeSession({ context, templateId, version });
-  const value = { version: '2.3.0', digest };
+  const value = { version: nextVersion, digest };
   await assert.rejects(service.upgradeProject({ id: session.id, value }), (error: unknown) => error instanceof ConflictException && error.getStatus() === 409 && error.message === '升級清單已變更，請重新預覽');
   failure = new api.SafeError('升級清單已變更，請重新預覽');
   await assert.rejects(service.upgradeProject({ id: session.id, value }), (error: unknown) => error instanceof BadRequestException && error.getStatus() === 400);
   failure = new api.SafeError('專案規範與鎖定不一致');
   await assert.rejects(service.upgradeProject({ id: session.id, value }), (error: unknown) => error instanceof BadRequestException && error.message === '專案規範與鎖定不一致');
   // 預覽時的 runner 失敗同樣轉為 400
-  await assert.rejects(service.upgradeProject({ id: session.id, value: { version: '2.3.0' } }), (error: unknown) => error instanceof BadRequestException && error.message === '專案規範與鎖定不一致');
+  await assert.rejects(service.upgradeProject({ id: session.id, value: { version: nextVersion } }), (error: unknown) => error instanceof BadRequestException && error.message === '專案規範與鎖定不一致');
   assert.equal(updates.length, 0);
   assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
 });
@@ -453,9 +457,9 @@ test('升級套用：已寫入但報告附有錯誤（例如寫入後核對不�
   const errors = [{ path: '(升級)', message: '升級結果與預覽不一致，請執行架構驗收確認專案狀態' }];
   mockRunner({ context, handler: call => call.method === 'runner/projectUpgrade' ? { report: { applied: true, errors }, digest } : undefined });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const { session, updates } = await upgradeSession({ context, templateId, version });
-  const result = await service.upgradeProject({ id: session.id, value: { version: '2.3.0', digest } });
+  const result = await service.upgradeProject({ id: session.id, value: { version: nextVersion, digest } });
   assert.equal(result.report.applied, true);
   assert.deepEqual(result.report.errors, errors, '錯誤要帶回畫面，不能丟掉');
   assert.equal(updates.length, 1, '專案已被寫入，藍圖紀錄必須跟著更新');
@@ -468,9 +472,9 @@ test('升級套用：runner 回報未寫入（applied:false）時不更新快照
   let applied = false;
   mockRunner({ context, handler: call => call.method === 'runner/projectUpgrade' ? { report: { applied, errors: applied ? [] : [{ path: 'x', message: 'm' }] }, digest } : undefined });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const { session, updates } = await upgradeSession({ context, templateId, version });
-  const value = { version: '2.3.0', digest };
+  const value = { version: nextVersion, digest };
   const result = await service.upgradeProject({ id: session.id, value });
   assert.equal(result.report.applied, false);
   assert.equal(updates.length, 0);
@@ -486,29 +490,29 @@ test('升級套用：runner 回報未寫入（applied:false）時不更新快照
   assert.deepEqual(lockState({ service, id: session.id }), { ticking: false, operating: false });
 });
 
-test('升級（真實串接）：建案 v1 → 發布 2.2.0 → 預覽與套用走真實 runner，專案規範升級、檢查通過、快照更新；再升級同一版本被拒', async context => {
+test('升級（真實串接）：建案 v1 → 發布下一版 → 預覽與套用走真實 runner，專案規範升級、檢查通過、快照更新；再升級同一版本被拒', async context => {
   const service = new api.WorkspaceService();
   mockRunner({ context });
   const { templateId, version, root } = await publishedSample(context);
   const plan = await api.planProject({ templateId, version, name: 'demo-portal', selected: ['public-site'] });
   const sessionId = randomUUID();
   await api.runner.createProject({ workspace: temp, value: { sessionId, files: plan.rendered.files } });
-  await publishNext({ templateId, root, version: '2.3.0', mutate: async dir => {
+  await publishNext({ templateId, root, version: nextVersion, mutate: async dir => {
     const file = join(dir, '.studio/recipes/ui-component/recipe.json');
     await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), description: '新版的元件範本' }, null, 2));
   } });
   const { session, updates } = await upgradeSession({ context, templateId, version, id: sessionId });
-  const preview = await service.upgradeProject({ id: sessionId, value: { version: '2.3.0' } });
+  const preview = await service.upgradeProject({ id: sessionId, value: { version: nextVersion } });
   const paths = (preview.report.files as Array<{ path: string }>).map(file => file.path);
   assert.ok(paths.includes('.studio/conventions.json'), paths.join());
   assert.ok(paths.includes('.studio/recipes/ui-component/recipe.json'), paths.join());
-  const applied = await service.upgradeProject({ id: sessionId, value: { version: '2.3.0', digest: preview.digest } });
+  const applied = await service.upgradeProject({ id: sessionId, value: { version: nextVersion, digest: preview.digest } });
   assert.equal(applied.report.applied, true, JSON.stringify(applied.report.errors));
   assert.equal((applied.report.check as { ok: boolean } | null)?.ok, true, JSON.stringify(applied.report.check));
-  assert.equal(JSON.parse(await readFile(join(temp, sessionId, 'project/.studio/conventions.json'), 'utf8')).version, '2.3.0');
+  assert.equal(JSON.parse(await readFile(join(temp, sessionId, 'project/.studio/conventions.json'), 'utf8')).version, nextVersion);
   assert.equal(updates.length, 1);
-  assert.equal((session.selection?.blueprint as { version: string }).version, '2.3.0');
-  await assert.rejects(service.upgradeProject({ id: sessionId, value: { version: '2.3.0' } }), (error: unknown) => error instanceof BadRequestException && error.message === '只能升級到比目前更新的藍圖版本');
+  assert.equal((session.selection?.blueprint as { version: string }).version, nextVersion);
+  await assert.rejects(service.upgradeProject({ id: sessionId, value: { version: nextVersion } }), (error: unknown) => error instanceof BadRequestException && error.message === '只能升級到比目前更新的藍圖版本');
 });
 
 test('outdatedProjects：只列出版本落後的藍圖專案，數字比較版本，依範本名稱與標題排序，略過沒有快照、沒有最新版本與已是最新的專案', () => {
@@ -552,18 +556,18 @@ test('latestBlueprintVersion：取最新的可用版本，舊格式發布檔略�
 test('listOutdatedProjects：只列出落後的藍圖專案；範本發布資料讀取失敗只略過該範本', async context => {
   mockRunner({ context });
   const { templateId, version, root } = await publishedSample(context);
-  await publishNext({ templateId, root, version: '2.3.0' });
+  await publishNext({ templateId, root, version: nextVersion });
   const otherTemplate = randomUUID();
   const make = (title: string, template: string | null, blueprintVersion: string | null) => api.Session.build({
     id: randomUUID(), title, templateId: template,
     selection: blueprintVersion ? { catalogVersion: '1', templateVersion: 1, capabilities: [], blueprint: { name: 'n', version: blueprintVersion, digest: 'b'.repeat(64) } } : null,
   });
-  const rows = [make('落後', templateId, version), make('最新', templateId, '2.3.0'), make('一般聊天', null, null), make('沒有發布資料的範本', otherTemplate, '1.0.0')];
+  const rows = [make('落後', templateId, version), make('最新', templateId, nextVersion), make('一般聊天', null, null), make('沒有發布資料的範本', otherTemplate, '1.0.0')];
   context.mock.method(api.Session, 'findAll', async () => rows);
   context.mock.method(api.Template, 'findAll', async () => [api.Template.build({ id: templateId, name: '範例藍圖' }), api.Template.build({ id: otherTemplate, name: '空範本' })]);
   const result = await api.listOutdatedProjects();
   assert.equal(result.outdated.length, 1);
-  assert.deepEqual({ ...result.outdated[0] }, { sessionId: rows[0].id, title: '落後', templateId, templateName: '範例藍圖', current: version, latest: '2.3.0' });
+  assert.deepEqual({ ...result.outdated[0] }, { sessionId: rows[0].id, title: '落後', templateId, templateName: '範例藍圖', current: version, latest: nextVersion });
 });
 
 test('發布前試建：規範的 name 使用 {{projectName}} 時也能通過（試建以示範代號展開，與建案一致）', async context => {
@@ -602,19 +606,19 @@ test('版本比較：專案內 AGENTS.md 只多了 studio sync 的管理區塊�
   const plan = await api.planProject({ templateId, version, name: 'demo-portal', selected: ['public-site'] });
   const sessionId = randomUUID();
   await api.runner.createProject({ workspace: temp, value: { sessionId, files: plan.rendered.files } });
-  await publishNext({ templateId, root, version: '2.3.0', mutate: async dir => {
+  await publishNext({ templateId, root, version: nextVersion, mutate: async dir => {
     await writeFile(join(dir, 'AGENTS.md'), (await readFile(join(dir, 'AGENTS.md'), 'utf8')) + '\n- 新版補充的專案慣例\n');
   } });
   const { session } = await upgradeSession({ context, templateId, version, id: sessionId });
   const agents = (result: Awaited<ReturnType<typeof api.compareProjectBlueprint>>) => result.changes.find(change => change.path === 'AGENTS.md');
-  const first = agents(await api.compareProjectBlueprint({ session, version: '2.3.0' }));
+  const first = agents(await api.compareProjectBlueprint({ session, version: nextVersion }));
   assert.equal(first?.kind, 'changed');
   assert.equal(first?.locallyChanged, false, '只有 sync 管理區塊的差異不應標成工作區已修改');
   const file = join(temp, sessionId, 'project/AGENTS.md');
   await writeFile(file, '# 工程師自己改過的手寫內容\n\n' + (await readFile(file, 'utf8')));
-  assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.3.0' }))?.locallyChanged, true);
+  assert.equal(agents(await api.compareProjectBlueprint({ session, version: nextVersion }))?.locallyChanged, true);
   await writeFile(file, (await readFile(file, 'utf8')).replace('# 工程師自己改過的手寫內容\n\n', '').replace(/\n/g, '\r\n'));
-  assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.3.0' }))?.locallyChanged, false, '只有換行字元不同（CRLF）不算工作區已修改');
+  assert.equal(agents(await api.compareProjectBlueprint({ session, version: nextVersion }))?.locallyChanged, false, '只有換行字元不同（CRLF）不算工作區已修改');
   await writeFile(file, '# 沒有區塊的手寫文件\r\n');
-  assert.equal(agents(await api.compareProjectBlueprint({ session, version: '2.3.0' }))?.locallyChanged, true);
+  assert.equal(agents(await api.compareProjectBlueprint({ session, version: nextVersion }))?.locallyChanged, true);
 });

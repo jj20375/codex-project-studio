@@ -10,3 +10,5 @@ obj/
 !.env*.example
 backups/
 deploy/dist/
+# 檔案服務本機開發的檔案（apps/media-server，MEDIA_DATA_DIR）
+apps/media-server/data/

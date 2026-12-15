@@ -51,3 +51,20 @@ test('規範依分層過濾：只針對另一層的規則、分層、邊界、�
   assert.deepEqual([Object.keys(frontend.layers), frontend.boundaries, frontend.fixed], [['web'], [], []]);
   assert.deepEqual([frontend.required.files, frontend.commands.map(command => command.id), Object.keys(frontend.adapters)], [['package.json'], ['web-check'], ['vue-duplicate-ui']]);
 });
+
+test('受控附件與分段上傳只在完整藍圖：檔案服務、API、前端與部署設定齊全，單層變體不帶一半的檔案', async () => {
+  const source = await manifestOf(sourceBlueprint);
+  const files = source.modules['controlled-files']?.files ?? [];
+  for (const path of ['apps/media-server/src/server.ts', 'apps/api/Api/Modules/Files/FilesModule.cs', 'apps/web/src/app/components/FileUpload.vue', 'deploy/modules/media.compose.yaml', 'deploy/modules/media.conf', 'deploy/nginx/locations/media.conf.template']) {
+    assert.ok(files.includes(path), path);
+  }
+  assert.deepEqual(source.modules['chunked-upload']?.files.filter(path => files.includes(path)), [], '分段上傳不重複宣告受控附件的檔案');
+  for (const name of Object.keys(variants)) {
+    const manifest = await manifestOf(name);
+    assert.equal(manifest.modules['controlled-files'], undefined, name);
+    assert.equal(manifest.modules['chunked-upload'], undefined, name);
+    assert.ok(!(await listFiles(join('blueprints', name))).some(path => path.startsWith('apps/media-server/') || path.startsWith('deploy/modules/')), name);
+  }
+  // 純前端變體的 web 映像會複製 deploy/nginx/locations/，資料夾必須存在
+  assert.ok((await manifestOf('astro-vue')).files.includes('deploy/nginx/locations/README.md'));
+});

@@ -200,6 +200,8 @@ try {
  const upgradeTemplate=await json('/templates',{method:'POST',body:{name:'藍圖升級測試',path:upgradeSource}});
  const upgradeBase=`/templates/${upgradeTemplate.id}/blueprints`;
  const firstDraft=await json(upgradeBase+'/draft');
+ // 新版本號取範例藍圖的下一個次版號，範例藍圖本身升版時不用跟著改
+ const nextVersion=firstDraft.version.replace(/^(\d+)\.(\d+)\.\d+$/,(_,major,minor)=>`${major}.${Number(minor)+1}.0`);
  await json(upgradeBase,{method:'POST',body:{digest:firstDraft.digest}});
  const upgradeSetup={version:firstDraft.version,name:'upgrade-portal',selected:['public-site']};
  const upgradePlan=await json(upgradeBase+'/plan',{method:'POST',body:upgradeSetup});
@@ -207,26 +209,26 @@ try {
  const upgradeProject=`/sessions/${upgradeSession.id}/blueprint`;
  // 發布 v2：提高版本並修改規範說明與一個功能範本的說明
  const bump=async(path,change)=>{const file=resolve(upgradeSource,path);await writeFile(file,JSON.stringify(change(JSON.parse(await readFile(file,'utf8'))),null,2)+'\n');};
- await bump('architecture.blueprint.json',value=>({...value,version:'2.3.0'}));
- await bump('.studio/conventions.json',value=>({...value,version:'2.3.0',description:(value.description??'')+'（2.3.0）'}));
+ await bump('architecture.blueprint.json',value=>({...value,version:nextVersion}));
+ await bump('.studio/conventions.json',value=>({...value,version:nextVersion,description:(value.description??'')+`（${nextVersion}）`}));
  await bump('.studio/recipes/ui-component/recipe.json',value=>({...value,description:value.description+'（新版）'}));
  const secondDraft=await json(upgradeBase+'/draft');
  await json(upgradeBase,{method:'POST',body:{digest:secondDraft.digest}});
  const outdatedBefore=await json('/blueprint-updates');
- assert.ok(outdatedBefore.outdated.some(item=>item.sessionId===upgradeSession.id&&item.current===upgradeSetup.version&&item.latest==='2.3.0'),'發布新版後，落後的專案應出現在 /blueprint-updates');
+ assert.ok(outdatedBefore.outdated.some(item=>item.sessionId===upgradeSession.id&&item.current===upgradeSetup.version&&item.latest===nextVersion),'發布新版後，落後的專案應出現在 /blueprint-updates');
  assert.ok(!outdatedBefore.outdated.some(item=>item.sessionId===managed.id&&item.latest!==undefined&&item.templateId!==blueprintTemplate.id),'其他範本的專案不受影響');
- const upgradePreview=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.3.0'}});
+ const upgradePreview=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:nextVersion}});
  const changed=upgradePreview.report.files.map(file=>file.path);
  for(const path of ['.studio/conventions.json','.studio/recipes/ui-component/recipe.json','.studio/lock.json','AGENTS.md'])assert.ok(changed.includes(path),`升級預覽應包含 ${path}：${JSON.stringify(changed)}`);
  assert.equal(upgradePreview.report.applied,false);
- assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.3.0',digest:'0'.repeat(64)}})).status,409);
- const upgradeApplied=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.3.0',digest:upgradePreview.digest}});
+ assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:nextVersion,digest:'0'.repeat(64)}})).status,409);
+ const upgradeApplied=await json(upgradeProject+'/upgrade',{method:'POST',body:{version:nextVersion,digest:upgradePreview.digest}});
  assert.equal(upgradeApplied.report.applied,true);
  assert.equal(upgradeApplied.report.check.ok,true);
- assert.equal((await json(`/sessions/${upgradeSession.id}`)).session.selection.blueprint.version,'2.3.0');
+ assert.equal((await json(`/sessions/${upgradeSession.id}`)).session.selection.blueprint.version,nextVersion);
  assert.ok(!(await json('/blueprint-updates')).outdated.some(item=>item.sessionId===upgradeSession.id),'升級後不再列為落後');
  assert.equal((await json(upgradeProject+'/audit')).ok,true);
- assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:'2.3.0'}})).status,400,'已是目標版本，不能再升級');
+ assert.equal((await request(upgradeProject+'/upgrade',{method:'POST',body:{version:nextVersion}})).status,400,'已是目標版本，不能再升級');
  console.log('PASS：藍圖升級預覽、過期指紋、套用、快照更新與驗收');
  const exportParent=resolve('.runtime/integration/exports-'+projectSession.id);await mkdir(exportParent,{recursive:true});
  assert.equal((await request(`/sessions/${projectSession.id}/export`,{method:'POST',body:{parent:exportParent,name:'empty-app'}})).status,400);

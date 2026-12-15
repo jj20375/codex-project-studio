@@ -37,7 +37,7 @@ if (Test-UsesDb) {
 }
 
 # ── volume ───────────────────────────────────────────────────
-foreach ($volume in ((Conf 'BACKUP_VOLUMES') -split '\s+' | Where-Object { $_ })) {
+foreach ($volume in (Get-ConfList 'BACKUP_VOLUMES')) {
   $actual = Get-VolumeName $volume
   if ((Invoke-Quiet 'docker' @('volume', 'inspect', $actual)).Code -ne 0) { Warn "找不到 volume $actual（可能還沒部署過），略過。"; continue }
   $dir = Join-Path $backupRoot 'volumes'
@@ -47,7 +47,7 @@ foreach ($volume in ((Conf 'BACKUP_VOLUMES') -split '\s+' | Where-Object { $_ })
   Write-Host "[OK] volume 備份：$(Join-Path $dir $name)"
   $made++
 }
-if ($made -eq 0) { Fail '這個專案沒有資料庫也沒有設定 BACKUP_VOLUMES，沒有東西可備份。' }
+if ($made -eq 0) { Fail '這個專案沒有資料庫也沒有設定 BACKUP_VOLUMES（deploy.conf 或 deploy/modules/*.conf），沒有東西可備份。' }
 
 # 清理放在備份都成功之後：避免舊備份刪了、新備份卻不完整。
 Get-ChildItem -Path $backupRoot -Recurse -File -Include '*.sql.gz', '*.tar.gz' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } | ForEach-Object {

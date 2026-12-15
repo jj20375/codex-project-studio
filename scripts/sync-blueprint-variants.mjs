@@ -30,13 +30,13 @@ export const sharedTargets = {
 
 /**
  * 變體設定。copy 為從來源複製的路徑（以 / 結尾代表整個資料夾）；own 為變體手寫、不可由來源覆蓋的檔案；
- * other 為另一層的程式資料夾，規範中只針對它的規則會被移除；commands 為保留的檢查指令代號。
+ * other 為變體沒有的程式資料夾，規範中只針對它們的規則會被移除；commands 為保留的檢查指令代號。
  */
 export const variants = {
   'aspnet-api': {
     layer: 'backend',
     description: 'ASP.NET Core 10 Web API（EF Core + MariaDB）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫',
-    other: 'apps/web/',
+    other: ['apps/web/', 'apps/media-server/'],
     commands: ['dotnet-build', 'dotnet-test', 'dotnet-format'],
     copy: ['apps/api/', '.editorconfig', '.gitattributes', '.gitignore', 'App.slnx', 'Directory.Build.props', 'global.json', 'dotnet-tools.json', 'compose.yaml', 'scripts/run-with-env.mjs', '.studio/recipes/api-module/', ...deployShared],
     own: ['package.json', 'package-lock.json', '.env.development-api.local.example', 'README.md', 'AGENTS.md', ...deployOwn],
@@ -44,13 +44,16 @@ export const variants = {
   'astro-vue': {
     layer: 'frontend',
     description: 'Astro + Vue 3 前端：呼叫 token 登入的後端 API（例如 aspnet-api 範本），附登入、帳號、角色權限與稽核管理畫面，並避免重複 UI',
-    other: 'apps/api/',
+    other: ['apps/api/', 'apps/media-server/'],
     commands: ['web-check'],
-    copy: ['apps/web/', '.editorconfig', '.gitattributes', '.gitignore', 'package-lock.json', 'scripts/run-with-env.mjs', '.studio/recipes/ui-component/', ...deployShared],
+    copy: ['apps/web/', '.editorconfig', '.gitattributes', '.gitignore', 'package-lock.json', 'scripts/run-with-env.mjs', '.studio/recipes/ui-component/', 'deploy/nginx/locations/README.md', ...deployShared],
     own: ['package.json', '.env.development-web.local.example', 'README.md', 'AGENTS.md', ...deployOwn],
     verify: { setup: ['npm ci'] },
   },
 };
+
+/** 只存在完整前後端藍圖的能力模組（API、前端、檔案服務與部署設定缺一不可），不產生到單層變體。 */
+export const fullStackModules = new Set(['controlled-files', 'chunked-upload']);
 
 /**
  * 路徑是否符合複製清單。
@@ -90,7 +93,8 @@ export async function listFiles(directory) {
  * @returns 變體的規範。
  */
 export function filterConventions({ conventions, variant, name, files }) {
-  const touchesOther = include => [include ?? []].flat().some(pattern => pattern.startsWith(variant.other));
+  const isOther = path => variant.other.some(prefix => path.startsWith(prefix));
+  const touchesOther = include => [include ?? []].flat().some(isOther);
   const layers = Object.fromEntries(Object.entries(conventions.layers ?? {}).filter(([, layer]) => !touchesOther(layer.include)));
   const keep = rules => (rules ?? []).filter(rule => !touchesOther(rule.include));
   return {
@@ -100,7 +104,7 @@ export function filterConventions({ conventions, variant, name, files }) {
     layers,
     boundaries: (conventions.boundaries ?? []).filter(rule => rule.from in layers && rule.forbid.every(id => id in layers)),
     required: {
-      directories: (conventions.required?.directories ?? []).filter(path => !path.startsWith(variant.other)),
+      directories: (conventions.required?.directories ?? []).filter(path => !isOther(path)),
       files: (conventions.required?.files ?? []).filter(path => files.has(path)),
     },
     naming: keep(conventions.naming),
@@ -123,11 +127,14 @@ export async function planVariant({ name }) {
   const manifest = JSON.parse(await readFile(join(sourceRoot, 'architecture.blueprint.json'), 'utf8'));
   const sourcePaths = [...manifest.files, ...Object.values(manifest.modules ?? {}).flatMap(module => module.files)];
   const files = new Map();
-  for (const path of sourcePaths.filter(path => copied({ path, copy: variant.copy }))) files.set(path, await readFile(join(sourceRoot, path), 'utf8'));
+  const fullStackFiles = new Set(Object.entries(manifest.modules ?? {}).filter(([id]) => fullStackModules.has(id)).flatMap(([, module]) => module.files));
+  for (const path of sourcePaths.filter(path => copied({ path, copy: variant.copy }) && !fullStackFiles.has(path))) files.set(path, await readFile(join(sourceRoot, path), 'utf8'));
   const paths = new Set([...files.keys(), ...variant.own, ...generatedFiles]);
   const conventions = JSON.parse(await readFile(join(sourceRoot, '.studio/conventions.json'), 'utf8'));
   files.set('.studio/conventions.json', JSON.stringify(filterConventions({ conventions, variant, name, files: paths }), null, 2) + '\n');
+  // 需要前後端與檔案服務一起運作的模組不放進單層變體：只拿到一半的檔案無法使用
   const modules = Object.fromEntries(Object.entries(manifest.modules ?? {})
+    .filter(([id]) => !fullStackModules.has(id))
     .map(([id, module]) => [id, { version: module.version, files: module.files.filter(path => copied({ path, copy: variant.copy })) }])
     .filter(([, module]) => module.files.length > 0));
   const moduleFiles = new Set(Object.values(modules).flatMap(module => module.files));

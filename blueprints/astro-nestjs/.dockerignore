@@ -12,3 +12,4 @@ deploy/dist
 deploy/.env*
 **/.env*
 !**/.env*.example
+apps/media-server/data

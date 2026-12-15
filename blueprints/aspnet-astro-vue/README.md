@@ -25,7 +25,7 @@ ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨�
 - 有效權限 =（角色權限 ∪ 個人加權）− 個人禁止；個人授權可設到期時間。每個請求都向資料庫重新計算，改角色權限立即生效。管理員只能給出自己擁有的權限與不超過自己的資料範圍，也不能調整自己的授權。
 - 資料範圍（只有自己、所屬部門、部門與下層、全公司）由 `IAccessScopeResolver` 計算，業務查詢以 `ScopedRecords.VisibleTo` 套用；沒有部門樹能力時，部門範圍退回只有自己。
 - 帳號、角色、授權與租戶的異動都寫入稽核紀錄（與異動在同一個交易），在「管理 → 稽核紀錄」查詢。
-- 勾選「多公司／多組織」能力時，資料表依標準加上 `tenant_id` 並自動過濾，`users:create-admin` 建立的是只能管理租戶的平台管理員，由他在「管理 → 租戶」建立各公司與第一位管理員。勾選「部門樹」能力時，可在「管理 → 部門」建立部門並指派帳號。
+- 勾選「多公司／多組織」能力時，資料表依標準加上 `tenant_id` 並自動過濾，`users:create-admin` 建立的是只能管理租戶的平台管理員，由他在「管理 → 租戶」建立各公司與第一位管理員。勾選「部門樹」能力時，可在「管理 → 部門」建立部門並指派帳號。勾選「受控附件」能力時，多一個檔案服務（`apps/media-server`）與「管理 → 檔案庫」，本機開發另開一個終端機執行 `npm run dev --prefix apps/media-server`（設定見該資料夾的 README）。
 - 登入 API：`POST /api/auth/login`（回傳 access token，refresh token 寫進 HttpOnly Cookie）、`POST /api/auth/refresh`（換發並輪替）、`POST /api/auth/logout`、`GET /api/auth/me`；管理 API 有 `/api/users`、`/api/roles`、`/api/permissions`、`/api/users/{id}/access`、`/api/audit-logs`，前端管理頁在 `/admin`。換發與登出必須帶 `X-Requested-With` 標頭。
 - **access token**（JWT，預設 15 分鐘）只放前端記憶體，以 `Authorization: Bearer` 送出；**refresh token**（預設 14 天，每次換發輪替）只放 HttpOnly、SameSite=Strict、`Path=/api/auth` 的 Cookie，資料庫只存雜湊。舊 token 被重複使用視為盜用，整次登入撤銷。頁面重新整理後前端先呼叫 `/api/auth/refresh` 還原登入。
 - 每次請求都向資料庫確認帳號仍啟用、授權版本（`AuthVersion`）相同、這次登入沒有被撤銷，所以停用帳號、登出與改權限立即生效，不必等 token 到期。

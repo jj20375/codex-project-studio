@@ -48,7 +48,7 @@ tag="${tag:-latest}"
 
 built=()
 while IFS= read -r item; do [[ -n "$item" ]] && built+=("${item##*=}:${tag}"); done < <(app_images)
-read -r -a pulled <<< "$(conf BASE_IMAGES)"
+read -r -a pulled <<< "$(conf_list BASE_IMAGES)"
 
 if [[ "$skip_build" == false ]]; then
   info "建置應用程式映像（${TARGET_PLATFORM}，標籤 ${tag}，路徑前綴 ${base_path:-無}）…"

@@ -48,7 +48,7 @@ if uses_db; then
 fi
 
 # ── volume ───────────────────────────────────────────────────
-for volume in $(conf BACKUP_VOLUMES); do
+for volume in $(conf_list BACKUP_VOLUMES); do
   actual="$(volume_name "$volume")"
   if ! docker volume inspect "$actual" >/dev/null 2>&1; then
     warn "找不到 volume ${actual}（可能還沒部署過），略過。"
@@ -63,7 +63,7 @@ for volume in $(conf BACKUP_VOLUMES); do
   made=$((made + 1))
 done
 
-[[ "$made" -gt 0 ]] || fail "這個專案沒有資料庫也沒有設定 BACKUP_VOLUMES，沒有東西可備份。"
+[[ "$made" -gt 0 ]] || fail "這個專案沒有資料庫也沒有設定 BACKUP_VOLUMES（deploy.conf 或 deploy/modules/*.conf），沒有東西可備份。"
 
 # 清理放在備份都成功之後：避免舊備份刪了、新備份卻不完整。
 find "$backup_root" -type f \( -name '*.sql.gz' -o -name '*.tar.gz' \) -mtime "+${keep_days}" -print -delete 2>/dev/null \

@@ -1,4 +1,5 @@
 /** @file 發布前試建的完整檢查：在 Codex 沙盒內（只能寫入試建暫存資料夾，可連網下載套件）依序執行藍圖宣告的準備指令與規範的檢查指令，並判斷每一項是否通過；指令內容來自藍圖，一律只在沙盒內執行，回報的輸出把暫存路徑換成佔位文字。 */
+import { existsSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { z } from 'zod';
@@ -40,7 +41,7 @@ const probeTimeoutMs = 30_000;
 const maxDetailChars = 3000;
 
 /** 規範中的檢查指令；studio check 已驗證過完整格式，這裡只取執行需要的欄位。 */
-const commandSchema = z.object({ id: z.string(), name: z.string(), run: z.string().min(1), timeoutSeconds: z.number().int().positive().optional() });
+const commandSchema = z.object({ id: z.string(), name: z.string(), run: z.string().min(1), timeoutSeconds: z.number().int().positive().optional(), when: z.string().optional() });
 
 /** 從試建檔案中的規範取出檢查指令。 @param text conventions.json 文字。 @returns 指令清單；沒有或格式不對為空陣列。 */
 export function declaredCommands(text: string | undefined): Array<z.infer<typeof commandSchema>> {
@@ -95,7 +96,8 @@ export async function runBlueprintCommands({ root, setup, commands, exec }: {
   const deadline = Date.now() + commandsBudgetMs;
   const items = [
     ...setup.map((run, index) => ({ id: `setup-${index + 1}`, name: `準備：${run}`, run, timeoutMs: setupTimeoutMs, setup: true })),
-    ...commands.map(command => ({ id: command.id, name: command.name, run: command.run, timeoutMs: (command.timeoutSeconds ?? 600) * 1000, setup: false })),
+    // 設定 when 的指令（可勾選模組的檢查）只在該路徑存在時執行，與 studio check 相同
+    ...commands.filter(command => !command.when || existsSync(resolve(project, command.when))).map(command => ({ id: command.id, name: command.name, run: command.run, timeoutMs: (command.timeoutSeconds ?? 600) * 1000, setup: false })),
   ];
   const results: CheckResult[] = [];
   let blocked = '';

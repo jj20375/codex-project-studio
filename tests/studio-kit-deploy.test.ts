@@ -1,4 +1,4 @@
-/** @file 驗證 studio check 的部署檢查：必要腳本與 .sh／.ps1 成對、各環境的 .env 範本、範本秘密判斷、真正的環境變數檔進版控，以及腳本的 shebang、換行與 BOM。只用記憶體檔案，不讀寫磁碟。 */
+/** @file 驗證 studio check 的部署檢查：必要腳本與 .sh／.ps1 成對、各環境的 .env 範本、範本秘密判斷（含能力模組）、能力模組設定成對、真正的環境變數檔進版控，以及腳本的 shebang、換行與 BOM。只用記憶體檔案，不讀寫磁碟。 */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkDeploy, parseEnvLine } from '../packages/studio-kit/src/deploy';
@@ -109,4 +109,12 @@ test('部署檢查：--changed 模式仍以全部檔案判斷缺少與成對，�
   assert.deepEqual(changedOnly(['deploy/dc.ps1']), ['deploy/dc.ps1']);
   const missing = deployFiles({ 'deploy/dc.sh': undefined });
   assert.deepEqual(checkDeploy({ adapter, files: Object.keys(missing), checked: [], text: path => missing[path] }).map(finding => finding.path), ['deploy/dc.sh']);
+});
+
+test('部署檢查：能力模組的 .conf 與 .compose.yaml 須成對，modules/*.env.example 同樣不可含真實秘密', () => {
+  const module = { 'deploy/modules/media.conf': 'APP_IMAGES="apps/media-server/Dockerfile=x-media"\n', 'deploy/modules/media.compose.yaml': 'services: {}\n', 'deploy/modules/media.env.example': 'MEDIA_TOKEN_SECRET=change-me\nMEDIA_STORAGE=filesystem\n' };
+  assert.deepEqual(run(deployFiles(module)), []);
+  assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.compose.yaml': undefined })), ['deploy/modules/media.conf']);
+  assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.conf': undefined })), ['deploy/modules/media.compose.yaml']);
+  assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.env.example': 'MEDIA_TOKEN_SECRET=c2b7f0a9e1d4\n' })), ['deploy/modules/media.env.example:1']);
 });

@@ -1,0 +1,18 @@
+# 受控附件：/media/ 轉給檔案服務（上傳、分段上傳與下載）。大小上限由檔案服務依 API 簽發的 token 檢查，
+# 這裡不限制也不先緩衝整個檔案，大檔才能邊收邊寫並回報進度。
+location /media/ {
+    proxy_pass http://media-server:5100;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    client_max_body_size 0;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+}
+
+# 只給檔案服務回呼 API 的內部端點，不經 nginx 對外開放
+location /api/internal/ {
+    return 404;
+}

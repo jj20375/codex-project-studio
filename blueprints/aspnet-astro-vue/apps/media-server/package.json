@@ -1,0 +1,23 @@
+{
+  "name": "@app/media-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "受控附件的檔案服務：驗證 API 簽發的 token 後收檔、比對檔頭、存入物件儲存並回呼 API；下載支援 Range。",
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env.development-media.local --watch src/main.ts",
+    "start": "node src/main.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test --test-reporter=spec \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1190.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

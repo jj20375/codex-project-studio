@@ -28,7 +28,7 @@ if (-not $SkipDb) {
 }
 $volumeFiles = @()
 if (-not $SkipVolumes) {
-  foreach ($volume in ((Conf 'BACKUP_VOLUMES') -split '\s+' | Where-Object { $_ })) {
+  foreach ($volume in (Get-ConfList 'BACKUP_VOLUMES')) {
     $latest = Get-ChildItem -Path (Join-Path $backupRoot 'volumes') -Filter "${volume}_*.tar.gz" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($latest) { $volumeFiles += [pscustomobject]@{ Volume = $volume; File = $latest } } else { Write-Host "[提醒] 沒有 volume $volume 的備份，維持原狀。" }
   }

@@ -46,7 +46,7 @@ if [[ "$skip_db" == false ]]; then
 fi
 volume_files=()
 if [[ "$skip_volumes" == false ]]; then
-  for volume in $(conf BACKUP_VOLUMES); do
+  for volume in $(conf_list BACKUP_VOLUMES); do
     file="$(ls -t "${backup_root}/volumes/${volume}_"*.tar.gz 2>/dev/null | head -1 || true)"
     if [[ -n "$file" ]]; then volume_files+=("${volume}=${file}"); else echo "[提醒] 沒有 volume ${volume} 的備份，維持原狀。"; fi
   done

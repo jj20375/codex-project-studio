@@ -63,12 +63,13 @@ if [[ -n "$environment" ]]; then
     # 本專案自己的密碼與金鑰（DB_PASSWORD、*_KEY、*_SECRET）直接產生隨機值；共用 MariaDB 的 root 密碼必須與主機上既有的一致，留給人填。
     while IFS= read -r line; do
       key="${line%%=*}"
-      if [[ "$line" =~ ^[A-Z_]+=change-me && "$key" != DB_ROOT_PASSWORD && "$key" =~ (PASSWORD|SECRET|_KEY)$ ]]; then
+      if [[ "$line" =~ ^[A-Z0-9_]+=change-me && "$key" != DB_ROOT_PASSWORD && "$key" =~ (PASSWORD|SECRET|_KEY)$ ]]; then
         echo "${key}=$(random_secret)"
       else
         echo "$line"
       fi
     done < <(tr -d '\r' < "${profile_path}.example") > "$profile_path"
+    merge_module_env "$profile_path" >/dev/null
     chmod 600 "$profile_path"
     echo "[OK] 已建立 deploy/.env.${environment}，本專案的密碼與金鑰已自動產生隨機值。"
     if uses_db; then
@@ -78,6 +79,9 @@ if [[ -n "$environment" ]]; then
     fi
     exit 1
   fi
+  # 勾選能力後才加入的模組設定（例如升級後多了檔案服務）補進既有的環境設定檔
+  added_keys="$(merge_module_env "$profile_path")"
+  [[ -n "$added_keys" ]] && info "已在 deploy/.env.${environment} 補上模組需要的設定：${added_keys}"
   # 每次部署都會覆寫 deploy/.env；檔頭註明來源，避免有人直接改 deploy/.env 後被下次部署蓋掉。
   {
     echo "# 由 deploy/deploy.sh 從 deploy/.env.${environment} 複製產生；要改設定請改 deploy/.env.${environment}。"
@@ -150,7 +154,7 @@ if [[ "$deploy_mode" == offline ]]; then
   fi
 else
   build_images "$tag" "$app_base_path" || fail "映像建置失敗，請看上面的建置輸出。"
-  for image in $(conf BASE_IMAGES); do
+  for image in $(conf_list BASE_IMAGES); do
     docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
   done
 fi
@@ -171,14 +175,14 @@ while IFS= read -r item; do
   fi
   echo "  [OK] ${image}"
 done < <(app_images)
-for image in $(conf BASE_IMAGES); do
+for image in $(conf_list BASE_IMAGES); do
   docker image inspect "$image" >/dev/null 2>&1 || { echo "  [X] 缺少映像：${image}（備份與還原需要）" >&2; image_error=1; }
 done
 if [[ "$image_error" -ne 0 ]]; then
   if [[ "$deploy_mode" == offline ]]; then
     fail "映像不齊全或前綴不符。請在開發機以同一個環境重新執行 ./deploy/export-images.sh --environment=${environment}。"
   fi
-  fail "映像不齊全。公開映像可用 docker pull 取得：$(conf BASE_IMAGES)"
+  fail "映像不齊全。公開映像可用 docker pull 取得：$(conf_list BASE_IMAGES)"
 fi
 
 # ── 共用 MariaDB ─────────────────────────────────────────────

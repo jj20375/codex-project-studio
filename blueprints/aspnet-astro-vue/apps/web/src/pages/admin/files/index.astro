@@ -1,0 +1,9 @@
+---
+/** @file 檔案庫頁（受控附件能力）：不掛在業務資料上的共用檔案；畫面在 FilesPage.vue，列表、上傳與下載都經後端 API 檢查權限。 */
+import BaseLayout from '@/app/layouts/BaseLayout.astro';
+import FilesPage from './_components/FilesPage.vue';
+---
+
+<BaseLayout title="檔案庫">
+  <FilesPage client:load />
+</BaseLayout>

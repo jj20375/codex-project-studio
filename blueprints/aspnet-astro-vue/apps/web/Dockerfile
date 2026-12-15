@@ -18,5 +18,7 @@ LABEL app.base-path=$OUTER_BASE_PATH
 # 只代入這些變數，nginx 自己的 $uri 等變數維持原樣（API_UPSTREAM 只有純前端專案使用）
 ENV NGINX_ENVSUBST_FILTER=^(TRUSTED_PROXY_CIDR|API_UPSTREAM)$
 COPY deploy/nginx/default.conf.template /etc/nginx/templates/default.conf.template
+# 勾選能力帶來的轉送規則（deploy/nginx/locations/*.conf.template）；沒有勾選時資料夾只有說明檔
+COPY deploy/nginx/locations/ /etc/nginx/templates/locations/
 COPY --from=build /src/apps/web/dist /usr/share/nginx/html
 EXPOSE 8080

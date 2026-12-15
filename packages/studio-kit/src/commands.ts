@@ -1,5 +1,6 @@
 /** @file 執行規範宣告的外部檢查指令（eslint、dotnet format、ruff 等）；只收集輸出，逾時會終止整個子程序樹。 */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { CommandResult } from './report';
 import type { Command } from './validation';
@@ -87,10 +88,11 @@ export function runCommand({ command, root }: { command: Command; root: string }
   });
 }
 
-/** 依序執行指令；--changed 模式只執行標記 changed 的項目。 @param input 指令清單、專案根目錄與模式。 @returns 每個指令的結果。 */
+/** 依序執行指令；--changed 模式只執行標記 changed 的項目，設定 when 的指令只在該路徑存在時執行。 @param input 指令清單、專案根目錄與模式。 @returns 每個指令的結果。 */
 export async function runCommands({ commands, root, changedMode }: { commands: readonly Command[]; root: string; changedMode: boolean }): Promise<CommandResult[]> {
   const results: CommandResult[] = [];
   for (const command of commands) {
+    if (command.when && !existsSync(resolve(root, command.when))) continue;
     if (!changedMode || command.changed) results.push(await runCommand({ command, root }));
   }
   return results;

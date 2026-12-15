@@ -1,7 +1,7 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.6.0';
+export const catalogVersion = '1.7.0';
 /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
 export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
@@ -224,12 +224,52 @@ export const catalog: Capability[] = [
         { name: 'department_id', type: 'bigint', nullable: true, comment: '所屬部門；沒有部門的帳號資料範圍退回 own' },
       ] },
     ] },
-  { id: 'controlled-files', name: '受控附件', group: 'modules', level: 'optional', status: 'rules_ready', summary: '先授權再上傳或下載；檔案本體與資料庫 metadata 分離。', requires: ['auth-login', 'permissions'], conflicts: [],
-    rules: ['API 決定授權並簽發限定用途與有效期間的 token；檔案服務只驗證 token、大小與檔頭並計算雜湊，不直接讀取業務資料庫。', '存檔完成後由檔案服務回呼 API，才把附件標示為可用；資料庫只存 metadata 與關聯。', '下載與匯出每次都先檢查當前授權再簽發連結；允許的檔案類型在 API 與檔案服務保持一致。', '儲存介面可切換本機檔案系統或物件儲存，憑證採最小權限帳號，不使用儲存服務的管理者帳號。'],
-    verification: ['未授權、token 過期與檔頭不符的上傳或下載被拒絕', '附件遵守所屬資源的資料範圍'] },
-  { id: 'chunked-upload', name: '分段上傳', group: 'modules', level: 'optional', status: 'planned', summary: '大型檔案分段、查詢進度、續傳與完成確認。', requires: ['controlled-files'], conflicts: [],
-    rules: ['分段協定（分段、狀態、續傳、完成）的 API 與前端契約要一起設計並有測試，不能只在既有單次上傳流程上改文字說明。'],
-    verification: ['分段、續傳與完成確認的測試'] },
+  { id: 'controlled-files', name: '受控附件', group: 'modules', level: 'optional', status: 'rules_ready', summary: '先授權再上傳或下載；檔案本體由獨立的檔案服務保存，資料庫只存 metadata。', requires: ['auth-login', 'permissions'], conflicts: [],
+    rules: [
+      'API 決定授權並簽發限定用途、檔案與有效期間的 token（上傳 30 分鐘、下載 5 分鐘）；檔案服務只驗證 token、大小與檔頭並計算雜湊，不直接讀取業務資料庫。上傳與下載的檔案本體不經過 API。',
+      '存檔完成後由檔案服務以內部秘密回呼 API，API 核對大小後才把附件標示為可用（status ready）；回呼端點不經 nginx 對外開放。資料庫只存 metadata（files）與業務資料關聯（file_attachments），不存檔案內容。',
+      '附件一律掛在業務資料上（owner_type＋owner_id），由該業務類型註冊的授權決定能否讀寫；未註冊的類型一律拒絕。列表、下載與刪除每次都重新檢查權限與資料範圍，看不到的檔案一律回 404，不洩漏是否存在。',
+      '允許的檔案類型以副檔名白名單加檔頭比對決定，API 與檔案服務各有一份且由測試確認一致；同一個檔案不可重複存入或覆蓋，已存在時回衝突。',
+      '刪除為軟刪除；逾時未完成的上傳與刪除超過保留天數的檔案，由 API 的清理工作通知檔案服務清除物件，暫存由檔案服務自己定期清除。',
+      '儲存預設為檔案服務的本機 volume（部署腳本一併備份與還原）；改用 S3 相容物件儲存時，帳號只授權該 bucket，不使用儲存服務的管理者帳號。',
+      '頁面上傳一律使用共用的上傳元件與 API 封裝，不自行實作上傳流程；下載前向 API 取得短效連結，不把 token 或物件路徑寫進頁面。',
+    ],
+    verification: ['未授權、token 過期或用途不符、檔頭與副檔名不符的上傳或下載被拒絕', '檔案服務確認前附件不可見，確認時大小不符被拒絕', '附件遵守所屬資源的權限與資料範圍（own 範圍只看得到自己上傳的）', '刪除後無法再下載，清理工作會清除逾時上傳與過期檔案', '備份還原後檔案仍可下載'],
+    dataModel: [
+      { name: 'files', comment: '上傳檔案的 metadata；檔案本體存在檔案服務', tenant: 'required', unique: [['public_id']], columns: [
+        idColumn,
+        { name: 'public_id', type: 'uuid', comment: '對外識別碼，網址與 token 使用' },
+        { name: 'original_name', type: 'string', comment: '原始檔名' },
+        { name: 'extension', type: 'string', comment: '副檔名（小寫、不含點）' },
+        { name: 'content_type', type: 'string', comment: '下載時的 Content-Type，由副檔名決定' },
+        { name: 'size_bytes', type: 'bigint', comment: '檔案大小（位元組）' },
+        { name: 'sha256', type: 'string', nullable: true, comment: '內容的 SHA-256；完成前為空' },
+        { name: 'storage_key', type: 'string', comment: '檔案服務中的物件 key' },
+        { name: 'upload_mode', type: 'string', comment: '上傳方式：single 單次、chunked 分段' },
+        { name: 'status', type: 'string', comment: '狀態：uploading 等待確認、ready 可下載' },
+        { name: 'completed_at', type: 'datetime', nullable: true, comment: '檔案服務確認存好的時間（UTC）；完成前為空' },
+        { name: 'purged_at', type: 'datetime', nullable: true, comment: '物件已從檔案服務清除的時間（UTC）；未清除為空' },
+        ...businessAudit,
+        { name: 'deleted_at', type: 'datetime', nullable: true, comment: '刪除時間（UTC）；未刪除為空' },
+        { name: 'deleted_by', type: 'bigint', nullable: true, comment: '刪除者帳號；未刪除或系統清除時為空' },
+      ] },
+      { name: 'file_attachments', comment: '檔案與業務資料的關聯', tenant: 'required', unique: [['file_id']], columns: [
+        idColumn,
+        { name: 'file_id', type: 'bigint', comment: '檔案' },
+        { name: 'owner_type', type: 'string', comment: '業務資料類型代號（例如 library、quote）' },
+        { name: 'owner_id', type: 'bigint', comment: '業務資料識別碼；沒有對應資料的類型為 0' },
+        { name: 'category', type: 'string', nullable: true, comment: '分類代號；沒有分類為空' },
+        ...businessAudit,
+      ] },
+    ] },
+  { id: 'chunked-upload', name: '分段上傳', group: 'modules', level: 'optional', status: 'rules_ready', summary: '大型檔案分段上傳，可查詢進度、中斷後續傳，最後合併並確認。', requires: ['controlled-files'], conflicts: [],
+    rules: [
+      '分段上傳沿用受控附件的授權與完成回呼：API 簽發分段用途的 token（含總大小與每段大小），檔案服務依 token 收段，合併後走與單次上傳相同的檔頭比對、存入與回呼。',
+      '協定固定為查詢進度（GET）、送一段（PUT，附 X-Chunk-Sha256）、完成（POST complete）、取消（DELETE）；同一段重送相同內容視為成功，內容不同回衝突，每段大小與總大小都要精確符合。',
+      '分段進度存在檔案服務的暫存（manifest），不寫業務資料庫；逾時未完成的分段由檔案服務清除，對應的檔案紀錄由 API 的清理工作作廢。',
+      '前端只補送缺少的分段，token 過期時向 API 換發後續傳；同一個檔案重新選擇時自動續傳，完成後清除續傳紀錄。',
+    ],
+    verification: ['分段上傳、查詢進度、中斷後只補送缺少的分段並完成', '分段雜湊不符、段大小不符、重送不同內容被拒絕', '大型檔案經 nginx 上傳不被大小限制或緩衝擋下'] },
   { id: 'notifications', name: '站內通知', group: 'modules', level: 'optional', status: 'planned', summary: '依收件人權限產生與顯示的站內通知。', requires: ['auth-login'], conflicts: [],
     rules: ['通知依收件人當時的有效權限與資料範圍產生，查詢時再依目前範圍過濾一次，避免從通知洩漏已不可見的資料。'],
     verification: ['收件人失去可見性後看不到相關通知'] },

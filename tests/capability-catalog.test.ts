@@ -62,7 +62,7 @@ test('標準資料表的表名與欄位都是 snake_case，同表欄位不重複
   }
 });
 test('每張標準資料表都有 created_at 與 updated_at；業務表另有可為空的 created_by、updated_by；不用 is_deleted', () => {
-  const businessTables = ['users', 'roles', 'user_grants', 'tenants', 'departments'];
+  const businessTables = ['users', 'roles', 'user_grants', 'tenants', 'departments', 'files', 'file_attachments'];
   for (const item of catalog) for (const table of item.dataModel ?? []) {
     if (table.extend) continue;
     const columns = new Map(table.columns.map(column => [column.name, column]));
@@ -116,4 +116,15 @@ test('啟用多組織：租戶資料表加上不可為空的 tenant_id 並改成
   assert.equal(model.get('multi-tenant')![0].name, 'tenants');
   // 解析是純函式，不改動目錄本身
   assert.ok(!catalog.find(item => item.id === 'permissions')!.dataModel!.find(table => table.name === 'roles')!.columns.some(column => column.name === 'tenant_id'));
+});
+test('受控附件與分段上傳：有標準資料表與可驗收的規則，分段上傳依賴受控附件', () => {
+  const [files] = capabilitiesById(['controlled-files']);
+  assert.deepEqual(files.dataModel?.map(table => table.name), ['files', 'file_attachments']);
+  assert.deepEqual(files.dataModel?.find(table => table.name === 'files')?.unique, [['public_id']]);
+  assert.ok(files.verification.some(item => /備份還原/.test(item)));
+  const [chunked] = capabilitiesById(['chunked-upload']);
+  assert.equal(chunked.status, 'rules_ready');
+  assert.deepEqual(chunked.requires, ['controlled-files']);
+  assert.match(chunked.rules.join('\n'), /X-Chunk-Sha256/);
+  assert.deepEqual(resolveSelection({ selected: ['chunked-upload'] }).capabilities.filter(id => ['controlled-files', 'permissions', 'auth-login'].includes(id)).sort(), ['auth-login', 'controlled-files', 'permissions']);
 });

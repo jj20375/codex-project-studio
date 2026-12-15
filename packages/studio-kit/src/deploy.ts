@@ -1,4 +1,4 @@
-/** @file 部署資料夾檢查：必要腳本存在且 .sh 與 .ps1 成對、各環境有 .env 範本、範本不含真實秘密、真正的環境變數檔沒有進版控，以及腳本的換行與編碼能在目標機執行；純函式，只比對呼叫端提供的檔案清單與文字。 */
+/** @file 部署資料夾檢查：必要腳本存在且 .sh 與 .ps1 成對、各環境有 .env 範本、範本（含能力模組 modules/*.env.example）不含真實秘密、能力模組的 .conf 與 .compose.yaml 成對、真正的環境變數檔沒有進版控，以及腳本的換行與編碼能在目標機執行；純函式，只比對呼叫端提供的檔案清單與文字。 */
 import { posix } from 'node:path';
 import type { Finding, TextOf } from './types';
 import type { DeployAdapter } from './validation';
@@ -86,7 +86,22 @@ export function checkDeploy({ adapter, files, checked = files, text }: { adapter
     if (!present.has(path)) findings.push({ rule: 'deploy', path, message: `缺少 ${environment} 環境的設定範本 .env.${environment}.example；部署腳本第一次執行時會從它複製出 deploy/.env.${environment}` });
   }
 
+  // 能力模組（modules/<名稱>.conf、.compose.yaml、.env.example）：部署腳本依 .conf 加入映像與備份 volume、依 .compose.yaml 加入服務，缺一個就會部署出不完整的環境
+  const moduleDir = `${dir}/modules`;
+  const moduleFiles = files.filter(path => posix.dirname(path) === moduleDir);
+  const modulePresent = new Set(moduleFiles);
+  for (const path of moduleFiles) {
+    const match = /^(.+)\.(conf|compose\.yaml)$/.exec(posix.basename(path));
+    if (!match) continue;
+    const partner = `${moduleDir}/${match[1]}.${match[2] === 'conf' ? 'compose.yaml' : 'conf'}`;
+    if (!modulePresent.has(partner)) findings.push({ rule: 'deploy', path, message: `${posix.basename(path)} 沒有對應的 ${posix.basename(partner)}；能力模組的部署設定須同時提供 .conf（映像與備份 volume）與 .compose.yaml（服務）` });
+  }
+
   const contentChecked = new Set(checked);
+  for (const path of moduleFiles.filter(item => contentChecked.has(item) && item.endsWith('.env.example'))) {
+    const source = text(path);
+    if (source !== undefined) findings.push(...exampleSecrets({ path, source }));
+  }
   for (const path of inDir.filter(item => contentChecked.has(item))) {
     const name = posix.basename(path);
     if (/^\.env(?:\.|$)/.test(name) && !name.endsWith('.example')) {

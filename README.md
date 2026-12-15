@@ -225,7 +225,7 @@ docker compose up -d --build
 - 「專案範本」頁可為每個範本設定各項能力是必要、預設啟用、選配或不提供。設定變更會產生新的設定版本；已建立的聊天保留建立當時的快照（能力目錄版本、範本設定版本與能力代號），存於 `sessions.selection`（migration `006_template_capabilities`）。
 - 畫面只負責操作體驗；建立聊天時伺服器會重新解析相依與互斥，不合法的組合回應 400。
 - 勾選結果會連同規範條文與驗證項目注入開發者指示，並要求 Codex 把範本名稱、版本與能力代號寫進新專案的 `AGENTS.md`。
-- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起（最新為 1.5.0），帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；1.5.0 起單站 Docker、多站單一入口／IIS、同網域子路徑部署與離線交付也是可建立的模組（astro-nestjs 2.2.0 提供單站 Docker 與離線交付）。受控附件僅有規範，分段上傳、站內通知與公開網站仍在規劃中。
+- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起（最新為 1.6.0），帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；1.5.0 起單站 Docker、多站單一入口／IIS、同網域子路徑部署與離線交付也是可建立的模組（astro-nestjs 2.2.0 提供單站 Docker 與離線交付）。能力目錄 1.7.0 與 ASP.NET Core 10 + Astro Vue 完整藍圖 1.6.0 起，受控附件與分段上傳也是可建立的模組（同版的純後端、純前端藍圖與 astro-nestjs 2.3.0 只更新共用部署腳本）（見下方「受控附件與檔案服務」；只在前後端完整藍圖提供，純後端與純前端藍圖不含）。站內通知與公開網站仍在規劃中。
 
 ### 新專案統一規範
 
@@ -244,7 +244,16 @@ docker compose up -d --build
 - **一支指令、三個環境**：`./deploy/deploy.sh --environment=development|demo|production`（Windows 用同名的 `.ps1`，參數相同）。環境差異只放 `deploy/.env.<環境>`（不進版控，第一次執行會從 `.example` 建立並產生隨機密碼），專案差異放 `deploy/deploy.conf`；腳本 `deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 是藍圖固定檔，各專案內容相同。
 - **共用 MariaDB**：每台主機一個共用資料庫，`ensure-shared-db` 依專案代號建立本專案自己的資料庫與帳號（例如 `restaurant-pos` → `restaurant_pos`／`restaurant_pos_app`）；主機上還沒有時加 `--start-shared-db` 建立。`--migrate` 以一次性容器套用 migration，`--bootstrap` 另外建立第一個管理員；部署前比對資料庫與程式的 migration，落後時要求加 `--migrate`。
 - **模組**：「單站 Docker」附主機 nginx（HTTPS）範例；「多站單一入口／IIS」附 IIS `web.config`，並一併啟用「同網域子路徑部署」（`OUTER_BASE_PATH` 在建置前端時寫入，映像標籤記錄前綴，不符時部署會停下，另附本機 dev-proxy 驗證）；「離線交付」附 `export-images`，在 Mac 上也打包 linux/amd64 映像成單一 tar.gz，目標機以 `--offline` 載入。
-- **studio check 的部署檢查**：必要腳本存在、`.sh` 與 `.ps1` 成對、`.sh` 以 bash shebang 開頭且為 LF、`.ps1` 為 UTF-8 BOM、每個環境都有 `.example` 範本、`deploy/.env.<環境>` 沒有被加入版控，以及範本裡的密碼、金鑰與連線字串密碼只能留空或 `change-me…`。
+- **studio check 的部署檢查**：必要腳本存在、能力模組（`deploy/modules/`）的 `.conf` 與 `.compose.yaml` 成對、`.sh` 與 `.ps1` 成對、`.sh` 以 bash shebang 開頭且為 LF、`.ps1` 為 UTF-8 BOM、每個環境都有 `.example` 範本、`deploy/.env.<環境>` 沒有被加入版控，以及範本裡的密碼、金鑰與連線字串密碼只能留空或 `change-me…`。
+
+### 受控附件與檔案服務
+
+能力目錄 1.7.0、`aspnet-astro-vue` 1.6.0 起，「受控附件」與「分段上傳」是可建立的模組，整理自既有專案的檔案服務（報價系統的 file-server、官網與叫號系統的 media-server）：
+
+- **檔案服務 `apps/media-server`**：Node 24 直接執行 TypeScript，不經過 API 收送檔案本體。API 先檢查權限、類型與大小並簽發限定用途與期限的 token；檔案服務驗證 token、比對檔頭、計算 SHA-256，存好後回呼 API 才標成可用。同一個檔案不可覆蓋，下載支援 Range，暫存與逾時上傳自動清理。儲存預設為 volume，可改 S3 相容物件儲存。
+- **API 模組 `Modules/Files`**：標準資料表 `files`、`file_attachments`；附件一律掛在業務資料上，由該業務類型註冊的授權決定能否讀寫，看不到的檔案回 404。刪除為軟刪除，背景工作清除逾時上傳與過期檔案的物件。
+- **前端**：共用的 `FileUpload.vue`（進度、取消）與 `filesApi.ts`，「管理 → 檔案庫」為使用範例。勾選分段上傳時，大於 32 MB 的檔案自動分段（每段附 SHA-256）、中斷或重新整理後只補送缺少的分段。
+- **部署**：能力自帶 `deploy/modules/media.*`（服務、映像、`media-data` volume 與環境範本）與 nginx `/media/` 轉送規則；部署腳本自動合併、自動產生秘密，備份與還原一併處理檔案。`studio check` 另外檢查能力模組設定成對與範本秘密，並在有檔案服務時執行它的型別檢查與測試。
 
 ### 架構藍圖與驗收
 

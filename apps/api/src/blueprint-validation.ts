@@ -2,8 +2,10 @@
 import { z } from 'zod';
 import { catalog, codeLayers } from './capability-catalog';
 
-/** 一個版本所含文字檔的總大小，保留內部 RPC 的編碼空間。 */
-export const blueprintByteLimit = 1024 * 1024;
+/** 一個版本所含文字檔（基礎骨架加全部模組）的總大小；runner 的 RPC 上限（apps/runner/src/main.ts）保留 JSON 編碼空間，主機檔案服務與 runner 的建置上限須一致。 */
+export const blueprintByteLimit = 4 * 1024 * 1024;
+/** 一個版本最多的來源檔數（基礎骨架加全部模組，不含 architecture.blueprint.json）；主機檔案服務一次讀取時另含宣告檔。 */
+export const blueprintFileLimit = 599;
 /** 架構藍圖的來源檔名。 */
 export const blueprintManifest = 'architecture.blueprint.json';
 /** 環境變數範例檔：.env.example 或依命名規範的 .env.<模式>-<應用>.local.example、.env.<環境>.example；只有範例可以匯入，真正的 .env 檔一律拒絕。 @param name 檔名。 @returns 是否為範例檔。 */

@@ -7,7 +7,7 @@ import { catalog, catalogVersion, codeLayers, effectiveCatalog, resolveDataModel
 import { config } from './config';
 import { needsUsingSort, sortUsings } from './csharp-usings';
 import { localFiles } from './local-files';
-import { blueprintByteLimit, blueprintManifest, blueprintSchema, blueprintScopeProblem, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
+import { blueprintByteLimit, blueprintFileLimit, blueprintManifest, blueprintSchema, blueprintScopeProblem, blueprintVersionInput, conventionsPath, safeBlueprintPath, type BlueprintManifest } from './blueprint-validation';
 import { rpc } from './runner';
 import { findTemplate } from './templates';
 import { identifier, parse } from './validation';
@@ -86,7 +86,7 @@ export async function readBlueprintDraft(id: string): Promise<BlueprintRelease> 
   if (scopeProblem) throw new BadRequestException(scopeProblem);
   const paths = [...manifest.files, ...modules.flatMap(([, module]) => module.files)];
   checkBlueprintPaths(paths);
-  if (paths.length > 299) throw new BadRequestException('藍圖最多可含 299 個來源檔');
+  if (paths.length > blueprintFileLimit) throw new BadRequestException(`藍圖最多可含 ${blueprintFileLimit} 個來源檔`);
   const files = await localFiles<BlueprintFile[]>({ method: 'blueprintRead', input: { ...input, paths: [...paths, blueprintManifest] } });
   const last = files.pop();
   if (last?.text !== entry.text) throw new ConflictException('藍圖宣告已變更，請重新預覽');
@@ -296,7 +296,7 @@ export function renderBlueprint({ release, name, capabilities }: {
 /** 確保展開參數後的檔案仍符合寫入上限。 */
 function enforceSize(files: BlueprintFile[]) {
   const bytes = files.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0);
-  if (bytes > blueprintByteLimit || Buffer.byteLength(JSON.stringify(files)) > 1_900_000) {
+  if (bytes > blueprintByteLimit || Buffer.byteLength(JSON.stringify(files)) > blueprintByteLimit * 2) {
     throw new BadRequestException('展開後的檔案超過藍圖容量上限');
   }
 }

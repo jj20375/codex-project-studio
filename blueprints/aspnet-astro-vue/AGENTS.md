@@ -9,7 +9,7 @@
 - 每個可獨立執行的程式放 `apps/<應用>/`（例如 `apps/api`、`apps/web`）；之後加入的服務也放在 `apps/` 底下，例如媒體服務一律叫 `apps/media-server`。同一套程式服務多個站台時，站台各自的設定與頁面放 `sites/<站台>/`。
 - `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律經由 `shared/api/apiClient.ts`，API 位址由 `PUBLIC_API_BASE_URL` 決定（不填為同源 `/api`，開發時由 Vite proxy 轉送），元件與 `*Api.ts` 不自己組網址。前端的資料夾排法見下方「前端」。
 - `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫、登入與權限）。業務規則不放這裡。
-- `Modules/Accounts/`：員工帳號、登入與帳號管理。`Modules/Access/`：角色、個人授權與有效權限計算。`Modules/Audit/`：稽核紀錄。勾選能力時另有 `Modules/Tenants/`（多組織）與 `Modules/Departments/`（部門樹）。
+- `Modules/Accounts/`：員工帳號、登入與帳號管理。`Modules/Access/`：角色、個人授權與有效權限計算。`Modules/Audit/`：稽核紀錄。勾選能力時另有 `Modules/Tenants/`（多組織）、`Modules/Departments/`（部門樹）與 `Modules/Files/`（受控附件）。
 - 選配模組以 `IAppModule` 自行註冊服務、以 `IModelContributor` 調整資料模型、以 `IPermissionGroup` 宣告權限，啟動時自動發現；基礎程式不引用選配模組，移除模組資料夾即可移除能力。
 
 ## 後端分層
@@ -52,6 +52,13 @@
 - 舊的 refresh token 在寬限秒數後又被使用，視為盜用：整次登入撤銷並寫警告紀錄（加上稽核紀錄能力後改寫稽核）；寬限時間內（多個分頁同時換發）只回 409 請重試。
 - access token 的簽章金鑰 `Auth__AccessTokenKey` 是秘密，只放環境變數檔（見「安全與設定」），不可使用範例值。
 - 第一個管理員以 `npm run users:create-admin -- <電子郵件>` 建立，密碼在終端機輸入，不放進參數或環境變數檔。
+
+## 附件與檔案服務（勾選受控附件時）
+
+- 檔案本體由 `apps/media-server` 保存，不經過 API、不存資料庫；資料庫只有 `files`（metadata）與 `file_attachments`（掛在哪一筆業務資料）。說明見 `apps/media-server/README.md`。
+- 業務功能要收附件時：實作 `IFileOwnerPolicy`（`Modules/Files/FileOwners.cs`，以 `owner_type` 區分，例如 `quote`）並在模組註冊，依該筆業務資料的權限與資料範圍回傳能否讀寫；未註冊的類型一律拒絕。頁面用共用的 `FileUpload.vue` 與 `shared/api/filesApi.ts`，不自己寫上傳流程。
+- 允許的檔案類型同時改 `Modules/Files/FileTypes.cs` 與 `apps/media-server/src/file-types.ts`（測試會比對兩邊一致）；不要加入可執行檔或 HTML、SVG 這類可在瀏覽器執行的類型。
+- 下載一律先呼叫 `GET /api/files/{id}/download-url` 取得 5 分鐘的連結，不把 token、物件 key 或檔案服務的網址寫進頁面或資料庫。
 
 ## 前端
 

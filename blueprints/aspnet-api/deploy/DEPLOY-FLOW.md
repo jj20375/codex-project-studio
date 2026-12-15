@@ -15,6 +15,8 @@
 | `iis/web.config` | 多站單一入口：IIS 反向代理設定（勾選「多站單一入口／IIS」才有） | 依主機修改 |
 | `host/nginx-site.conf.example` | 單站部署：主機 nginx 處理 HTTPS 的範例（勾選「單站 Docker 部署」才有） | 複製後修改 |
 | `nginx/dev-proxy.conf.template` | 本機模擬前置代理，驗證子路徑部署（勾選「同網域子路徑部署」才有） | 可以 |
+| `modules/<名稱>.conf`、`.compose.yaml`、`.env.example` | 勾選能力帶來的服務（例如受控附件的 `media`）：映像與備份 volume、compose 服務、環境設定範本 | 隨能力升級，原則上不要改 |
+| `nginx/locations/<名稱>.conf.template` | 勾選能力帶來的 nginx 轉送規則（例如 `/media/`） | 隨能力升級 |
 
 第一次在 macOS／Linux 執行前，先給腳本執行權限：`chmod +x deploy/*.sh`（或每次用 `bash deploy/deploy.sh …` 執行）。
 Windows 若出現「因為這個系統上已停用指令碼執行」，在同一個視窗執行 `Set-ExecutionPolicy -Scope Process Bypass` 後再執行。
@@ -28,6 +30,16 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 - **web**：提供前端靜態檔，並把 `/api/` 轉給 api；瀏覽器永遠同源呼叫 API。
 - **api**：不對外開放 port，只有 web 連得到。
 - **共用 MariaDB**：一台主機一個，各專案用自己的資料庫與帳號（`deploy.conf` 的 `DB_NAME`、`DB_USER`）。主機上還沒有時，部署加 `--start-shared-db` 會用 `shared-db/compose.yaml` 建立一個。
+
+### 能力模組（deploy/modules/）
+
+勾選需要額外服務的能力時（例如「受控附件」帶來檔案服務 `media-server`），設定放在 `deploy/modules/`，腳本自動合併，不用改 `compose.yaml` 或 `deploy.conf`：
+
+- `<名稱>.compose.yaml` 與 `deploy/compose.yaml` 一起使用（`dc.sh`、部署、備份都會帶上）。
+- `<名稱>.conf` 的 `APP_IMAGES`、`BASE_IMAGES`、`BACKUP_VOLUMES` 接在 `deploy.conf` 的同名設定後面：一起建置、打包、備份與還原。
+- `<名稱>.env.example` 列出模組需要的環境設定。每次部署時，`deploy/.env.<環境>` 還沒有的 key 會自動補上，值為 `change-me` 的密碼與金鑰自動產生隨機值；要調整時改 `deploy/.env.<環境>`。
+
+受控附件的檔案預設存在 `media-data` volume，已列在 `BACKUP_VOLUMES`，`backup.sh`／`restore.sh` 會與資料庫一起處理。改用外部 S3 相容儲存（`MEDIA_STORAGE=s3`）時，檔案的備份由該儲存負責。
 
 ## 三個環境
 
@@ -118,6 +130,7 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 ```
 
 - 備份只處理本專案的資料庫，不碰共用 MariaDB 上其他專案的資料庫。
+- 勾選能力帶來的 volume（例如受控附件的 `media-data`）由 `deploy/modules/*.conf` 自動加入備份與還原；資料庫與檔案請一起還原，避免附件紀錄與檔案對不上。
 - 舊備份保留 `BACKUP_KEEP_DAYS` 天（預設 7）。
 - 可用 crontab 或 Windows 工作排程器每天執行；範例見 `backup.sh`／`backup.ps1` 的檔頭。
 

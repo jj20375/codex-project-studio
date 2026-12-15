@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-astro-vue",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "ASP.NET Core 10 + EF Core（MariaDB）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
   "sync": {},
   "layers": {
@@ -133,6 +133,10 @@
       "target": "directory",
       "pattern": "^(?:_components|[a-z0-9]+(?:-[a-z0-9]+)*|\\[[a-zA-Z]+\\])$",
       "message": "pages 下的資料夾即網址路徑，須為 kebab-case（或動態路由 [id]）；頁面私有的元件放在 _components/"
+    },
+    {
+      "include": "apps/media-server/{src,test}/*.ts",
+      "style": "kebab-case"
     }
   ],
   "headers": [
@@ -148,6 +152,11 @@
     },
     {
       "include": "apps/web/src/**/*.ts",
+      "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/",
+      "message": "第一行須有 @file 文件註解"
+    },
+    {
+      "include": "apps/media-server/{src,test}/*.ts",
       "pattern": "^/\\*\\* @file [^\\r\\n]+\\*/",
       "message": "第一行須有 @file 文件註解"
     },
@@ -213,6 +222,11 @@
       "include": "apps/web/src/**/*.{ts,vue}",
       "forbid": "location\\.(?:assign|replace)\\(\\s*['\"`]/",
       "message": "頁面跳轉用 window.location.assign(appPath('/路徑'))，專案掛在子路徑（OUTER_BASE_PATH）時才不會跳到網域根目錄"
+    },
+    {
+      "include": "apps/media-server/{src,test}/*.ts",
+      "forbid": ":\\s*any\\b",
+      "message": "請使用明確型別或 unknown"
     }
   ],
   "fixed": [
@@ -262,6 +276,13 @@
       "name": "前端型別檢查（astro check + vue-tsc）",
       "run": "npm run check --workspace apps/web",
       "timeoutSeconds": 600
+    },
+    {
+      "id": "media-check",
+      "name": "檔案服務型別檢查與測試（勾選受控附件時）",
+      "run": "npm ci --prefix apps/media-server && npm run check --prefix apps/media-server && npm test --prefix apps/media-server",
+      "timeoutSeconds": 600,
+      "when": "apps/media-server/package.json"
     }
   ],
   "adapters": {

@@ -1,0 +1,54 @@
+# 受控附件能力的 compose 設定，部署腳本自動與 deploy/compose.yaml 合併（不要直接下 docker compose）。
+# 檔案服務只在 compose 內網：瀏覽器經 web（nginx）的 /media/ 上傳與下載，API 以內部位址呼叫清除端點，檔案服務以 http://api:8080 回呼 API。
+# 預設把檔案存在 media-data volume（backup／restore 會一起處理）；要改用外部 S3 相容儲存時在 deploy/.env.<環境> 設 MEDIA_STORAGE=s3 與 MEDIA_S3_*。
+services:
+  media-server:
+    image: ${PROJECT}-media:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    environment:
+      MEDIA_TOKEN_SECRET: ${MEDIA_TOKEN_SECRET:?請在 deploy/.env 設定 MEDIA_TOKEN_SECRET}
+      MEDIA_CALLBACK_SECRET: ${MEDIA_CALLBACK_SECRET:?請在 deploy/.env 設定 MEDIA_CALLBACK_SECRET}
+      MEDIA_API_URL: http://api:8080
+      MEDIA_STORAGE: ${MEDIA_STORAGE:-filesystem}
+      MEDIA_S3_ENDPOINT: ${MEDIA_S3_ENDPOINT:-}
+      MEDIA_S3_REGION: ${MEDIA_S3_REGION:-}
+      MEDIA_S3_BUCKET: ${MEDIA_S3_BUCKET:-}
+      MEDIA_S3_ACCESS_KEY: ${MEDIA_S3_ACCESS_KEY:-}
+      MEDIA_S3_SECRET_KEY: ${MEDIA_S3_SECRET_KEY:-}
+      MEDIA_STALE_UPLOAD_HOURS: ${MEDIA_STALE_UPLOAD_HOURS:-24}
+    volumes:
+      - media-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  api:
+    environment:
+      Media__TokenSecret: ${MEDIA_TOKEN_SECRET:?請在 deploy/.env 設定 MEDIA_TOKEN_SECRET}
+      Media__CallbackSecret: ${MEDIA_CALLBACK_SECRET:?請在 deploy/.env 設定 MEDIA_CALLBACK_SECRET}
+      Media__InternalUrl: http://media-server:5100
+      Media__MaxUploadMegabytes: ${MEDIA_MAX_UPLOAD_MB:-50}
+      Media__MaxChunkedUploadMegabytes: ${MEDIA_MAX_CHUNKED_UPLOAD_MB:-4096}
+      Media__StaleUploadHours: ${MEDIA_STALE_UPLOAD_HOURS:-24}
+      Media__PurgeAfterDays: ${MEDIA_PURGE_AFTER_DAYS:-30}
+
+  # web 的 nginx 啟動時要解析得到 media-server（deploy/nginx/locations/media.conf.template）
+  web:
+    depends_on:
+      - media-server
+
+volumes:
+  media-data:

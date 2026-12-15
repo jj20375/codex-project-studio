@@ -178,7 +178,7 @@ const server = createServer(async (request, response) => {
     let bytes = 0;
     for await (const chunk of request) {
       bytes += chunk.length;
-      if (bytes > (request.url === '/local-file' ? 30_000_000 : 2_000_000)) throw new Error('RPC payload too large');
+      if (bytes > (request.url === '/local-file' ? 30_000_000 : 12_000_000)) throw new Error('RPC payload too large');
       chunks.push(chunk);
     }
     /** API 負責業務參數驗證；runner 另限制可用方法與工作目錄。 */

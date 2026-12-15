@@ -1,5 +1,5 @@
 {
-  "version": "2.2.0",
+  "version": "2.3.0",
   "files": [
     ".dockerignore",
     ".editorconfig",
@@ -80,7 +80,7 @@
       ]
     },
     "offline-delivery": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "files": [
         "deploy/export-images.sh",
         "deploy/export-images.ps1"
