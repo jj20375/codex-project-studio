@@ -4,7 +4,7 @@
 
 使用 Node.js 24.15 以上，執行 `npm ci`。在兩個終端分別執行 `npm run dev:api` 與 `npm run dev:web`，開啟 Astro 顯示的網址。前端開發伺服器會轉送 `/api` 到本機 3001 埠。
 
-交付前執行 `npm run check`、`npm run build` 與 `npm test`。部署時在反向代理提供同源的 `/api` 路由；部署用的環境變數檔放 `deploy/.env.<環境>`，不進版控。
+交付前執行 `npm run check`、`npm run build` 與 `npm test`。部署用 `./deploy/deploy.sh --environment=<development|demo|production>`（Windows 用同名的 `.ps1`）：建置 api 與 web 兩個映像，web（nginx）提供前端並把同源的 `/api` 轉給 api。各環境設定在 `deploy/.env.<環境>`，不進版控；離線交付、回退與排錯見 `deploy/DEPLOY-FLOW.md`。
 
 ## 常用指令
 

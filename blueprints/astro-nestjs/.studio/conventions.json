@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "astro-nestjs",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Astro 前端搭配 NestJS 後端：Controller、Service、Repository 分層，並避免重複 UI",
   "sync": {},
   "layers": {
@@ -56,7 +56,14 @@
       "apps/api/package.json",
       "apps/web/package.json",
       "apps/api/tsconfig.json",
-      "apps/web/tsconfig.json"
+      "apps/web/tsconfig.json",
+      "apps/api/Dockerfile",
+      "apps/web/Dockerfile",
+      ".dockerignore",
+      "deploy/deploy.conf",
+      "deploy/compose.yaml",
+      "deploy/nginx/default.conf.template",
+      "deploy/DEPLOY-FLOW.md"
     ]
   },
   "naming": [
@@ -157,7 +164,22 @@
   ],
   "fixed": [
     ".editorconfig",
-    ".prettierrc"
+    ".prettierrc",
+    "deploy/compose-lib.sh",
+    "deploy/compose-lib.ps1",
+    "deploy/deploy.sh",
+    "deploy/deploy.ps1",
+    "deploy/dc.sh",
+    "deploy/dc.ps1",
+    "deploy/backup.sh",
+    "deploy/backup.ps1",
+    "deploy/restore.sh",
+    "deploy/restore.ps1",
+    "deploy/ensure-shared-db.sh",
+    "deploy/ensure-shared-db.ps1",
+    "deploy/repair-after-wakeup.sh",
+    "deploy/repair-after-wakeup.ps1",
+    "deploy/shared-db/compose.yaml"
   ],
   "adapters": {
     "tsx-duplicate-ui": {
@@ -182,6 +204,23 @@
         "tests/**/*.mjs"
       ],
       "maxLines": 1000
+    },
+    "deploy": {
+      "dir": "deploy",
+      "scripts": [
+        "compose-lib",
+        "deploy",
+        "dc",
+        "backup",
+        "restore",
+        "ensure-shared-db",
+        "repair-after-wakeup"
+      ],
+      "environments": [
+        "development",
+        "demo",
+        "production"
+      ]
     }
   }
 }

@@ -1,0 +1,51 @@
+# 部署用的 compose stack：api（NestJS）與 web（nginx 提供前端並轉送 /api）。
+#
+# 不要直接下 docker compose，一律透過腳本，才會帶上 deploy/deploy.conf 與 deploy/.env：
+#   部署：./deploy/deploy.sh --environment=<development|demo|production>
+#   維運：./deploy/dc.sh ps | logs -f api | restart
+# 流程見 deploy/DEPLOY-FLOW.md。
+name: ${PROJECT:?請透過 deploy/deploy.sh 或 deploy/dc.sh 執行}
+
+# Docker 預設的 json-file 日誌不會輪替，長期執行會把磁碟塞滿。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  api:
+    image: ${PROJECT}-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 384M
+
+  web:
+    image: ${PROJECT}-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - api
+    environment:
+      # 只有從這個位址或網段連進來的請求，才採信它帶的 X-Forwarded-For 作為使用者 IP
+      TRUSTED_PROXY_CIDR: ${TRUSTED_PROXY_CIDR:-127.0.0.1/32}
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:?請在 deploy/.env 設定 WEB_PORT}:8080"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M

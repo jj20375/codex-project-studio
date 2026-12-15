@@ -100,7 +100,7 @@ export class LocalFiles {
   /** 封閉的藍圖匯入，只讀已登記根目錄內明列的文字檔，整批受容量限制。 */
   async blueprintRead({ root, paths, excludes }) {
     validateExcludes(excludes);
-    if (typeof root !== 'string' || !isAbsolute(root) || !Array.isArray(paths) || !paths.length || paths.length > 200) throw Error('無效的藍圖檔案清單');
+    if (typeof root !== 'string' || !isAbsolute(root) || !Array.isArray(paths) || !paths.length || paths.length > 300) throw Error('無效的藍圖檔案清單');
     const info = await lstat(root);
     const connection = { root, device: info.dev, inode: info.ino, excludes };
     const files = [];
@@ -118,7 +118,8 @@ export class LocalFiles {
           const buffer = Buffer.alloc(stat.size + 1);
           const { bytesRead } = await file.read({ buffer });
           if (bytesRead !== stat.size || (await file.stat()).mtimeMs !== stat.mtimeMs) throw Error('檔案已改變');
-          const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead));
+          // 保留 BOM：藍圖的 .ps1 必須帶 UTF-8 BOM（Windows PowerShell 5.1 才讀得懂中文），去掉會讓建出的專案檢查失敗
+          const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, bytesRead));
           if (text.includes('\0')) throw Error('只能匯入文字檔');
           bytes += bytesRead;
           files.push({ path, text });

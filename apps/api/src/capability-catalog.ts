@@ -1,7 +1,7 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.5.0';
+export const catalogVersion = '1.6.0';
 /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
 export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
@@ -236,12 +236,14 @@ export const catalog: Capability[] = [
   { id: 'public-site', name: '公開網站', group: 'modules', level: 'optional', status: 'planned', summary: '不需登入的對外網站，可與管理後台並存。', appliesTo: 'frontend', requires: [], conflicts: [],
     rules: ['公開網站與管理後台分離路由、內容與建置產物；公開產物不得夾帶管理入口或管理 API 的憑證。'],
     verification: ['公開建置產物中沒有管理頁面與管理路由'] },
-  { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '單一入口的容器部署，以反向代理維持同源。', requires: [], conflicts: ['topology-multisite'],
-    rules: ['各應用以獨立 Dockerfile 分離建置與執行階段；瀏覽器經反向代理以同源路徑呼叫 API 與檔案服務。', '秘密只放環境變數檔（部署為 deploy/.env.<環境>）並提供同名的 .example 範本；容器以非 root 執行，資料庫帳號與資料依專案隔離，不寫死其他專案的網路、port 或容器名稱。'],
-    verification: ['容器可建置並啟動，健康檢查端點有回應'] },
-  { id: 'topology-multisite', name: '多站單一入口／IIS', group: 'topology', level: 'optional', status: 'planned', summary: '多個站台共用一個入口，以路徑前綴或 IIS 轉送。', requires: [], conflicts: ['topology-single'],
-    rules: ['先向使用者確認入口拓撲、各站路徑前綴與是否經 IIS，再設計路由與靜態資源的基底路徑；附回退步驟與部署檢查表。'],
-    verification: ['各站在其路徑前綴下可載入頁面與靜態資源'] },
+  { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '一支部署指令、三個環境；web（nginx）提供前端並以同源 /api 轉給 API，資料庫用主機上的共用 MariaDB。', requires: [], conflicts: ['topology-multisite'],
+    rules: [
+      '部署機制統一放 deploy/：deploy、dc、compose-lib、backup、restore、ensure-shared-db、repair-after-wakeup 各有 .sh 與 .ps1 兩版且參數相同，是藍圖固定檔；專案差異放 deploy/deploy.conf（不含秘密），環境差異放 deploy/.env.development|demo|production（不進版控，附 .example 範本）。一切操作經這些腳本，不直接下 docker compose。',
+      '各應用以獨立 Dockerfile 分離建置與執行階段，容器以非 root 執行；瀏覽器經 web 容器的 nginx 以同源路徑呼叫 API，API 不對外開 port。前置代理只信任 TRUSTED_PROXY_CIDR 帶來的 X-Forwarded-For。',
+      '資料庫使用主機上的共用 MariaDB：ensure-shared-db 以 root 建立本專案自己的資料庫與帳號（名稱由專案代號展開），帳號只授權本專案的資料庫；不寫死其他專案的網路、port、container 或資料庫名稱。schema 變更以 --migrate 用一次性容器套用，全新資料庫用 --bootstrap 建立第一個管理員。',
+      '備份只處理本專案的資料庫與 deploy.conf 列出的 volume，還原前要求確認並在失敗時把服務啟動回來；新增服務、volume 或環境變數時同步更新 compose、三個環境範本與 DEPLOY-FLOW.md。',
+    ],
+    verification: ['deploy --environment=development 可建置、啟動並等到健康檢查回報資料庫正常', 'backup 產生備份，restore 還原後服務恢復', 'studio check 的部署檢查通過（腳本成對、範本沒有真正的秘密）'] },
   { id: 'deployment-base-path', name: '同網域子路徑部署', group: 'topology', level: 'optional', status: 'rules_ready', summary: '本機與正式環境預設從 / 進入，demo 可掛在 /專案代號/ 下，共用網域即可部署。', requires: [], conflicts: [],
     rules: [
       '以各環境的 OUTER_BASE_PATH 統一設定對外掛載點：空字串表示根目錄，供本機開發及正式環境預設使用；共用網域的 demo 可填 /project-name。前綴須以 / 開頭，由小寫英數、連字號或底線組成非空路徑段，不接受尾斜線或完整網址。使用範例環境檔與部署文件說明如何切換及何時需要重建前端。',
@@ -250,9 +252,20 @@ export const catalog: Capability[] = [
       '如使用登入 cookie，名稱按專案區分，Path 涵蓋該專案需要 cookie 的對外路徑，設定、換發與刪除使用一致的 Path。若使用瀏覽器儲存，鍵名也按專案區分，避免與共用網域的其他專案互相覆蓋。',
     ],
     verification: ['用本機反向代理驗證根目錄及子路徑兩種模式，檢查首頁、深層頁面直接開啟與重新整理、靜態資源及 API 均可使用', '子路徑入口補斜線後保留查詢字串，相似前綴與未掛載路徑不會誤送到本專案', '若有登入或檔案模組，兩種模式皆驗證登入、換發、登出與下載連結使用正確對外路徑'] },
-  { id: 'offline-delivery', name: '離線交付', group: 'delivery', level: 'optional', status: 'planned', summary: '把映像檔與設定打包，在無法連網的環境部署。', requires: [], conflicts: [],
-    rules: ['提供映像檔打包與載入步驟、版本標記與回退方式；交付內容不含 .env 等秘密。'],
-    verification: ['依交付文件可在未連網環境載入映像並啟動'] },
+  { id: 'topology-multisite', name: '多站單一入口／IIS', group: 'topology', level: 'optional', status: 'rules_ready', summary: '多個專案共用一個網域，由 IIS（或其他前置代理）依路徑前綴轉送到各專案的 port。', requires: ['deployment-base-path'], conflicts: ['topology-single'],
+    rules: [
+      '每個專案在入口主機上有自己的路徑前綴（/專案代號，等於 OUTER_BASE_PATH）與自己的 WEB_PORT；IIS 以 deploy/iis/web.config 的 URL Rewrite 把前綴剝除後轉給 Docker 主機的 WEB_PORT，並改寫回應的 Location，不在 IIS 上放任何應用程式檔。',
+      'Docker 主機與入口主機不同台時，WEB_BIND 開放給內網，TRUSTED_PROXY_CIDR 只填入口主機的 IP（/32），登入限流與稽核才拿得到使用者的真實 IP；只能用 http 存取時明確設定 REFRESH_COOKIE_SECURE=false 並在交付文件寫明。',
+      '部署文件列出入口設定步驟、各站前綴與 port 對照，以及回退方式（改回上一版映像標籤）。',
+    ],
+    verification: ['以本機 dev-proxy 模擬入口，專案在路徑前綴下可載入首頁、深層頁面、靜態資源與 API，登入換發後不被登出', 'web.config 的別名與 port 與 deploy/.env.<環境> 一致'] },
+  { id: 'offline-delivery', name: '離線交付', group: 'delivery', level: 'optional', status: 'rules_ready', summary: '開發機打包 linux/amd64 映像成單一 tar.gz，目標機不必連網也不必裝 SDK，以 deploy --offline 載入並啟動。', requires: [], conflicts: [],
+    rules: [
+      '以 deploy/export-images（.sh／.ps1）在開發機強制建出 linux/amd64 映像（Apple Silicon 也一樣），連同目標機需要的公開映像（deploy.conf 的 BASE_IMAGES）打包成 deploy/dist/<專案代號>-images-<時間>.tar.gz，並逐一驗證架構。',
+      '打包時的映像標籤與路徑前綴取自目標環境的 deploy/.env.<環境>，目標機以 deploy --environment=<環境> --offline 載入；交付內容是專案原始碼（不含 .git、node_modules、backups、.env）加上這個檔案，不含任何秘密。',
+      '每次交付使用新的 IMAGE_TAG；回退時以 --offline --skip-image-load --image-tag=<上一版> 重新啟動，schema 已升級時先還原升級前的備份。',
+    ],
+    verification: ['export-images 產生 tar.gz，在未連網或刪除映像後以 deploy --offline 載入並通過健康檢查', '交付檔與 tar 內容不含 .env 或真正的秘密'] },
 ];
 
 /** 相依解析結果，供預覽畫面與建立聊天共用。 */

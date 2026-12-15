@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "astro-vue",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Astro + Vue 3 前端：呼叫 token 登入的後端 API（例如 aspnet-api 範本），附登入、帳號、角色權限與稽核管理畫面，並避免重複 UI",
   "sync": {},
   "layers": {},
@@ -19,7 +19,13 @@
       ".env.development-web.local.example",
       "package.json",
       "apps/web/package.json",
-      "apps/web/tsconfig.json"
+      "apps/web/tsconfig.json",
+      "apps/web/Dockerfile",
+      ".dockerignore",
+      "deploy/deploy.conf",
+      "deploy/compose.yaml",
+      "deploy/nginx/default.conf.template",
+      "deploy/DEPLOY-FLOW.md"
     ]
   },
   "naming": [
@@ -87,10 +93,35 @@
       "include": "apps/web/src/pages/**/*.vue",
       "forbid": "<(?:a-table|table)\\b",
       "message": "資料列表一律使用共用的 DataTable 元件（app/components/DataTable.vue，TanStack Table），頁面不可直接使用 a-table 或自己寫 <table>"
+    },
+    {
+      "include": "apps/web/src/**/*.{vue,astro}",
+      "forbid": "(?<![:\\w])href=\"/",
+      "message": "站內連結用 :href=\"appPath('/路徑')\"（shared/routing/appPath.ts），專案掛在子路徑（OUTER_BASE_PATH）時連結才正確"
+    },
+    {
+      "include": "apps/web/src/**/*.{ts,vue}",
+      "forbid": "location\\.(?:assign|replace)\\(\\s*['\"`]/",
+      "message": "頁面跳轉用 window.location.assign(appPath('/路徑'))，專案掛在子路徑（OUTER_BASE_PATH）時才不會跳到網域根目錄"
     }
   ],
   "fixed": [
-    ".editorconfig"
+    ".editorconfig",
+    "deploy/compose-lib.sh",
+    "deploy/compose-lib.ps1",
+    "deploy/deploy.sh",
+    "deploy/deploy.ps1",
+    "deploy/dc.sh",
+    "deploy/dc.ps1",
+    "deploy/backup.sh",
+    "deploy/backup.ps1",
+    "deploy/restore.sh",
+    "deploy/restore.ps1",
+    "deploy/ensure-shared-db.sh",
+    "deploy/ensure-shared-db.ps1",
+    "deploy/repair-after-wakeup.sh",
+    "deploy/repair-after-wakeup.ps1",
+    "deploy/shared-db/compose.yaml"
   ],
   "commands": [
     {
@@ -117,6 +148,23 @@
         "apps/**/*.{cs,ts,vue,astro}"
       ],
       "maxLines": 1000
+    },
+    "deploy": {
+      "dir": "deploy",
+      "scripts": [
+        "compose-lib",
+        "deploy",
+        "dc",
+        "backup",
+        "restore",
+        "ensure-shared-db",
+        "repair-after-wakeup"
+      ],
+      "environments": [
+        "development",
+        "demo",
+        "production"
+      ]
     }
   }
 }

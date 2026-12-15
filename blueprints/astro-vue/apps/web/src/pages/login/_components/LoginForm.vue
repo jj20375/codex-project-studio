@@ -3,6 +3,7 @@
 import { ref } from 'vue';
 import BaseCard from '@/app/components/BaseCard.vue';
 import { loginApi } from '@/shared/api/authApi';
+import { appPath } from '@/shared/routing/appPath';
 
 /** 輸入的電子郵件。 */
 const email = ref('');
@@ -19,7 +20,7 @@ async function submit() {
   error.value = '';
   try {
     await loginApi({ email: email.value, password: password.value });
-    window.location.assign('/');
+    window.location.assign(appPath('/'));
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '登入失敗，請稍後再試';
   } finally {

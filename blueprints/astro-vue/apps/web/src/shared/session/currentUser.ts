@@ -1,5 +1,6 @@
 /** @file 同一頁的多個元件共用一次登入狀態查詢；權限判斷只決定畫面顯示什麼，真正的檢查在後端。 */
 import { restoreSessionApi, type CurrentUser } from '@/shared/api/authApi';
+import { appPath } from '@/shared/routing/appPath';
 
 /** 這一頁的登入狀態查詢；第一次呼叫時才送出。 */
 let pending: Promise<CurrentUser | null> | null = null;
@@ -31,6 +32,6 @@ export function can({ user, permission }: { user: CurrentUser | null; permission
  */
 export async function requireCurrentUser(): Promise<CurrentUser | null> {
   const user = await loadCurrentUser();
-  if (user === null) window.location.assign('/login');
+  if (user === null) window.location.assign(appPath('/login'));
   return user;
 }

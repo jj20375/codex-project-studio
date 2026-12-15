@@ -1,0 +1,26 @@
+# 本機模擬前置代理（IIS、主機上的 nginx）：把 ${OUTER_BASE_PATH}/ 剝掉前綴後轉給 web，驗證子路徑部署。
+# 只在 ./deploy/dc.sh --profile dev-proxy up -d dev-proxy 時使用；OUTER_BASE_PATH 留空時不要啟動。
+server {
+    listen 8080;
+    server_tokens off;
+    # 轉址只送相對路徑，不帶出容器內部的 port
+    absolute_redirect off;
+
+    # 只輸入前綴時補上結尾斜線，保留查詢字串
+    location = ${OUTER_BASE_PATH} {
+        return 302 ${OUTER_BASE_PATH}/$is_args$args;
+    }
+
+    # 精確比對前綴路徑段：/app-x 這類相似前綴不會被誤轉
+    location ${OUTER_BASE_PATH}/ {
+        proxy_pass http://web:8080/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        return 404;
+    }
+}

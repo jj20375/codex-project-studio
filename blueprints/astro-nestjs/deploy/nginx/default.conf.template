@@ -1,0 +1,44 @@
+# web 容器的 nginx 設定（建置進映像）：提供前端靜態檔，並把 /api/ 轉給 api 容器，維持瀏覽器同源。
+# 官方映像啟動時把 ${TRUSTED_PROXY_CIDR} 代入後輸出到 conf.d/；其他 $ 開頭的是 nginx 自己的變數。
+#
+# 這個範本的前端以網域根目錄建置，請掛在網域根目錄（或子網域）。
+
+# 只有從前置代理來的請求，才以它帶的 X-Forwarded-For 作為使用者 IP；其他人自己帶的標頭一律不採信。
+set_real_ip_from ${TRUSTED_PROXY_CIDR};
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+
+server {
+    listen 8080;
+    server_tokens off;
+    # 轉址只送相對路徑：絕對網址會帶出容器內部的 port
+    absolute_redirect off;
+    root /usr/share/nginx/html;
+    client_max_body_size 20m;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    location /api/ {
+        proxy_pass http://api:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # realip 模組處理後，$remote_addr 已是使用者的真實 IP；API 只採信這一個值
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    # Astro 的建置產物檔名含內容雜湊，可以長期快取
+    location /_astro/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+    }
+
+    # 目錄頁直接回 index.html，不先 301 補斜線：在前置代理後面，那個轉址會讓瀏覽器跳出路徑前綴
+    location / {
+        try_files $uri $uri/index.html $uri.html =404;
+    }
+
+    error_page 404 /404.html;
+}

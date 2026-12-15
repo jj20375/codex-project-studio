@@ -116,10 +116,10 @@ function checkConventions({ text, version }: { text: string | undefined; version
   if ((value as { version?: unknown }).version !== version) throw new BadRequestException('conventions.json 的 version 必須等於藍圖版本');
 }
 
-/** 把藍圖內容的專案代號佔位符換成實際值：{{projectName}} 為 kebab-case 代號，{{projectName.pascal}} 為 PascalCase（供 C# 命名空間等需要識別字的地方）。建案、升級與試建共用，確保三者展開結果一致。 @param input 檔案內容與已驗證的 kebab-case 專案代號。 @returns 展開後的內容。 */
+/** 把藍圖內容的專案代號佔位符換成實際值：{{projectName}} 為 kebab-case 代號，{{projectName.pascal}} 為 PascalCase（供 C# 命名空間等需要識別字的地方），{{projectName.snake}} 為 snake_case（供資料庫與資料庫帳號名稱）。建案、升級與試建共用，確保三者展開結果一致。 @param input 檔案內容與已驗證的 kebab-case 專案代號。 @returns 展開後的內容。 */
 export function expandProjectName({ text, name }: { text: string; name: string }): string {
   const pascal = name.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
-  return text.replaceAll('{{projectName.pascal}}', pascal).replaceAll('{{projectName}}', name);
+  return text.replaceAll('{{projectName.pascal}}', pascal).replaceAll('{{projectName.snake}}', name.replaceAll('-', '_')).replaceAll('{{projectName}}', name);
 }
 
 /** 發布前試建展開專案代號用的示範代號。 */

@@ -19,7 +19,7 @@ interface Comparison {
 const ruleLabels: Record<RuleId, string> = {
   lock: '規範鎖定', sync: 'AI 規則同步', required: '必要項目', naming: '命名', headers: '檔頭',
   content: '禁止寫法', boundaries: '依賴邊界', fixed: '固定檔', 'tsx-duplicate-ui': '重複 UI', 'vue-duplicate-ui': '重複 UI（Vue）',
-  'block-comments': '區塊註解', ddl: '資料庫結構', 'file-length': '檔案行數',
+  'block-comments': '區塊註解', ddl: '資料庫結構', 'file-length': '檔案行數', deploy: '部署',
 };
 /** studio 不會自動檢查、一定要由人確認的驗收項目，每次驗收都顯示。 */
 const manualChecks = [

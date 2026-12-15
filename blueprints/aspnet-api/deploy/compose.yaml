@@ -1,0 +1,93 @@
+# 部署用的 compose stack：api 與前面的 nginx 反向代理（不含資料庫：使用主機上的共用 MariaDB）。本機開發的資料庫在根目錄 compose.yaml。
+# 前端由另一個專案部署；兩者掛在同一個網域時，由前置代理把 /api 轉到這裡的 WEB_PORT。
+#
+# 不要直接下 docker compose，一律透過腳本，才會帶上 deploy/deploy.conf 與 deploy/.env：
+#   部署：./deploy/deploy.sh --environment=<development|demo|production>
+#   維運：./deploy/dc.sh ps | logs -f api | restart
+# 流程見 deploy/DEPLOY-FLOW.md。
+name: ${PROJECT:?請透過 deploy/deploy.sh 或 deploy/dc.sh 執行}
+
+# Docker 預設的 json-file 日誌不會輪替，長期執行會把磁碟塞滿。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  api:
+    image: ${PROJECT}-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      # 以共用 MariaDB 的 container 名稱連線（兩者在同一個 network）；帳號只授權本專案的資料庫
+      ConnectionStrings__Default: Server=${SHARED_DB_CONTAINER:?請在 deploy/.env 設定 SHARED_DB_CONTAINER};Port=3306;Database=${DB_NAME};User=${DB_USER};Password=${DB_PASSWORD:?請在 deploy/.env 設定 DB_PASSWORD}
+      Database__ServerVersion: ${DB_SERVER_VERSION:-11.4.0}
+      Auth__AccessTokenKey: ${AUTH_ACCESS_TOKEN_KEY:?請在 deploy/.env 設定 AUTH_ACCESS_TOKEN_KEY}
+      # 掛在子路徑下時 refresh cookie 的 Path 要帶前綴；與前端建置用同一個 OUTER_BASE_PATH
+      App__PublicBasePath: ${OUTER_BASE_PATH:-}
+      # 留空＝自動（本機位址不要求 HTTPS，其他一律 Secure）；經前置代理以 http 存取時才設 false
+      App__RefreshCookieSecure: ${REFRESH_COOKIE_SECURE:-}
+      # API 只在 compose 內網被 web（nginx）呼叫，採信 nginx 帶的 X-Forwarded-For 作為使用者 IP（登入限流用）
+      App__TrustForwardedHeaders: "true"
+    networks:
+      - default
+      - shared-db
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  # API 前面的 nginx：處理真實 IP、請求大小與逾時，API 本身不對外開 port。
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      - api
+    environment:
+      NGINX_ENVSUBST_FILTER: ^TRUSTED_PROXY_CIDR$$
+      # 只有從這個位址或網段連進來的請求，才採信它帶的 X-Forwarded-For 作為使用者 IP
+      TRUSTED_PROXY_CIDR: ${TRUSTED_PROXY_CIDR:-127.0.0.1/32}
+    volumes:
+      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:?請在 deploy/.env 設定 WEB_PORT}:8080"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # 只供本機驗證子路徑部署：模擬 IIS 等前置代理把 OUTER_BASE_PATH 剝掉後轉給 web（勾選「同網域子路徑部署」才有設定檔）。
+  #   ./deploy/dc.sh --profile dev-proxy up -d dev-proxy，再開 http://127.0.0.1:${DEV_PROXY_PORT}${OUTER_BASE_PATH}/
+  dev-proxy:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    profiles: ["dev-proxy"]
+    logging: *default-logging
+    depends_on:
+      - web
+    environment:
+      NGINX_ENVSUBST_FILTER: OUTER_BASE_PATH
+      OUTER_BASE_PATH: ${OUTER_BASE_PATH:-}
+    volumes:
+      - ./deploy/nginx/dev-proxy.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "127.0.0.1:${DEV_PROXY_PORT:-8097}:8080"
+
+networks:
+  shared-db:
+    # 由共用 MariaDB 建立；這裡只加入不建立，找不到會直接報錯。
+    external: true
+    name: ${SHARED_DB_NETWORK:?請在 deploy/.env 設定 SHARED_DB_NETWORK}

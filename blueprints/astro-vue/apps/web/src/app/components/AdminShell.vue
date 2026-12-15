@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { visibleAdminLinks } from '@/app/adminNav';
 import { errorMessage } from '@/shared/api/apiClient';
 import type { CurrentUser } from '@/shared/types/authTypes';
+import { appPath } from '@/shared/routing/appPath';
 import { can, requireCurrentUser } from '@/shared/session/currentUser';
 import SessionBar from './SessionBar.vue';
 
@@ -36,9 +37,9 @@ onMounted(async () => {
   <div class="admin-shell">
     <header class="admin-shell__header">
       <nav class="admin-shell__nav" aria-label="管理選單">
-        <a href="/">首頁</a>
-        <a href="/admin">管理</a>
-        <a v-for="link in links" :key="link.href" :href="link.href">{{ link.label }}</a>
+        <a :href="appPath('/')">首頁</a>
+        <a :href="appPath('/admin')">管理</a>
+        <a v-for="link in links" :key="link.href" :href="appPath(link.href)">{{ link.label }}</a>
       </nav>
       <SessionBar />
     </header>

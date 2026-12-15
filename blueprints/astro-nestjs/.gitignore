@@ -3,3 +3,6 @@ dist/
 .astro/
 .env*
 !.env*.example
+# 部署腳本產生的備份與離線映像
+backups/
+deploy/dist/

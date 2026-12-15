@@ -66,6 +66,12 @@
 - 秘密（連線字串、金鑰）只放環境變數檔，不寫進 `appsettings*.json`、程式碼或範本。
 - `Directory.Build.props`、`.editorconfig`、`global.json` 是規範固定檔，修改需由負責人審查後重新執行 `studio lock`。
 
+## 部署
+
+- 部署機制在 `deploy/`，操作步驟見 `deploy/DEPLOY-FLOW.md`：`./deploy/deploy.sh --environment=<development|demo|production>`（Windows 用同名的 `.ps1`）。環境差異只放 `deploy/.env.<環境>`，專案差異放 `deploy/deploy.conf`。
+- 腳本（`deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 的 `.sh` 與 `.ps1`）是藍圖固定檔，不可修改，有問題回報到藍圖；`.sh` 與 `.ps1` 必須成對，範本裡的密碼與金鑰只能留空或 `change-me…`，studio check 會檢查。
+- schema 變更以 `--migrate` 用一次性容器套用，全新資料庫用 `--bootstrap` 一併建立第一個管理員；新增服務、volume 或環境變數時同步更新 `deploy/compose.yaml`、三個 `.env.<環境>.example` 與 `DEPLOY-FLOW.md`。
+
 ## 驗證
 
 修改後執行 `npm run check`（studio 規範、dotnet build／test／format）與 `npm run build`。新增或修改業務規則時補上對應的 Service 測試。

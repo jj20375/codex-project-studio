@@ -53,6 +53,7 @@ export const ruleLabels: Record<RuleId, string> = {
   'block-comments': '區塊註解',
   ddl: '資料庫結構',
   'file-length': '檔案行數',
+  deploy: '部署',
 };
 
 /** 組成報告。 @param input 引擎結果、指令結果、模式與工具版本。 @returns 報告。 */

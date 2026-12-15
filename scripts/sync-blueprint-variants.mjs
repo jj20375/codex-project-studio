@@ -1,4 +1,4 @@
-/** @file 由完整的 aspnet-astro-vue 藍圖產生純後端（aspnet-api）與純前端（astro-vue）藍圖：共用檔案直接複製、規範依分層過濾、宣告依實際檔案重建；各變體手寫的說明文件與套件設定保留不動。只讀寫 blueprints/ 底下這三個資料夾，加 --check 時只比對不寫入。 */
+/** @file 由完整的 aspnet-astro-vue 藍圖產生純後端（aspnet-api）與純前端（astro-vue）藍圖：共用檔案直接複製、規範依分層過濾、宣告依實際檔案重建；各變體手寫的說明文件、套件設定與部署設定保留不動。另把共用部署腳本同步到手寫的 astro-nestjs。只讀寫 blueprints/ 底下的藍圖資料夾，加 --check 時只比對不寫入。 */
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,22 @@ const skippedDirectories = new Set(['node_modules', 'bin', 'obj', 'dist', '.astr
 /** 由這個腳本產生的檔案；其餘不是複製來的檔案都屬於變體自己手寫。 */
 const generatedFiles = ['architecture.blueprint.json', '.studio/conventions.json'];
 
+/** 部署腳本：藍圖固定檔，每個藍圖的內容都相同，只能在來源藍圖修改。 */
+const deployScripts = ['compose-lib', 'deploy', 'dc', 'backup', 'restore', 'ensure-shared-db', 'repair-after-wakeup', 'export-images']
+  .flatMap(name => [`deploy/${name}.sh`, `deploy/${name}.ps1`]);
+/** 所有含部署機制的藍圖共用的部署檔：腳本、共用 MariaDB、操作說明與拓撲範例。各藍圖的 deploy.conf、compose.yaml、nginx 設定與環境範本自己手寫。 */
+export const deployShared = [...deployScripts, 'deploy/shared-db/compose.yaml', 'deploy/DEPLOY-FLOW.md', 'deploy/host/nginx-site.conf.example', 'deploy/iis/web.config', 'deploy/nginx/dev-proxy.conf.template', '.dockerignore'];
+/** 各藍圖自己手寫的部署檔（不由來源覆蓋）。 */
+const deployOwn = ['deploy/deploy.conf', 'deploy/compose.yaml', 'deploy/nginx/default.conf.template', 'deploy/.env.development.example', 'deploy/.env.demo.example', 'deploy/.env.production.example'];
+
+/**
+ * 手寫藍圖（不是由來源產生的變體）要從來源同步的共用檔；宣告與其他檔案仍由各藍圖自己維護。
+ * astro-nestjs 的前端沒有子路徑支援，所以不取 IIS 與子路徑代理的範例。
+ */
+export const sharedTargets = {
+  'astro-nestjs': deployShared.filter(path => path !== 'deploy/iis/web.config' && path !== 'deploy/nginx/dev-proxy.conf.template'),
+};
+
 /**
  * 變體設定。copy 為從來源複製的路徑（以 / 結尾代表整個資料夾）；own 為變體手寫、不可由來源覆蓋的檔案；
  * other 為另一層的程式資料夾，規範中只針對它的規則會被移除；commands 為保留的檢查指令代號。
@@ -22,16 +38,16 @@ export const variants = {
     description: 'ASP.NET Core 10 Web API（EF Core + MariaDB）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫',
     other: 'apps/web/',
     commands: ['dotnet-build', 'dotnet-test', 'dotnet-format'],
-    copy: ['apps/api/', '.editorconfig', '.gitattributes', '.gitignore', 'App.slnx', 'Directory.Build.props', 'global.json', 'dotnet-tools.json', 'compose.yaml', 'scripts/run-with-env.mjs', '.studio/recipes/api-module/'],
-    own: ['package.json', 'package-lock.json', '.env.development-api.local.example', 'README.md', 'AGENTS.md'],
+    copy: ['apps/api/', '.editorconfig', '.gitattributes', '.gitignore', 'App.slnx', 'Directory.Build.props', 'global.json', 'dotnet-tools.json', 'compose.yaml', 'scripts/run-with-env.mjs', '.studio/recipes/api-module/', ...deployShared],
+    own: ['package.json', 'package-lock.json', '.env.development-api.local.example', 'README.md', 'AGENTS.md', ...deployOwn],
   },
   'astro-vue': {
     layer: 'frontend',
     description: 'Astro + Vue 3 前端：呼叫 token 登入的後端 API（例如 aspnet-api 範本），附登入、帳號、角色權限與稽核管理畫面，並避免重複 UI',
     other: 'apps/api/',
     commands: ['web-check'],
-    copy: ['apps/web/', '.editorconfig', '.gitattributes', '.gitignore', 'package-lock.json', 'scripts/run-with-env.mjs', '.studio/recipes/ui-component/'],
-    own: ['package.json', '.env.development-web.local.example', 'README.md', 'AGENTS.md'],
+    copy: ['apps/web/', '.editorconfig', '.gitattributes', '.gitignore', 'package-lock.json', 'scripts/run-with-env.mjs', '.studio/recipes/ui-component/', ...deployShared],
+    own: ['package.json', '.env.development-web.local.example', 'README.md', 'AGENTS.md', ...deployOwn],
     verify: { setup: ['npm ci'] },
   },
 };
@@ -146,6 +162,22 @@ export async function syncVariants({ check = false } = {}) {
       if (!check) await rm(join(root, path));
     }
     for (const [path, text] of files) {
+      const current = await readFile(join(root, path), 'utf8').catch(() => undefined);
+      if (current === text) continue;
+      differences.push(`${name}：${path} ${current === undefined ? '尚未產生' : '與來源不同'}`);
+      if (!check) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), text);
+      }
+    }
+  }
+  for (const [name, paths] of Object.entries(sharedTargets)) {
+    const root = join(repoRoot, 'blueprints', name);
+    const manifest = JSON.parse(await readFile(join(root, 'architecture.blueprint.json'), 'utf8'));
+    const declared = new Set([...manifest.files, ...Object.values(manifest.modules ?? {}).flatMap(module => module.files)]);
+    for (const path of paths) {
+      if (!declared.has(path)) missing.push(`${name}：architecture.blueprint.json 沒有列出共用檔 ${path}`);
+      const text = await readFile(join(repoRoot, 'blueprints', sourceBlueprint, path), 'utf8');
       const current = await readFile(join(root, path), 'utf8').catch(() => undefined);
       if (current === text) continue;
       differences.push(`${name}：${path} ${current === undefined ? '尚未產生' : '與來源不同'}`);

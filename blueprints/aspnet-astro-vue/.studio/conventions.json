@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-astro-vue",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "ASP.NET Core 10 + EF Core（MariaDB）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
   "sync": {},
   "layers": {
@@ -86,7 +86,14 @@
       "apps/api/Api/Api.csproj",
       "apps/api/Api.Tests/Api.Tests.csproj",
       "apps/web/package.json",
-      "apps/web/tsconfig.json"
+      "apps/web/tsconfig.json",
+      "apps/api/Dockerfile",
+      "apps/web/Dockerfile",
+      ".dockerignore",
+      "deploy/deploy.conf",
+      "deploy/compose.yaml",
+      "deploy/nginx/default.conf.template",
+      "deploy/DEPLOY-FLOW.md"
     ]
   },
   "naming": [
@@ -196,6 +203,16 @@
       "include": "apps/web/src/pages/**/*.vue",
       "forbid": "<(?:a-table|table)\\b",
       "message": "資料列表一律使用共用的 DataTable 元件（app/components/DataTable.vue，TanStack Table），頁面不可直接使用 a-table 或自己寫 <table>"
+    },
+    {
+      "include": "apps/web/src/**/*.{vue,astro}",
+      "forbid": "(?<![:\\w])href=\"/",
+      "message": "站內連結用 :href=\"appPath('/路徑')\"（shared/routing/appPath.ts），專案掛在子路徑（OUTER_BASE_PATH）時連結才正確"
+    },
+    {
+      "include": "apps/web/src/**/*.{ts,vue}",
+      "forbid": "location\\.(?:assign|replace)\\(\\s*['\"`]/",
+      "message": "頁面跳轉用 window.location.assign(appPath('/路徑'))，專案掛在子路徑（OUTER_BASE_PATH）時才不會跳到網域根目錄"
     }
   ],
   "fixed": [
@@ -204,7 +221,22 @@
     "global.json",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
-    "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs"
+    "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs",
+    "deploy/compose-lib.sh",
+    "deploy/compose-lib.ps1",
+    "deploy/deploy.sh",
+    "deploy/deploy.ps1",
+    "deploy/dc.sh",
+    "deploy/dc.ps1",
+    "deploy/backup.sh",
+    "deploy/backup.ps1",
+    "deploy/restore.sh",
+    "deploy/restore.ps1",
+    "deploy/ensure-shared-db.sh",
+    "deploy/ensure-shared-db.ps1",
+    "deploy/repair-after-wakeup.sh",
+    "deploy/repair-after-wakeup.ps1",
+    "deploy/shared-db/compose.yaml"
   ],
   "commands": [
     {
@@ -255,6 +287,23 @@
         "apps/**/*.{cs,ts,vue,astro}"
       ],
       "maxLines": 1000
+    },
+    "deploy": {
+      "dir": "deploy",
+      "scripts": [
+        "compose-lib",
+        "deploy",
+        "dc",
+        "backup",
+        "restore",
+        "ensure-shared-db",
+        "repair-after-wakeup"
+      ],
+      "environments": [
+        "development",
+        "demo",
+        "production"
+      ]
     }
   }
 }

@@ -8,3 +8,5 @@ obj/
 .idea/
 .env*
 !.env*.example
+backups/
+deploy/dist/

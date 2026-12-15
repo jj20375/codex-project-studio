@@ -91,8 +91,8 @@ test('引擎：設定 vue-duplicate-ui 就執行且不需要 typescript；沒設
   const found = run({ adapters, files: { 'web/Page.vue': page } });
   assert.deepEqual(found.findings.map(finding => finding.rule).filter(rule => rule !== 'lock'), ['vue-duplicate-ui'], '測試未建立 lock，只看重複 UI');
   assert.deepEqual(found.skippedRules, []);
-  assert.deepEqual(found.inactiveRules, ['tsx-duplicate-ui', 'block-comments', 'ddl', 'file-length']);
-  assert.deepEqual(run({ adapters: {}, files: {} }).inactiveRules, ['tsx-duplicate-ui', 'vue-duplicate-ui', 'block-comments', 'ddl', 'file-length']);
+  assert.deepEqual(found.inactiveRules, ['tsx-duplicate-ui', 'block-comments', 'ddl', 'file-length', 'deploy']);
+  assert.deepEqual(run({ adapters: {}, files: {} }).inactiveRules, ['tsx-duplicate-ui', 'vue-duplicate-ui', 'block-comments', 'ddl', 'file-length', 'deploy']);
   const exception = { rule: 'vue-duplicate-ui', path: 'web/Old.vue', reason: '沿用既有版面結構', approvedBy: '工程主管' };
   assert.deepEqual(run({ adapters, exceptions: [exception], files: { 'web/Page.vue': '<template><p>x</p></template>' } }).staleExceptions, [{ rule: 'vue-duplicate-ui', path: 'web/Old.vue' }]);
   assert.deepEqual(run({ adapters: {}, exceptions: [exception], files: {} }).staleExceptions, [], '沒有設定 adapter 時規則沒有執行，例外不能判定為過期');

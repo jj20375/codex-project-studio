@@ -51,7 +51,7 @@ export interface BlueprintCheck {
   /** 未通過時的說明。 */ detail: string;
 }
 /** studio 規則代號，與 packages/studio-kit 的 RuleId 一致。 */
-export type RuleId = 'lock' | 'sync' | 'required' | 'naming' | 'headers' | 'content' | 'boundaries' | 'fixed' | 'tsx-duplicate-ui' | 'vue-duplicate-ui' | 'block-comments' | 'ddl' | 'file-length';
+export type RuleId = 'lock' | 'sync' | 'required' | 'naming' | 'headers' | 'content' | 'boundaries' | 'fixed' | 'tsx-duplicate-ui' | 'vue-duplicate-ui' | 'block-comments' | 'ddl' | 'file-length' | 'deploy';
 /** 規範或範本設定的錯誤位置與說明。 */
 export interface ConfigIssue {
   /** 出錯的檔案或欄位路徑。 */ path: string;

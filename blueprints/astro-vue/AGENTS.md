@@ -44,6 +44,12 @@
 - 前端不放任何秘密；`PUBLIC_` 開頭的環境變數會被打包進網頁，任何人都看得到。
 - 環境變數檔：本機開發用 `.env.<模式>-<應用>.local`（本專案為 `.env.development-web.local`），部署建置用 `deploy/.env.<環境>`（例如 `deploy/.env.production`）。這些檔案都不進版控；每個檔案都附同名加 `.example` 的範本並隨設定一起更新。
 
+## 部署
+
+- 部署機制在 `deploy/`，操作步驟見 `deploy/DEPLOY-FLOW.md`：`./deploy/deploy.sh --environment=<development|demo|production>`（Windows 用同名的 `.ps1`）。環境差異只放 `deploy/.env.<環境>`，專案差異放 `deploy/deploy.conf`。
+- 腳本（`deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 的 `.sh` 與 `.ps1`）是藍圖固定檔，不可修改，有問題回報到藍圖；`.sh` 與 `.ps1` 必須成對，範本裡的密碼與金鑰只能留空或 `change-me…`，studio check 會檢查。
+- 對外路徑前綴 `OUTER_BASE_PATH` 在建置前端映像時寫入，改了前綴必須重新建置；站內連結一律經 `shared/routing/appPath.ts` 的 `appPath()` 組出，不可寫死 `href="/…"`。
+
 ## 驗證
 
 修改後執行 `npm run check`（studio 規範與前端型別檢查）與 `npm run build`。

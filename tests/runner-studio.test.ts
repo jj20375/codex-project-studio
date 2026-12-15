@@ -197,7 +197,7 @@ interface CheckReport {
 async function blueprintFiles(source = blueprint): Promise<TreeFile[]> {
   const manifest = JSON.parse(await readFile(join(source, 'architecture.blueprint.json'), 'utf8')) as { version: string; files: string[]; modules: Record<string, { files: string[] }> };
   const paths = [...manifest.files, ...Object.values(manifest.modules).flatMap(module => module.files)];
-  return Promise.all(paths.map(async path => ({ path, text: (await readFile(join(source, path), 'utf8')).replaceAll('{{projectName.pascal}}', 'SampleProject').replaceAll('{{projectName}}', 'sample-project') })));
+  return Promise.all(paths.map(async path => ({ path, text: (await readFile(join(source, path), 'utf8')).replaceAll('{{projectName.pascal}}', 'SampleProject').replaceAll('{{projectName.snake}}', 'sample_project').replaceAll('{{projectName}}', 'sample-project') })));
 }
 
 /** 以藍圖建案。 @param source 藍圖來源資料夾，預設為 astro-nestjs。 @returns session 識別碼與專案路徑。 */

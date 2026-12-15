@@ -7,8 +7,8 @@ using {{projectName.pascal}}.Api.Infrastructure.Http;
 using {{projectName.pascal}}.Api.Infrastructure.Persistence;
 using {{projectName.pascal}}.Api.Modules.Accounts;
 
-// 命令列指令（例如建立管理員）不把參數交給設定系統，避免被當成設定值
-var isCommand = args is [CreateAdminCommand.Name, ..];
+// 命令列指令（建立管理員、套用 migration）不把參數交給設定系統，避免被當成設定值
+var isCommand = args is [CreateAdminCommand.Name or MigrateCommand.Name, ..];
 var builder = WebApplication.CreateBuilder(isCommand ? [] : args);
 
 // 沒有指定 URL 時（例如 npm run dev:api）預設只聽本機；容器部署以 ASPNETCORE_URLS 指定，對外由反向代理轉送
@@ -18,6 +18,7 @@ if (string.IsNullOrEmpty(builder.Configuration["urls"]) && string.IsNullOrEmpty(
 }
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddPublicHosting(builder.Configuration);
 builder.Services.AddDatabase(builder.Configuration);
 builder.Services.AddAppAuth(builder.Configuration);
 builder.Services.AddModules();
@@ -31,9 +32,13 @@ var app = builder.Build();
 
 if (isCommand)
 {
-    return await CreateAdminCommand.RunAsync(app.Services, args[1..]);
+    return args[0] == MigrateCommand.Name
+        ? await MigrateCommand.RunAsync(app.Services)
+        : await CreateAdminCommand.RunAsync(app.Services, args[1..]);
 }
 
+// 反向代理帶的使用者 IP 要在限流與驗證之前換上
+app.UsePublicHosting();
 app.UseExceptionHandler();
 // 401、403、429 等沒有內容的錯誤也回 ProblemDetails，前端用同一種格式處理
 app.UseStatusCodePages();

@@ -35,6 +35,12 @@
 - 單一程式檔原則上不超過 1000 行；超過時 studio check 會提出警告（不擋提交），請依職責拆檔。
 - 環境變數檔：本機開發用 `.env.<模式>-<應用>.local`（例如 `.env.development-api.local`），部署用 `deploy/.env.<環境>`（例如 `deploy/.env.production`）。這些檔案都不進版控；每個檔案都附同名加 `.example` 的範本。秘密只放環境變數檔。
 
+## 部署
+
+- 部署機制在 `deploy/`，操作步驟見 `deploy/DEPLOY-FLOW.md`。環境差異只放 `deploy/.env.<環境>`，專案差異放 `deploy/deploy.conf`；這個範本沒有資料庫（`DB_ENGINE=none`），加上資料庫時一併補上 migration 指令與備份設定。
+- 腳本（`deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 的 `.sh` 與 `.ps1`）是藍圖固定檔，不可修改，有問題回報到藍圖；`.sh` 與 `.ps1` 必須成對，範本裡的密碼與金鑰只能留空或 `change-me…`，studio check 會檢查。
+- API 在容器內以 `HOST=0.0.0.0` 監聽，只有同一個 compose 網路的 web（nginx）連得到；前端目前以網域根目錄建置，要掛在子路徑時需先支援 Astro 的 `base`。
+
 ## 驗證
 
 新增功能後更新路由與模組註冊，執行 `npm run check`、`npm run build`、`npm test`。

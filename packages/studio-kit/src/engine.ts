@@ -5,6 +5,7 @@ import { checkBoundaries } from './boundaries';
 import { checkDdl } from './ddl';
 import { checkDuplicateUi } from './duplicate-ui';
 import { globMatcher } from './glob';
+import { checkDeploy } from './deploy';
 import { checkFileLength } from './file-length';
 import { checkFixed, checkLock, recipesDirectory } from './lock';
 import { checkNaming, directoriesOf } from './naming';
@@ -16,9 +17,9 @@ import { parseConventions, parseLock, type ConfigError, type Conventions, type L
 import { checkVueDuplicateUi } from './vue-duplicate-ui';
 
 /** 輸出時的規則順序，與設計文件的執行順序一致，讓同一次執行輸出穩定。 */
-export const ruleOrder: readonly RuleId[] = ['lock', 'sync', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui', 'vue-duplicate-ui', 'block-comments', 'ddl', 'file-length'];
+export const ruleOrder: readonly RuleId[] = ['lock', 'sync', 'required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'tsx-duplicate-ui', 'vue-duplicate-ui', 'block-comments', 'ddl', 'file-length', 'deploy'];
 /** 只在規範的 adapters 有設定時才執行的選配規則。 */
-export const adapterRules = ['tsx-duplicate-ui', 'vue-duplicate-ui', 'block-comments', 'ddl', 'file-length'] as const satisfies readonly RuleId[];
+export const adapterRules = ['tsx-duplicate-ui', 'vue-duplicate-ui', 'block-comments', 'ddl', 'file-length', 'deploy'] as const satisfies readonly RuleId[];
 /** 工具自己的資料夾，不受檔案層級規則檢查。 */
 const studioDirectory = '.studio/';
 
@@ -149,7 +150,8 @@ export function checkProject(input: CheckInput): EngineResult {
   }
   const vueAdapter = conventions.adapters['vue-duplicate-ui'];
   if (vueAdapter) findings.push(...checkVueDuplicateUi({ adapter: vueAdapter, files: files.filter(path => !path.startsWith(studioDirectory)), text, changed }));
-  const { 'block-comments': blockComments, ddl, 'file-length': fileLength } = conventions.adapters;
+  const { 'block-comments': blockComments, ddl, 'file-length': fileLength, deploy } = conventions.adapters;
+  if (deploy) findings.push(...checkDeploy({ adapter: deploy, files: [...allFiles].filter(path => !path.startsWith(studioDirectory)), checked, text }));
   if (blockComments) findings.push(...checkBlockComments({ adapter: blockComments, files: checked, text }));
   if (ddl) findings.push(...checkDdl({ adapter: ddl, files: checked, text }));
   if (fileLength) findings.push(...checkFileLength({ adapter: fileLength, files: checked, text }));

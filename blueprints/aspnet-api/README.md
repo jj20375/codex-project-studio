@@ -28,8 +28,8 @@ ASP.NET Core 10 Web API（EF Core + MariaDB），畫面由另一個前端專案�
 - 登入 API：`POST /api/auth/login`（回傳 access token，refresh token 寫進 HttpOnly Cookie）、`POST /api/auth/refresh`（換發並輪替）、`POST /api/auth/logout`、`GET /api/auth/me`；管理 API 有 `/api/users`、`/api/roles`、`/api/permissions`、`/api/users/{id}/access`、`/api/audit-logs`。換發與登出必須帶 `X-Requested-With` 標頭。
 - **access token**（JWT，預設 15 分鐘）只放前端記憶體，以 `Authorization: Bearer` 送出；**refresh token**（預設 14 天，每次換發輪替）只放 HttpOnly、SameSite=Strict、`Path=/api/auth` 的 Cookie，資料庫只存雜湊。舊 token 被重複使用視為盜用，整次登入撤銷。頁面重新整理後前端先呼叫 `/api/auth/refresh` 還原登入。
 - 每次請求都向資料庫確認帳號仍啟用、授權版本（`AuthVersion`）相同、這次登入沒有被撤銷，所以停用帳號、登出與改權限立即生效，不必等 token 到期。
-- 連續登入失敗 5 次鎖定 15 分鐘；同一 IP 每分鐘最多 10 次登入請求。部署在反向代理後面時，需設定 ForwardedHeaders 才能取得真實 IP。
-- 部署必須使用 https（refresh token 的 Cookie 在非本機主機一定是 Secure）。前端與 API 在不同子網域時，設定 `Auth__AllowedOrigins__0` 與前端的 `PUBLIC_API_BASE_URL`；換掉 `Auth__AccessTokenKey` 會讓已發出的 access token 失效，前端會自動用 refresh token 換發。
+- 連續登入失敗 5 次鎖定 15 分鐘；同一 IP 每分鐘最多 10 次登入請求。部署在反向代理後面時，`deploy/` 的設定已開啟 ForwardedHeaders，只信任前面 nginx 轉來的 `X-Forwarded-For`。
+- 部署建議使用 https（refresh token 的 Cookie 在非本機主機預設是 Secure；只能用 http 存取的內網 demo 以 `REFRESH_COOKIE_SECURE=false` 關閉）。前端與 API 在不同子網域時，設定 `Auth__AllowedOrigins__0` 與前端的 `PUBLIC_API_BASE_URL`；換掉 `Auth__AccessTokenKey` 會讓已發出的 access token 失效，前端會自動用 refresh token 換發。
 
 ## 常用指令
 
@@ -45,4 +45,14 @@ ASP.NET Core 10 Web API（EF Core + MariaDB），畫面由另一個前端專案�
 - API：路由 `api/<資源複數>`；錯誤回應都帶 `errorCode`（例如 `user.not_found`）；列表以 `keyword`、`page`、`pageSize`（預設 20、上限 200）、`sort`、`desc` 查詢，回傳 `{ total, page, pageSize, items }`。
 - 完整規範見 `AGENTS.md`。
 
-部署時由反向代理提供前端同源的 `/api` 路由，或讓前端以不同子網域呼叫（設定 `Auth__AllowedOrigins`）；API 以 `ASPNETCORE_URLS` 指定監聽位址，連線字串以環境變數 `ConnectionStrings__Default` 提供；部署用的環境變數檔放 `deploy/.env.<環境>`（例如 `deploy/.env.production`），不進版控。
+## 部署
+
+```bash
+./deploy/deploy.sh --environment=development --bootstrap   # 第一次：建立資料庫、套用 migration、建立管理員
+./deploy/deploy.sh --environment=development               # 之後的更新；有新的 migration 時加 --migrate
+./deploy/backup.sh                                         # 備份資料庫到 backups/
+```
+
+- API 前面有一個 nginx（`WEB_PORT`），只轉送 `/api/`；前端專案的 web 容器或前置代理把 `/api` 轉到這裡，或讓前端以不同子網域呼叫（設定 `Auth__AllowedOrigins`）。
+- 三個環境的設定在 `deploy/.env.<環境>`（第一次執行會從 `.example` 範本建立並產生隨機密碼），不進版控；資料庫使用主機上的共用 MariaDB，主機上還沒有時加 `--start-shared-db`。
+- 離線交付、子路徑（IIS）、回退、還原與排錯，見 `deploy/DEPLOY-FLOW.md`。

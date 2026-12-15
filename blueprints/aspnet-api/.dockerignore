@@ -1,0 +1,14 @@
+# 映像建置內容只需要原始碼；排除相依套件、建置產物、秘密與備份，加快建置並避免秘密進映像。
+**/node_modules
+**/bin
+**/obj
+**/dist
+**/.astro
+**/TestResults
+.git
+.studio
+backups
+deploy/dist
+deploy/.env*
+**/.env*
+!**/.env*.example

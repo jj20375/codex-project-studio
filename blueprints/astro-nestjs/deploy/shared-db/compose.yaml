@@ -1,0 +1,39 @@
+# 主機上還沒有共用 MariaDB 時，由 ./deploy/ensure-shared-db.sh --start-server（或 deploy.sh --start-shared-db）啟動。本檔為藍圖固定檔。
+#
+# 一台主機只需要一個共用 MariaDB，各專案以自己的資料庫與帳號隔離（ensure-shared-db 建立）；
+# 已經有共用 MariaDB 的主機（例如其他專案已經建好）不要再啟動這份，改把 deploy/.env.<環境> 的
+# SHARED_DB_CONTAINER、SHARED_DB_NETWORK 指向既有的那一個。
+#
+# 下列變數由 ensure-shared-db.sh 帶入：
+#   SHARED_DB_CONTAINER  container 名稱，應用容器以這個名稱連線
+#   SHARED_DB_NETWORK    應用容器加入的 network
+#   SHARED_DB_DATA       資料檔所在的主機資料夾（DATA_ROOT/shared-mariadb）
+#   SHARED_DB_PORT       選填：要從主機用資料庫工具連線時，綁在 127.0.0.1 的 port；留空不開放
+services:
+  mariadb:
+    image: mariadb:11.4
+    container_name: ${SHARED_DB_CONTAINER:?}
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - ${SHARED_DB_DATA:?}:/var/lib/mysql
+    ports:
+      # 沒有設定 SHARED_DB_PORT 時只綁到 127.0.0.1 的隨機 port，等同不對外開放。
+      - "127.0.0.1:${SHARED_DB_PORT:-0}:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - shared-db
+
+networks:
+  shared-db:
+    name: ${SHARED_DB_NETWORK:?}

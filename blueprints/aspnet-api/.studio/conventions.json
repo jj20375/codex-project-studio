@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-api",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "ASP.NET Core 10 Web API（EF Core + MariaDB）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫",
   "sync": {},
   "layers": {
@@ -79,7 +79,13 @@
       "Directory.Build.props",
       "package.json",
       "apps/api/Api/Api.csproj",
-      "apps/api/Api.Tests/Api.Tests.csproj"
+      "apps/api/Api.Tests/Api.Tests.csproj",
+      "apps/api/Dockerfile",
+      ".dockerignore",
+      "deploy/deploy.conf",
+      "deploy/compose.yaml",
+      "deploy/nginx/default.conf.template",
+      "deploy/DEPLOY-FLOW.md"
     ]
   },
   "naming": [
@@ -146,7 +152,22 @@
     "global.json",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
-    "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs"
+    "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs",
+    "deploy/compose-lib.sh",
+    "deploy/compose-lib.ps1",
+    "deploy/deploy.sh",
+    "deploy/deploy.ps1",
+    "deploy/dc.sh",
+    "deploy/dc.ps1",
+    "deploy/backup.sh",
+    "deploy/backup.ps1",
+    "deploy/restore.sh",
+    "deploy/restore.ps1",
+    "deploy/ensure-shared-db.sh",
+    "deploy/ensure-shared-db.ps1",
+    "deploy/repair-after-wakeup.sh",
+    "deploy/repair-after-wakeup.ps1",
+    "deploy/shared-db/compose.yaml"
   ],
   "commands": [
     {
@@ -180,6 +201,23 @@
         "apps/**/*.{cs,ts,vue,astro}"
       ],
       "maxLines": 1000
+    },
+    "deploy": {
+      "dir": "deploy",
+      "scripts": [
+        "compose-lib",
+        "deploy",
+        "dc",
+        "backup",
+        "restore",
+        "ensure-shared-db",
+        "repair-after-wakeup"
+      ],
+      "environments": [
+        "development",
+        "demo",
+        "production"
+      ]
     }
   }
 }

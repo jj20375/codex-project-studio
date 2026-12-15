@@ -225,7 +225,7 @@ docker compose up -d --build
 - 「專案範本」頁可為每個範本設定各項能力是必要、預設啟用、選配或不提供。設定變更會產生新的設定版本；已建立的聊天保留建立當時的快照（能力目錄版本、範本設定版本與能力代號），存於 `sessions.selection`（migration `006_template_capabilities`）。
 - 畫面只負責操作體驗；建立聊天時伺服器會重新解析相依與互斥，不合法的組合回應 400。
 - 勾選結果會連同規範條文與驗證項目注入開發者指示，並要求 Codex 把範本名稱、版本與能力代號寫進新專案的 `AGENTS.md`。
-- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起（最新為 1.4.0），帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；受控附件僅有規範，分段上傳、站內通知、公開網站、多站單一入口與離線交付仍在規劃中。
+- 每項能力標示交付程度：規劃中、僅規範就緒、程式範本待驗證、可建立。「可建立」表示選用的架構藍圖附有通過驗證的程式模組，建立時直接放進專案；其餘項目由 Codex 依規範實作。目前 ASP.NET Core 10 + Astro Vue 系列藍圖 1.3.0 起（最新為 1.5.0），帳號登入、稽核紀錄、角色權限與資料範圍為內建（一律包含），多公司／多組織與部門樹為可勾選模組；1.5.0 起單站 Docker、多站單一入口／IIS、同網域子路徑部署與離線交付也是可建立的模組（astro-nestjs 2.2.0 提供單站 Docker 與離線交付）。受控附件僅有規範，分段上傳、站內通知與公開網站仍在規劃中。
 
 ### 新專案統一規範
 
@@ -236,6 +236,15 @@ docker compose up -d --build
 - **檔案結構**：每個應用放 `apps/<應用>/`（媒體服務一律 `apps/media-server`），多站台放 `sites/<站台>/`；後端 `Modules/<功能>/`，Repository 與 Entity 放 `Data/`；前端頁面在 `pages/<功能>/`、頁面私有元件在 `_components/`、共用元件在 `app/components/`、API／型別／表格設定在 `shared/`；資料列表一律用藍圖提供的 `DataTable`（TanStack Table），頁面不可手寫表格。
 - **環境變數檔**：本機開發用 `.env.<模式>-<應用>.local`（例如 `.env.development-api.local`），部署用 `deploy/.env.<環境>`；真正的設定檔不進版控，另附同名加 `.example` 的範本。
 - **AI 規則文件**：`AGENTS.md` 是唯一來源，`studio sync` 產生的 `CLAUDE.md` 只有一行 `@AGENTS.md`。
+
+### 內建部署機制
+
+能力目錄 1.6.0 與各藍圖新版（ASP.NET 系列 1.5.0、astro-nestjs 2.2.0）把部署做成藍圖內建，新專案都帶同一套 `deploy/`：
+
+- **一支指令、三個環境**：`./deploy/deploy.sh --environment=development|demo|production`（Windows 用同名的 `.ps1`，參數相同）。環境差異只放 `deploy/.env.<環境>`（不進版控，第一次執行會從 `.example` 建立並產生隨機密碼），專案差異放 `deploy/deploy.conf`；腳本 `deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 是藍圖固定檔，各專案內容相同。
+- **共用 MariaDB**：每台主機一個共用資料庫，`ensure-shared-db` 依專案代號建立本專案自己的資料庫與帳號（例如 `restaurant-pos` → `restaurant_pos`／`restaurant_pos_app`）；主機上還沒有時加 `--start-shared-db` 建立。`--migrate` 以一次性容器套用 migration，`--bootstrap` 另外建立第一個管理員；部署前比對資料庫與程式的 migration，落後時要求加 `--migrate`。
+- **模組**：「單站 Docker」附主機 nginx（HTTPS）範例；「多站單一入口／IIS」附 IIS `web.config`，並一併啟用「同網域子路徑部署」（`OUTER_BASE_PATH` 在建置前端時寫入，映像標籤記錄前綴，不符時部署會停下，另附本機 dev-proxy 驗證）；「離線交付」附 `export-images`，在 Mac 上也打包 linux/amd64 映像成單一 tar.gz，目標機以 `--offline` 載入。
+- **studio check 的部署檢查**：必要腳本存在、`.sh` 與 `.ps1` 成對、`.sh` 以 bash shebang 開頭且為 LF、`.ps1` 為 UTF-8 BOM、每個環境都有 `.example` 範本、`deploy/.env.<環境>` 沒有被加入版控，以及範本裡的密碼、金鑰與連線字串密碼只能留空或 `change-me…`。
 
 ### 架構藍圖與驗收
 

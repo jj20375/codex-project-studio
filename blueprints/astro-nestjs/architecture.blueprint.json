@@ -1,6 +1,7 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "files": [
+    ".dockerignore",
     ".editorconfig",
     ".gitattributes",
     ".gitignore",
@@ -15,6 +16,7 @@
     ".studio/recipes/ui-component/recipe.json",
     "AGENTS.md",
     "README.md",
+    "apps/api/Dockerfile",
     "apps/api/package.json",
     "apps/api/src/app.module.ts",
     "apps/api/src/common/api-problem.ts",
@@ -26,6 +28,7 @@
     "apps/api/src/modules/status/status.repository.ts",
     "apps/api/src/modules/status/status.service.ts",
     "apps/api/tsconfig.json",
+    "apps/web/Dockerfile",
     "apps/web/astro.config.mjs",
     "apps/web/package.json",
     "apps/web/src/app/components/Card.tsx",
@@ -36,6 +39,28 @@
     "apps/web/src/shared/api/statusApi.ts",
     "apps/web/src/shared/table/dataTable.ts",
     "apps/web/tsconfig.json",
+    "deploy/.env.demo.example",
+    "deploy/.env.development.example",
+    "deploy/.env.production.example",
+    "deploy/DEPLOY-FLOW.md",
+    "deploy/backup.ps1",
+    "deploy/backup.sh",
+    "deploy/compose-lib.ps1",
+    "deploy/compose-lib.sh",
+    "deploy/compose.yaml",
+    "deploy/dc.ps1",
+    "deploy/dc.sh",
+    "deploy/deploy.conf",
+    "deploy/deploy.ps1",
+    "deploy/deploy.sh",
+    "deploy/ensure-shared-db.ps1",
+    "deploy/ensure-shared-db.sh",
+    "deploy/nginx/default.conf.template",
+    "deploy/repair-after-wakeup.ps1",
+    "deploy/repair-after-wakeup.sh",
+    "deploy/restore.ps1",
+    "deploy/restore.sh",
+    "deploy/shared-db/compose.yaml",
     "package-lock.json",
     "package.json",
     "tests/api-problem.test.mjs",
@@ -46,6 +71,19 @@
       "version": "1.0.0",
       "files": [
         "apps/web/src/pages/about.astro"
+      ]
+    },
+    "topology-single": {
+      "version": "1.0.0",
+      "files": [
+        "deploy/host/nginx-site.conf.example"
+      ]
+    },
+    "offline-delivery": {
+      "version": "1.0.0",
+      "files": [
+        "deploy/export-images.sh",
+        "deploy/export-images.ps1"
       ]
     }
   }

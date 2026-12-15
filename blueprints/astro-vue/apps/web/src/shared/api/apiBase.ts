@@ -1,7 +1,8 @@
 /** @file API 位址的設定：前端與 API 可以在同一個網域（同源，預設）或同一個主網域的不同子網域。位址只由環境變數 PUBLIC_API_BASE_URL 決定，元件與各 *Api.ts 不自己組網址。 */
+import { basePath } from '@/shared/routing/appPath';
 
-/** API 的位址；沒有設定時為空字串，代表同源。 */
-const baseUrl = (import.meta.env.PUBLIC_API_BASE_URL ?? '').replace(/\/+$/, '');
+/** API 的位址；沒有設定時為同源，掛在子路徑（例如 /my-app）時 API 也在同一個前綴下。 */
+const baseUrl = (import.meta.env.PUBLIC_API_BASE_URL ?? '').replace(/\/+$/, '') || basePath;
 
 /**
  * 把 API 路徑轉成實際要請求的網址。

@@ -16,7 +16,12 @@ Astro + Vue 3 前端，呼叫另一個後端專案（例如 aspnet-api 範本）
 
 ## 部署
 
-- `npm run build` 產生靜態網站（`apps/web/dist`），可放在任何靜態網站主機。
+```bash
+./deploy/deploy.sh --environment=development   # 建置映像並啟動 web（nginx），/api 轉給 deploy/.env.development 的 API_UPSTREAM
+```
+
+- 映像以 nginx 提供靜態檔並把同源的 `/api` 轉給後端專案（`API_UPSTREAM`）；三個環境的設定在 `deploy/.env.<環境>`，不進版控。離線交付、子路徑（IIS）與排錯見 `deploy/DEPLOY-FLOW.md`。
+- 也可以只用 `npm run build` 產生靜態網站（`apps/web/dist`），放在任何靜態網站主機。
 - 同網域部署：由反向代理把 `/api` 轉給後端，`PUBLIC_API_BASE_URL` 不填。
 - 不同子網域部署：建置時設定 `PUBLIC_API_BASE_URL=https://api.example.com`（部署用的設定放 `deploy/.env.<環境>`，不進版控），並在後端的 `Auth__AllowedOrigins` 列出前端來源。前端與 API 須在同一個網域（可不同子網域），refresh token 的 Cookie 才送得出去；一律使用 https。
 

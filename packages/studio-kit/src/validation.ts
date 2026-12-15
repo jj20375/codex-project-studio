@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 /** 引擎支援的規則代號，例外與輸出都使用這些值。 */
-export const ruleIds = ['required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'lock', 'tsx-duplicate-ui', 'vue-duplicate-ui', 'sync', 'block-comments', 'ddl', 'file-length'] as const;
+export const ruleIds = ['required', 'naming', 'headers', 'content', 'boundaries', 'fixed', 'lock', 'tsx-duplicate-ui', 'vue-duplicate-ui', 'sync', 'block-comments', 'ddl', 'file-length', 'deploy'] as const;
 /** 單一規則代號。 */
 export type RuleId = (typeof ruleIds)[number];
 /** 命名規則可選的風格。 */
@@ -104,6 +104,13 @@ const fileLengthSchema = z.strictObject({
 /** 資料庫結構檢查：指定 SQL 檔與 EF Core migration 的位置。 */
 const ddlSchema = z.strictObject({ include: z.array(projectPath).min(1).max(32) });
 
+/** 部署資料夾檢查：dir 為部署資料夾，scripts 為必須同時有 .sh 與 .ps1 的腳本名稱，environments 為必須附 .env.<環境>.example 的環境。 */
+const deploySchema = z.strictObject({
+  dir: projectPath.default('deploy'),
+  scripts: z.array(slug).max(32).default([]),
+  environments: z.array(slug).max(8).default([]),
+});
+
 const exceptionSchema = z.strictObject({
   rule: z.enum(ruleIds).refine(rule => rule !== 'lock', { error: '規範檔修改只能由負責人重新執行 studio lock，不能以例外略過' }),
   path: projectPath.refine(path => !/[*?[\]{}]/.test(path), { error: '例外須指定完整路徑，不接受 glob' }),
@@ -163,6 +170,7 @@ export const conventionsSchema = z.strictObject({
       'block-comments': blockCommentsSchema.optional(),
       ddl: ddlSchema.optional(),
       'file-length': fileLengthSchema.optional(),
+      deploy: deploySchema.optional(),
     })
     .default({}),
   exceptions: z.array(exceptionSchema).max(256).default([]),
@@ -249,6 +257,8 @@ export type BlockCommentsAdapter = NonNullable<Conventions['adapters']['block-co
 export type DdlAdapter = NonNullable<Conventions['adapters']['ddl']>;
 /** 單檔行數檢查設定。 */
 export type FileLengthAdapter = NonNullable<Conventions['adapters']['file-length']>;
+/** 部署資料夾檢查的設定。 */
+export type DeployAdapter = NonNullable<Conventions['adapters']['deploy']>;
 /** 驗證後的 lock。 */
 export type Lock = z.output<typeof lockSchema>;
 /** 已啟用的 sync 設定。 */

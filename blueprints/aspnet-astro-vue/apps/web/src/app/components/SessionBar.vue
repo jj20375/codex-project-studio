@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { visibleAdminLinks } from '@/app/adminNav';
 import { errorMessage } from '@/shared/api/apiClient';
 import { logoutApi, type CurrentUser } from '@/shared/api/authApi';
+import { appPath } from '@/shared/routing/appPath';
 import { loadCurrentUser } from '@/shared/session/currentUser';
 
 /** 目前登入者；未登入為 null，尚未查詢完成為 undefined。 */
@@ -25,7 +26,7 @@ onMounted(async () => {
 async function logout() {
   try {
     await logoutApi();
-    window.location.assign('/login');
+    window.location.assign(appPath('/login'));
   } catch (reason) {
     error.value = errorMessage({ reason, fallback: '登出失敗，請稍後再試' });
   }
@@ -37,10 +38,10 @@ async function logout() {
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-else-if="user">
       <span>{{ user.displayName }}（{{ user.roleName ?? '未指派角色' }}）</span>
-      <a v-if="hasAdmin" href="/admin">管理</a>
+      <a v-if="hasAdmin" :href="appPath('/admin')">管理</a>
       <button type="button" @click="logout">登出</button>
     </template>
-    <a v-else-if="user === null" href="/login">員工登入</a>
+    <a v-else-if="user === null" :href="appPath('/login')">員工登入</a>
   </nav>
 </template>
 

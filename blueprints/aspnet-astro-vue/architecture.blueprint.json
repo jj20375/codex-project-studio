@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "layers": [
     "backend",
     "frontend"
@@ -15,6 +15,7 @@
     ]
   },
   "files": [
+    ".dockerignore",
     ".editorconfig",
     ".env.development-api.local.example",
     ".env.development-web.local.example",
@@ -42,6 +43,7 @@
     "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs",
     "apps/api/Api.Tests/Infrastructure/ListQueryTests.cs",
     "apps/api/Api.Tests/Infrastructure/ProblemDetailsTests.cs",
+    "apps/api/Api.Tests/Infrastructure/PublicHostingTests.cs",
     "apps/api/Api.Tests/Modules/Access/AccessApiTests.cs",
     "apps/api/Api.Tests/Modules/Accounts/AccountsServiceTests.cs",
     "apps/api/Api.Tests/Modules/Accounts/AuthApiFixture.cs",
@@ -79,6 +81,7 @@
     "apps/api/Api/Infrastructure/Auth/RefreshTokenCookie.cs",
     "apps/api/Api/Infrastructure/Http/ApiProblems.cs",
     "apps/api/Api/Infrastructure/Http/ListQuery.cs",
+    "apps/api/Api/Infrastructure/Http/PublicHosting.cs",
     "apps/api/Api/Infrastructure/IAppModule.cs",
     "apps/api/Api/Infrastructure/ModuleRegistration.cs",
     "apps/api/Api/Infrastructure/Persistence/AppDbContext.cs",
@@ -89,6 +92,7 @@
     "apps/api/Api/Infrastructure/Persistence/EfUnitOfWork.cs",
     "apps/api/Api/Infrastructure/Persistence/IModelContributor.cs",
     "apps/api/Api/Infrastructure/Persistence/ListQueryable.cs",
+    "apps/api/Api/Infrastructure/Persistence/MigrateCommand.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
     "apps/api/Api/Infrastructure/Persistence/UtcDateTimeConverter.cs",
@@ -138,6 +142,8 @@
     "apps/api/Api/Properties/launchSettings.json",
     "apps/api/Api/appsettings.Development.json",
     "apps/api/Api/appsettings.json",
+    "apps/api/Dockerfile",
+    "apps/web/Dockerfile",
     "apps/web/astro.config.mjs",
     "apps/web/package.json",
     "apps/web/src/app/adminNav.ts",
@@ -171,12 +177,35 @@
     "apps/web/src/shared/api/authApi.ts",
     "apps/web/src/shared/api/statusApi.ts",
     "apps/web/src/shared/api/usersApi.ts",
+    "apps/web/src/shared/routing/appPath.ts",
     "apps/web/src/shared/session/currentUser.ts",
     "apps/web/src/shared/session/sessionStore.ts",
     "apps/web/src/shared/table/dataTable.ts",
     "apps/web/src/shared/types/authTypes.ts",
     "apps/web/tsconfig.json",
     "compose.yaml",
+    "deploy/.env.demo.example",
+    "deploy/.env.development.example",
+    "deploy/.env.production.example",
+    "deploy/DEPLOY-FLOW.md",
+    "deploy/backup.ps1",
+    "deploy/backup.sh",
+    "deploy/compose-lib.ps1",
+    "deploy/compose-lib.sh",
+    "deploy/compose.yaml",
+    "deploy/dc.ps1",
+    "deploy/dc.sh",
+    "deploy/deploy.conf",
+    "deploy/deploy.ps1",
+    "deploy/deploy.sh",
+    "deploy/ensure-shared-db.ps1",
+    "deploy/ensure-shared-db.sh",
+    "deploy/nginx/default.conf.template",
+    "deploy/repair-after-wakeup.ps1",
+    "deploy/repair-after-wakeup.sh",
+    "deploy/restore.ps1",
+    "deploy/restore.sh",
+    "deploy/shared-db/compose.yaml",
     "dotnet-tools.json",
     "global.json",
     "package-lock.json",
@@ -222,6 +251,31 @@
         "apps/web/src/pages/admin/departments/_components/navEntry.ts",
         "apps/web/src/pages/admin/departments/index.astro",
         "apps/web/src/shared/api/departmentsApi.ts"
+      ]
+    },
+    "topology-single": {
+      "version": "1.0.0",
+      "files": [
+        "deploy/host/nginx-site.conf.example"
+      ]
+    },
+    "topology-multisite": {
+      "version": "1.0.0",
+      "files": [
+        "deploy/iis/web.config"
+      ]
+    },
+    "deployment-base-path": {
+      "version": "1.0.0",
+      "files": [
+        "deploy/nginx/dev-proxy.conf.template"
+      ]
+    },
+    "offline-delivery": {
+      "version": "1.0.0",
+      "files": [
+        "deploy/export-images.sh",
+        "deploy/export-images.ps1"
       ]
     }
   }

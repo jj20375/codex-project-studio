@@ -65,6 +65,7 @@
 - 重複出現的介面要抽成元件：同一種結構第二次出現就評估，第三次出現必須抽成元件，不可複製貼上再修改。外觀差異用 props 或 variant 表達，設計值集中定義。跨頁共用的元件放 `app/components/`，單一頁面私有的放該頁的 `_components/`。修改共用元件前先搜尋所有使用處並一併驗證。新元件可用 `node .studio/studio.mjs new ui-component <名稱> --dir pages/<頁面>/_components`（共用時 `--dir app/components`）產生。
 - 呼叫 API 的函式集中在 `shared/api/*Api.ts`，函式名稱以 `Api` 結尾；元件不直接組網址。API 失敗時拋出的 `ApiError` 帶有 `status` 與 `errorCode`，畫面依 `errorCode` 判斷要顯示什麼或導向哪裡。
 - TypeScript 使用明確型別或 `unknown`；多個函式參數以具名物件傳入。
+- 站內連結與跳轉一律經 `shared/routing/appPath.ts` 的 `appPath('/admin')` 組出（Astro 頁面用 `import.meta.env.BASE_URL`），不可寫死 `href="/…"` 或 `location.assign('/…')`；專案可能掛在 `/<專案代號>/` 子路徑下（`OUTER_BASE_PATH`），studio check 會擋下寫死的根路徑。
 - Vue 單檔元件與 TS 的多行區塊註解（`/* … */`）內，不可出現 `*/` 或含 `*/` 的樣式（例如 glob、正規式），會提早閉合註解而建置失敗；一般註解用 `//`。studio check 會檢查這一點。
 
 ## 註解與文件
@@ -79,6 +80,14 @@
 - 環境變數檔：本機開發用 `.env.<模式>-<應用>.local`（例如 API 的 `.env.development-api.local`、前端的 `.env.development-web.local`），部署用 `deploy/.env.<環境>`（例如 `deploy/.env.production`）。這些檔案都不進版控；每個檔案都附同名加 `.example` 的範本並隨設定一起更新。npm 指令以 `scripts/run-with-env.mjs <檔案> -- <指令>` 載入對應的檔案。
 - 秘密（連線字串、金鑰）只放環境變數檔，不寫進 `appsettings*.json`、程式碼或範本。
 - `Directory.Build.props`、`.editorconfig`、`global.json` 是規範固定檔，修改需由負責人審查後重新執行 `studio lock`。
+
+## 部署
+
+- 部署機制在 `deploy/`，操作步驟見 `deploy/DEPLOY-FLOW.md`。一支指令部署到任何環境：`./deploy/deploy.sh --environment=<development|demo|production>`（Windows 用同名的 `.ps1`，參數相同）。
+- 環境差異只放 `deploy/.env.<環境>`（不進版控，範本 `.env.<環境>.example`），專案差異放 `deploy/deploy.conf`；腳本本身（`deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 的 `.sh` 與 `.ps1`）是藍圖固定檔，不可修改，有問題回報到藍圖。
+- 資料庫用主機上的共用 MariaDB，本專案只有自己的資料庫與帳號（`deploy.conf` 的 `DB_NAME`、`DB_USER`）；schema 變更以 `--migrate` 用一次性容器套用，全新資料庫用 `--bootstrap` 一併建立第一個管理員。
+- 新增服務、volume 或環境變數時，同步更新 `deploy/compose.yaml`、三個 `.env.<環境>.example`、`deploy.conf` 的 `BACKUP_VOLUMES` 與 `DEPLOY-FLOW.md`；`.sh` 與 `.ps1` 必須成對，範本裡的密碼與金鑰只能留空或 `change-me…`，studio check 會檢查。
+- 前端對外路徑前綴 `OUTER_BASE_PATH` 在建置前端映像時寫入，改了前綴必須重新建置（或重新 `export-images`）；API 的 refresh cookie Path 依同一個值設定。
 
 ## 驗證
 

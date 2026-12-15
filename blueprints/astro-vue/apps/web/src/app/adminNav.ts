@@ -3,7 +3,7 @@ import type { CurrentUser } from '@/shared/types/authTypes';
 
 /** 管理選單的一個項目。 */
 export interface AdminLink {
-  /** 連結位址。 */ href: string;
+  /** 站內路徑（不含對外前綴，顯示時經 appPath 組合），例如 /admin/users。 */ href: string;
   /** 顯示文字。 */ label: string;
   /** 需要的權限；沒有這個權限就不顯示（只影響顯示，後端仍會檢查）。 */ permission: string;
   /** 排序，數字小的在前。 */ order: number;
