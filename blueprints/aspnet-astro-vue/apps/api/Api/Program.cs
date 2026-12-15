@@ -45,6 +45,8 @@ app.UseStatusCodePages();
 // CORS（有設定允許來源時）、驗證、授權與限流，順序由 UseAppAuth 維持
 app.UseAppAuth();
 app.MapControllers();
+// 勾選的能力在 Controller 以外的端點（例如即時推送的 Hub）
+app.MapModules();
 
 await app.RunAsync();
 return 0;
