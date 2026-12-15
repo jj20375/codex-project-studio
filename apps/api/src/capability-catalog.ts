@@ -1,7 +1,7 @@
 /** @file 專案範本可勾選的能力目錄與相依解析；純資料與純函式，不讀取設定或資料庫。前端的勾選結果一律由此重新解析，不信任畫面上的停用狀態。 */
 
 /** 目錄版本；能力內容或相依關係改變時遞增，並寫入聊天的選擇快照，讓接手者知道專案採用哪一版規範。 */
-export const catalogVersion = '1.7.0';
+export const catalogVersion = '1.8.0';
 /** 畫面分組：共同規範、產品模組、入口拓撲、交付方式。拓撲與交付分開，避免單選群組排除「多站＋離線」這類可行組合。 */
 export type CapabilityGroup = 'rules' | 'modules' | 'topology' | 'delivery';
 /** 範本對能力的設定：必要不可取消、預設勾選、選配、此範本不提供。 */
@@ -270,12 +270,61 @@ export const catalog: Capability[] = [
       '前端只補送缺少的分段，token 過期時向 API 換發後續傳；同一個檔案重新選擇時自動續傳，完成後清除續傳紀錄。',
     ],
     verification: ['分段上傳、查詢進度、中斷後只補送缺少的分段並完成', '分段雜湊不符、段大小不符、重送不同內容被拒絕', '大型檔案經 nginx 上傳不被大小限制或緩衝擋下'] },
-  { id: 'notifications', name: '站內通知', group: 'modules', level: 'optional', status: 'planned', summary: '依收件人權限產生與顯示的站內通知。', requires: ['auth-login'], conflicts: [],
-    rules: ['通知依收件人當時的有效權限與資料範圍產生，查詢時再依目前範圍過濾一次，避免從通知洩漏已不可見的資料。'],
-    verification: ['收件人失去可見性後看不到相關通知'] },
-  { id: 'public-site', name: '公開網站', group: 'modules', level: 'optional', status: 'planned', summary: '不需登入的對外網站，可與管理後台並存。', appliesTo: 'frontend', requires: [], conflicts: [],
-    rules: ['公開網站與管理後台分離路由、內容與建置產物；公開產物不得夾帶管理入口或管理 API 的憑證。'],
-    verification: ['公開建置產物中沒有管理頁面與管理路由'] },
+  { id: 'notifications', name: '站內通知', group: 'modules', level: 'optional', status: 'rules_ready', summary: '依收件人權限產生與顯示的站內通知，含已讀未讀、未讀數、通知中心與發送公告。', requires: ['auth-login', 'permissions'], conflicts: [],
+    rules: [
+      '通知一律由後端的通知服務介面（INotificationSender 或同等介面）產生，其他模組不直接寫通知資料表；每位收件人一筆，內容在產生時依收件人可見的資料組好。',
+      '產生時只寫給目前租戶內仍啟用、擁有指定權限（permission_code）且看得到相關資料（resource_type＋resource_id，由該業務類型註冊的可見性決定）的收件人；查詢列表與未讀數時再依收件人「目前」的權限與可見性過濾一次，失去權限後通知不再出現。未註冊的資料類型一律看不到。',
+      '每位使用者只看得到寫給自己的通知；標示已讀、全部已讀只影響自己的通知，看不到的通知回 404。同一事件以 dedupe_key 去重，同一位收件人只通知一次。',
+      '通知有保留天數（預設 90 天），由背景工作刪除過期通知；列表未讀在前、新的在前。連結只允許以 / 開頭的站內路徑，前端經 appPath 組合對外前綴。',
+      '前端以共用的通知鈴鐺與通知頁顯示；沒有即時推送時定期查詢未讀數，勾選即時推送時改由推送觸發並在重新連線後補查。',
+    ],
+    verification: ['只有符合權限的收件人收到通知，收件人失去權限後看不到相關通知', '已讀、全部已讀與未讀數正確，不能標記別人的通知', '同一去重鍵只通知一次，過期通知會被清除'],
+    dataModel: [
+      { name: 'notifications', comment: '站內通知；每位收件人一筆', tenant: 'optional', unique: [['user_id', 'dedupe_key']], columns: [
+        idColumn,
+        { name: 'user_id', type: 'bigint', comment: '收件人帳號' },
+        { name: 'type_code', type: 'string', comment: '通知類型代號（例如 announcement）' },
+        { name: 'title', type: 'string', comment: '標題' },
+        { name: 'body', type: 'string', nullable: true, comment: '內文；只有標題時為空' },
+        { name: 'link_path', type: 'string', nullable: true, comment: '點選後前往的站內路徑；沒有連結時為空' },
+        { name: 'resource_type', type: 'string', nullable: true, comment: '相關業務資料類型；不關聯時為空' },
+        { name: 'resource_id', type: 'bigint', nullable: true, comment: '相關業務資料識別碼；不關聯時為空' },
+        { name: 'permission_code', type: 'string', nullable: true, comment: '收件人必須擁有的權限代號；任何登入者可看時為空' },
+        { name: 'dedupe_key', type: 'string', nullable: true, comment: '去重鍵：同一收件人同一鍵只通知一次；不去重時為空' },
+        { name: 'read_at', type: 'datetime', nullable: true, comment: '標示已讀的時間（UTC）；未讀為空' },
+        ...businessAudit,
+      ] },
+    ] },
+  { id: 'realtime', name: '即時推送（SignalR）', group: 'modules', level: 'optional', status: 'rules_ready', summary: '伺服器把事件即時推到線上的使用者（例如新通知），斷線自動重連；勾選站內通知時新通知立即送達。', requires: ['auth-login'], conflicts: [],
+    rules: [
+      'Hub 掛在同源的 /api/hubs/ 底下，沿用既有的 /api 轉送；前置代理（nginx、IIS、開發代理）必須允許 WebSocket 升級並放寬讀取逾時，子路徑部署不另加路由。IIS 需安裝 WebSocket 通訊協定功能。',
+      'Hub 以現有登入的 access token 驗證：WebSocket 無法帶標頭，token 只在 Hub 路徑接受查詢字串（access_token），其他端點仍只認標頭；Hub 路徑不寫存取紀錄，避免 token 出現在紀錄中。token 到期時伺服器主動斷線，前端換發後重新連線。',
+      '群組只由伺服器依登入身分決定（user:<帳號>、tenant:<租戶>），Hub 不提供可由瀏覽器呼叫的方法；業務模組透過推送介面（IRealtimePush 或同等介面）送出事件，事件名稱為「資源.動作」，內容只放收件人看得到的資料，推送只是提示，資料以 API 查詢為準。',
+      '前端只使用共用的即時連線模組（單一連線、自動重連、重新連線後通知頁面補查），頁面不自行建立連線。部署多個 API 實例時須加 backplane（例如 Redis），否則改為單一實例。',
+    ],
+    verification: ['未登入或 token 無效不能連線，查詢字串的 token 在其他端點無效', '推送只送到指定使用者與同租戶，其他人收不到', '經 nginx（與子路徑）的 WebSocket 連線正常，斷線後自動重連並補收'] },
+  { id: 'public-site', name: '公開網站', group: 'modules', level: 'optional', status: 'rules_ready', summary: '不需登入的對外網站與管理後台並存：公開頁面、SEO 基本設定（meta、sitemap、robots），以及後台管理的最新消息。', requires: ['auth-login', 'permissions'], conflicts: [],
+    rules: [
+      '公開頁面使用公開版型（PublicLayout），不載入登入狀態、不呼叫需要登入的 API；管理頁面與登入頁維持 noindex，robots.txt 排除 /admin/ 與 /login/。',
+      '每個公開頁面提供 title、description、canonical 與 Open Graph；網址由對外網址（PUBLIC_SITE_URL）與對外前綴組成，sitemap.xml 只列公開頁面。沒有設定對外網址時不輸出絕對網址。',
+      '公開網站與後台共用同一個 API；只有放在 /api/public/ 底下並明確標示允許匿名的端點對外公開，且只提供讀取與可公開的欄位，其他端點維持必須登入，並以測試列出所有允許匿名的端點。',
+      '公開內容由後台維護（例如最新消息），發布狀態與發布時間決定是否公開；內文以純文字顯示，不把使用者輸入當成 HTML。啟用多組織時公開內容屬於租戶，公開網站只顯示設定（PublicSite__TenantId）指定的租戶，未設定時不公開任何內容。',
+    ],
+    verification: ['未登入可瀏覽公開頁面、sitemap.xml 與 robots.txt，未發布的內容看不到', '管理端點未登入回 401、無權限回 403', '允許匿名的端點只有清單內與 /api/public/ 底下的讀取端點'],
+    dataModel: [
+      { name: 'news_posts', comment: '公開網站的最新消息', tenant: 'required', unique: [['public_id']], columns: [
+        idColumn,
+        { name: 'public_id', type: 'uuid', comment: '公開網址使用的識別碼' },
+        { name: 'title', type: 'string', comment: '標題' },
+        { name: 'summary', type: 'string', nullable: true, comment: '摘要；沒有時為空' },
+        { name: 'body', type: 'string', comment: '內文（純文字）' },
+        { name: 'is_published', type: 'bool', comment: '是否發布' },
+        { name: 'published_at', type: 'datetime', nullable: true, comment: '發布時間（UTC）；未發布為空' },
+        ...businessAudit,
+        { name: 'deleted_at', type: 'datetime', nullable: true, comment: '刪除時間（UTC）；未刪除為空' },
+        { name: 'deleted_by', type: 'bigint', nullable: true, comment: '刪除者帳號；未刪除為空' },
+      ] },
+    ] },
   { id: 'topology-single', name: '單站 Docker 部署', group: 'topology', level: 'default', status: 'rules_ready', summary: '一支部署指令、三個環境；web（nginx）提供前端並以同源 /api 轉給 API，資料庫用主機上的共用 MariaDB。', requires: [], conflicts: ['topology-multisite'],
     rules: [
       '部署機制統一放 deploy/：deploy、dc、compose-lib、backup、restore、ensure-shared-db、repair-after-wakeup 各有 .sh 與 .ps1 兩版且參數相同，是藍圖固定檔；專案差異放 deploy/deploy.conf（不含秘密），環境差異放 deploy/.env.development|demo|production（不進版控，附 .example 範本）。一切操作經這些腳本，不直接下 docker compose。',

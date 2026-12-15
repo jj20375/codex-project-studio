@@ -19,7 +19,7 @@ namespace {{projectName.pascal}}.Api.Tests;
 /// 在記憶體內啟動完整的 API（真的路由、驗證、授權與租戶過濾），資料庫換成 SQLite 記憶體資料庫。
 /// 每個工廠有自己的資料庫，不同測試類別之間互不影響。
 /// </summary>
-internal sealed class ApiFactory(IReadOnlyDictionary<string, string?>? settings = null, TimeProvider? timeProvider = null) : WebApplicationFactory<Program>
+internal sealed class ApiFactory(IReadOnlyDictionary<string, string?>? settings = null, TimeProvider? timeProvider = null, Action<IServiceCollection>? configureServices = null) : WebApplicationFactory<Program>
 {
     /// <summary>測試用的 access token 簽章金鑰（長度符合規定，只在測試使用）。</summary>
     public const string AccessTokenKey = "test-only-signing-key-0123456789-abcdef-0123456789";
@@ -122,6 +122,8 @@ internal sealed class ApiFactory(IReadOnlyDictionary<string, string?>? settings 
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
             services.AddDbContext<AppDbContext>((provider, options) => options.UseSqlite(_connection).AddInterceptors(provider.GetServices<IInterceptor>()));
+            // 個別測試替換服務（例如把即時推送換成記錄器）
+            configureServices?.Invoke(services);
         });
     }
 
