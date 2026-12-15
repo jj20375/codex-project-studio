@@ -1,0 +1,26 @@
+---
+/** @file 公開網站首頁（公開網站能力）：勾選公開網站時，pages/index.astro 改顯示這一頁，原本的系統首頁移到後台（/admin）。內容在建置時產生，最新消息由瀏覽器以匿名方式讀取。 */
+import PublicLayout from '@/app/layouts/PublicLayout.astro';
+import { appPath } from '@/shared/routing/appPath';
+import { siteDescription, siteName } from '@/shared/site/siteConfig';
+import NewsList from './NewsList.vue';
+---
+
+<PublicLayout>
+  <section class="home__hero">
+    <h1>{siteName}</h1>
+    <p>{siteDescription}</p>
+  </section>
+  <section>
+    <h2>最新消息</h2>
+    <NewsList client:load page-size={3} paged={false} />
+    <p><a href={appPath('/news/')}>更多消息</a></p>
+  </section>
+</PublicLayout>
+
+<style>
+  .home__hero {
+    padding: 48px 0;
+    text-align: center;
+  }
+</style>

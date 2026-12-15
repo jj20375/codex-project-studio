@@ -1,0 +1,9 @@
+---
+/** @file 消息內文頁（公開網站能力）：網址為 /news/post/?id=<公開識別碼>，內容由瀏覽器以匿名方式讀取；靜態輸出無法為每則消息產生頁面，因此不輸出 canonical。 */
+import PublicLayout from '@/app/layouts/PublicLayout.astro';
+import NewsArticle from '@/app/public/NewsArticle.vue';
+---
+
+<PublicLayout title="最新消息" canonical={false}>
+  <NewsArticle client:load />
+</PublicLayout>

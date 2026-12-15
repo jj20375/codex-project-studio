@@ -1,0 +1,10 @@
+---
+/** @file 最新消息列表頁（公開網站能力）：不需登入；消息由瀏覽器以匿名方式讀取公開端點。 */
+import PublicLayout from '@/app/layouts/PublicLayout.astro';
+import NewsList from '@/app/public/NewsList.vue';
+---
+
+<PublicLayout title="最新消息" description="最新消息與公告">
+  <h1>最新消息</h1>
+  <NewsList client:load />
+</PublicLayout>

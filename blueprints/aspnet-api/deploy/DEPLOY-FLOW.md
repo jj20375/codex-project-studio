@@ -41,6 +41,10 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 
 受控附件的檔案預設存在 `media-data` volume，已列在 `BACKUP_VOLUMES`，`backup.sh`／`restore.sh` 會與資料庫一起處理。改用外部 S3 相容儲存（`MEDIA_STORAGE=s3`）時，檔案的備份由該儲存負責。
 
+勾選「即時推送」時，SignalR 的連線路徑是 `/api/hubs/`，沿用同源的 `/api` 與路徑前綴，不需要新的 port 或服務；web 的 nginx 由 `nginx/locations/realtime.conf.template` 允許 WebSocket 升級。前置代理也要放行 WebSocket：主機 nginx 見 `host/nginx-site.conf.example` 的 `/api/hubs/` 區塊，IIS 需安裝「WebSocket 通訊協定」功能（沒有時自動改用長輪詢）。目前只支援單一 API 實例；要跑多個 API 實例時須另加 Redis backplane。
+
+勾選「公開網站」時，`deploy/.env.<環境>` 會補上 `PUBLIC_SITE_URL`（對外網址，建置時寫進 canonical 與 sitemap，改了要重新建置）與 `PUBLIC_SITE_TENANT_ID`（啟用多組織時，公開網站顯示哪個租戶的內容）。掛在子路徑時，搜尋引擎只讀網域根目錄的 `robots.txt`，需由前置網站自己提供。
+
 ## 三個環境
 
 | 環境 | 映像來源 | 典型用途 |
@@ -154,4 +158,5 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 | 載入的映像在目標機 `exec format error` | 映像架構不對。用 `export-images` 重新打包，它會強制建出 linux/amd64 |
 | 服務在預期時間內沒有就緒 | `./deploy/dc.sh logs --tail=100 api`。常見原因：登入金鑰仍是範例值（API 拒絕啟動）、資料庫帳號密碼不符 |
 | 經 IIS 登入後過一陣子被登出 | 用 http 存取卻要求 Secure cookie（設 `REFRESH_COOKIE_SECURE=false`），或 `OUTER_BASE_PATH` 與 IIS 別名不同 |
+| 即時推送一直顯示重新連線、通知要等很久才出現 | 前置代理沒有放行 WebSocket，或讀取逾時太短。依上面「能力模組」的說明設定前置代理的 `/api/hubs/` |
 | 稽核紀錄的 IP 都一樣 | `TRUSTED_PROXY_CIDR` 沒有涵蓋前置代理的來源 IP。看 `./deploy/dc.sh logs web` 每行開頭的 IP，填回來（加 `/32`） |

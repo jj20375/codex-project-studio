@@ -48,7 +48,7 @@ test('快照代號可還原為目錄項目，已移除的代號被略過', () =>
 });
 test('取消登入時列出所有直接與間接依賴它的已啟用能力', () => {
   const active = resolveSelection({ selected: ['controlled-files', 'public-site'] }).capabilities;
-  assert.deepEqual(dependentsOf({ items: catalog, active, id: 'auth-login' }), ['audit-log', 'permissions', 'controlled-files']);
+  assert.deepEqual(dependentsOf({ items: catalog, active, id: 'auth-login' }), ['audit-log', 'permissions', 'controlled-files', 'public-site']);
   assert.deepEqual(dependentsOf({ items: catalog, active, id: 'public-site' }), []);
 });
 test('標準資料表的表名與欄位都是 snake_case，同表欄位不重複，唯一鍵指向存在的欄位', () => {
@@ -62,7 +62,7 @@ test('標準資料表的表名與欄位都是 snake_case，同表欄位不重複
   }
 });
 test('每張標準資料表都有 created_at 與 updated_at；業務表另有可為空的 created_by、updated_by；不用 is_deleted', () => {
-  const businessTables = ['users', 'roles', 'user_grants', 'tenants', 'departments', 'files', 'file_attachments'];
+  const businessTables = ['users', 'roles', 'user_grants', 'tenants', 'departments', 'files', 'file_attachments', 'notifications', 'news_posts'];
   for (const item of catalog) for (const table of item.dataModel ?? []) {
     if (table.extend) continue;
     const columns = new Map(table.columns.map(column => [column.name, column]));
@@ -127,4 +127,20 @@ test('受控附件與分段上傳：有標準資料表與可驗收的規則，�
   assert.deepEqual(chunked.requires, ['controlled-files']);
   assert.match(chunked.rules.join('\n'), /X-Chunk-Sha256/);
   assert.deepEqual(resolveSelection({ selected: ['chunked-upload'] }).capabilities.filter(id => ['controlled-files', 'permissions', 'auth-login'].includes(id)).sort(), ['auth-login', 'controlled-files', 'permissions']);
+});
+test('站內通知、即時推送與公開網站：依賴、標準資料表與規則可驗收，多組織時通知可為平台層、最新消息屬於租戶', () => {
+  const [notifications, realtime, site] = capabilitiesById(['notifications', 'realtime', 'public-site']);
+  assert.deepEqual([notifications.requires, realtime.requires, site.requires], [['auth-login', 'permissions'], ['auth-login'], ['auth-login', 'permissions']]);
+  assert.deepEqual([notifications.appliesTo, realtime.appliesTo, site.appliesTo], [undefined, undefined, undefined], '三者都需要前後端，只放完整藍圖');
+  assert.deepEqual(notifications.dataModel?.find(table => table.name === 'notifications')?.unique, [['user_id', 'dedupe_key']]);
+  assert.match(notifications.rules.join('\n'), /目前.*權限/);
+  assert.match(realtime.rules.join('\n'), /access_token/);
+  assert.match(realtime.rules.join('\n'), /WebSocket/);
+  assert.match(site.rules.join('\n'), /\/api\/public\//);
+  assert.ok(site.verification.some(item => /401/.test(item)));
+  const tables = resolveDataModel({ items: catalog, selected: ['notifications', 'public-site', 'multi-tenant'] });
+  const news = tables.get('public-site')?.find(table => table.name === 'news_posts');
+  assert.deepEqual([news?.columns[1]?.name, news?.columns[1]?.nullable, news?.unique], ['tenant_id', undefined, [['tenant_id', 'public_id']]]);
+  assert.ok(!tables.get('notifications')?.[0].columns.some(column => column.name === 'tenant_id'), '通知的租戶欄位由多組織以補欄位方式加入');
+  assert.ok(tables.get('multi-tenant')?.some(table => table.name === 'notifications' && table.extend && table.columns[0].nullable));
 });

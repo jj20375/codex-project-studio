@@ -10,6 +10,9 @@ RUN npm ci --no-audit --no-fund
 COPY apps/web/ apps/web/
 ARG OUTER_BASE_PATH=
 ENV OUTER_BASE_PATH=$OUTER_BASE_PATH
+# 公開網站的對外網址（canonical、sitemap 使用）；沒有公開網站或尚未決定網域時留空
+ARG PUBLIC_SITE_URL=
+ENV PUBLIC_SITE_URL=$PUBLIC_SITE_URL
 RUN npm run build --workspace apps/web
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine

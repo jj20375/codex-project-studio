@@ -153,7 +153,7 @@ if [[ "$deploy_mode" == offline ]]; then
     docker load -i "$image_tar"
   fi
 else
-  build_images "$tag" "$app_base_path" || fail "映像建置失敗，請看上面的建置輸出。"
+  build_images "$tag" "$app_base_path" "" "$(envv PUBLIC_SITE_URL)" || fail "映像建置失敗，請看上面的建置輸出。"
   for image in $(conf_list BASE_IMAGES); do
     docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
   done

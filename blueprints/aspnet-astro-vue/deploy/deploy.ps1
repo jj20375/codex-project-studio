@@ -107,7 +107,7 @@ if ($deployMode -eq 'offline') {
     if ((Invoke-Native 'docker' @('load', '-i', $ImageTar)) -ne 0) { Fail '載入映像失敗。' }
   }
 } else {
-  if (-not (Build-Images $tag $appBasePath)) { Fail '映像建置失敗，請看上面的建置輸出。' }
+  if (-not (Build-Images $tag $appBasePath '' (EnvV 'PUBLIC_SITE_URL'))) { Fail '映像建置失敗，請看上面的建置輸出。' }
   foreach ($image in Get-BaseImages) {
     if ((Invoke-Quiet 'docker' @('image', 'inspect', $image)).Code -ne 0) { [void](Invoke-Native 'docker' @('pull', $image)) }
   }

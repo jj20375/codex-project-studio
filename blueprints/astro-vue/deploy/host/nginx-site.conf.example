@@ -29,4 +29,17 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 150s;
     }
+
+    # 勾選即時推送時才需要：SignalR 的 WebSocket 需要升級標頭與長時間連線；token 在查詢字串，不寫存取紀錄
+    location /api/hubs/ {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $http_connection;
+        proxy_read_timeout 1h;
+        access_log off;
+    }
 }

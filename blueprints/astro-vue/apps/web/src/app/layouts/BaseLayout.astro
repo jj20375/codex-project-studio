@@ -1,5 +1,5 @@
 ---
-/** @file 全站共用的頁面骨架：語系、viewport 與標題只在這裡定義，各頁以 slot 放入內容。 */
+/** @file 系統頁面（後台、登入、通知）共用的頁面骨架：語系、viewport 與標題只在這裡定義，各頁以 slot 放入內容。這些頁面只給登入者使用，一律不讓搜尋引擎收錄；勾選公開網站能力時，對外頁面改用 PublicLayout。 */
 interface Props {
   /** 頁面標題，會接在專案名稱前面；未提供時只顯示專案名稱。 */
   title?: string;
@@ -12,6 +12,7 @@ const { title } = Astro.props;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
     <title>{title ? `${title}｜{{projectName}}` : '{{projectName}}'}</title>
   </head>
   <body>

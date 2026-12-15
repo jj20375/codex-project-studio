@@ -23,7 +23,10 @@ test('有能力快照時列出規範、驗證、交付程度與版本，且模�
   assert.match(text, /功能模組以下方的勾選結果為準/);
   assert.match(text, /未列出的模組不要建立/);
   assert.match(text, /■ 角色權限與資料範圍（permissions；僅規範就緒/);
-  assert.match(text, /■ 公開網站（public-site；規劃中/);
+  assert.match(text, /■ 公開網站（public-site；僅規範就緒/);
+  // 目錄目前沒有規劃中的能力，以快照中的舊狀態確認規劃中的說明仍會出現
+  const planned = templateInstructions({ name: '標準範本', connectionId: 'x', selection: { catalogVersion: '1.0.0', templateVersion: 3, capabilities: capabilitiesById(['public-site']).map(item => ({ ...item, status: 'planned' as const })) } });
+  assert.match(planned, /■ 公開網站（public-site；規劃中/);
   assert.match(text, /個人禁止/);
   assert.match(text, /驗證：/);
   assert.match(text, /範本設定版本 3、能力目錄版本 1\.0\.0 與能力代號：semantic-comments、permissions、public-site/);

@@ -1,11 +1,16 @@
-<!-- @file 顯示目前登入者與登出按鈕；未登入時提供登入連結。登入狀態一律向後端查詢，不從瀏覽器儲存空間讀取。 -->
+<!-- @file 顯示目前登入者與登出按鈕；未登入時提供登入連結。登入狀態一律向後端查詢，不從瀏覽器儲存空間讀取。勾選的能力在 sessionWidgets/ 放的元件（例如通知鈴鐺）會在登入後自動顯示。 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, type Component } from 'vue';
 import { visibleAdminLinks } from '@/app/adminNav';
 import { errorMessage } from '@/shared/api/apiClient';
 import { logoutApi, type CurrentUser } from '@/shared/api/authApi';
 import { appPath } from '@/shared/routing/appPath';
 import { loadCurrentUser } from '@/shared/session/currentUser';
+
+/** 勾選的能力帶來的登入後元件（例如通知鈴鐺），依檔名排序。 */
+const widgets = Object.entries(import.meta.glob<{ default: Component }>('./sessionWidgets/*.vue', { eager: true }))
+  .sort(([left], [right]) => left.localeCompare(right))
+  .map(([path, module]) => ({ path, component: module.default }));
 
 /** 目前登入者；未登入為 null，尚未查詢完成為 undefined。 */
 const user = ref<CurrentUser | null | undefined>(undefined);
@@ -37,6 +42,7 @@ async function logout() {
   <nav class="session-bar" aria-label="登入狀態">
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-else-if="user">
+      <component :is="widget.component" v-for="widget in widgets" :key="widget.path" />
       <span>{{ user.displayName }}（{{ user.roleName ?? '未指派角色' }}）</span>
       <a v-if="hasAdmin" :href="appPath('/admin')">管理</a>
       <button type="button" @click="logout">登出</button>

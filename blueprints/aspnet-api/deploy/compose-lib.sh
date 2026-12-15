@@ -101,20 +101,22 @@ image_tag() { local tag; tag="$(envv IMAGE_TAG)"; echo "${tag:-latest}"; }
 # 自建映像清單，一行一個「Dockerfile 路徑=映像名稱」。
 app_images() { local item; for item in $(conf_list APP_IMAGES); do echo "$item"; done; }
 
-# 建置所有自建映像。用法：build_images <tag> <對外路徑前綴> [platform]
+# 建置所有自建映像。用法：build_images <tag> <對外路徑前綴> [platform] [公開網站對外網址]
+# 公開網站對外網址（PUBLIC_SITE_URL，公開網站能力的 canonical 與 sitemap 使用）有值時才傳給建置。
 # 不用 docker compose build：專案路徑含中文時，compose 的 BuildKit session 會把路徑放進 HTTP 標頭而失敗。
 # --provenance=false／--sbom=false：預設附掛的 attestation 會讓 docker save 產出 manifest list，離線載入時行為不一致。
 build_images() {
-  local tag="$1" base_path="$2" platform="${3:-}" item
-  local -a platform_args=()
+  local tag="$1" base_path="$2" platform="${3:-}" site_url="${4:-}" item
+  local -a platform_args=() site_args=()
   [[ -n "$platform" ]] && platform_args=(--platform "$platform")
+  [[ -n "$site_url" ]] && site_args=(--build-arg "PUBLIC_SITE_URL=${site_url}")
   while IFS= read -r item; do
     [[ -z "$item" ]] && continue
     info "建置 ${item##*=}:${tag}${platform:+（${platform}）}…"
     # macOS 內建 bash 3.2 在 set -u 下展開空陣列會報 unbound variable，所以用 ${arr[@]+...} 的寫法。
     DOCKER_BUILDKIT=1 docker buildx build ${platform_args[@]+"${platform_args[@]}"} \
       --provenance=false --sbom=false --load \
-      --build-arg "OUTER_BASE_PATH=${base_path}" \
+      --build-arg "OUTER_BASE_PATH=${base_path}" ${site_args[@]+"${site_args[@]}"} \
       -f "${repo_root}/${item%%=*}" -t "${item##*=}:${tag}" "$repo_root" || return 1
   done < <(app_images)
 }

@@ -1,5 +1,5 @@
 {
-  "version": "1.6.0",
+  "version": "1.7.0",
   "layers": [
     "backend"
   ],
@@ -29,6 +29,7 @@
     "README.md",
     "apps/api/Api.Tests/Api.Tests.csproj",
     "apps/api/Api.Tests/Infrastructure/AccessScopeTests.cs",
+    "apps/api/Api.Tests/Infrastructure/AnonymousEndpointTests.cs",
     "apps/api/Api.Tests/Infrastructure/AuditColumnsTests.cs",
     "apps/api/Api.Tests/Infrastructure/AuthInfrastructureTests.cs",
     "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs",
@@ -87,6 +88,7 @@
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
     "apps/api/Api/Infrastructure/Persistence/UtcDateTimeConverter.cs",
+    "apps/api/Api/Infrastructure/Realtime/IRealtimePush.cs",
     "apps/api/Api/Infrastructure/Tenancy/ClaimsCurrentTenant.cs",
     "apps/api/Api/Infrastructure/Tenancy/ICurrentTenant.cs",
     "apps/api/Api/Infrastructure/Tenancy/ITenantProvisioner.cs",

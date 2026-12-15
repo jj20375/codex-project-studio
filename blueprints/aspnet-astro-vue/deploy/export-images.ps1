@@ -11,12 +11,14 @@ Assert-Docker
 $project = Conf 'PROJECT'
 # 標籤與路徑前綴必須與目標機 deploy/.env.<環境> 一致，否則 deploy 會找不到映像或判定前綴不符。
 $basePath = ''
+$siteUrl = ''
 if ($Environment) {
   $profilePath = Join-Path $script:RepoRoot "deploy/.env.$Environment"
   if (-not (Test-Path -LiteralPath $profilePath)) { $profilePath = "$profilePath.example" }
   if (-not (Test-Path -LiteralPath $profilePath)) { Fail "找不到 deploy/.env.$Environment。" }
   if (-not $Tag) { $Tag = Get-EnvValue 'IMAGE_TAG' $profilePath }
   $basePath = Get-EnvValue 'OUTER_BASE_PATH' $profilePath
+  $siteUrl = Get-EnvValue 'PUBLIC_SITE_URL' $profilePath
 }
 if (-not $Tag) { $Tag = 'latest' }
 if ($Tag -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$') { Fail "映像標籤只能包含英數、底線、點與連字號：$Tag" }
@@ -25,7 +27,7 @@ $built = @(Get-AppImages | ForEach-Object { "$($_.Name):$Tag" })
 $pulled = @(Get-BaseImages)
 if (-not $SkipBuild) {
   Info "建置應用程式映像（$Platform，標籤 $Tag，路徑前綴 $basePath）…"
-  if (-not (Build-Images $Tag $basePath $Platform)) { Fail '映像建置失敗。' }
+  if (-not (Build-Images $Tag $basePath $Platform $siteUrl)) { Fail '映像建置失敗。' }
   foreach ($image in $pulled) {
     # 本機已有目標平台內容就不再下載；docker save --platform 在該平台內容不在本機時一定會失敗，用它判斷最可靠。
     $probe = [IO.Path]::GetTempFileName()

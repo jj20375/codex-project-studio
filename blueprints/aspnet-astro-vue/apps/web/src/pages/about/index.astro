@@ -1,0 +1,10 @@
+---
+/** @file 關於我們（公開網站能力）：不需登入的靜態介紹頁，內容在建置時產生，搜尋引擎可直接收錄。 */
+import PublicLayout from '@/app/layouts/PublicLayout.astro';
+import { siteName } from '@/shared/site/siteConfig';
+---
+
+<PublicLayout title="關於我們" description={`認識${siteName}`}>
+  <h1>關於我們</h1>
+  <p>在這裡介紹{siteName}的服務與聯絡方式。</p>
+</PublicLayout>

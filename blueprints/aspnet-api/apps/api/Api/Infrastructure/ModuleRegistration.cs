@@ -32,6 +32,8 @@ public static class ModuleRegistration
         services.AddScoped<Modules.Audit.AuditService>();
         services.AddScoped<Modules.Status.Data.IStatusRepository, Modules.Status.Data.StatusRepository>();
         services.AddScoped<Modules.Status.StatusService>();
+        // 沒有勾選即時推送能力時，推送是空動作；勾選後由 SignalR 實作取代
+        services.AddSingleton<Realtime.IRealtimePush, Realtime.NoRealtimePush>();
         // studio:module-services
 
         // 勾選的能力各自帶著 IAppModule 入口，加入專案即自動註冊；放在最後，模組可以取代上面的預設實作
@@ -41,5 +43,20 @@ public static class ModuleRegistration
         }
 
         return services;
+    }
+
+    /// <summary>
+    /// 對應各能力模組在 Controller 以外的端點（例如即時推送的 Hub）。
+    /// </summary>
+    /// <param name="app">應用程式。</param>
+    /// <returns>同一個應用程式，方便串接。</returns>
+    public static WebApplication MapModules(this WebApplication app)
+    {
+        foreach (var module in AppTypes.Discover<IAppModule>())
+        {
+            module.MapEndpoints(app);
+        }
+
+        return app;
     }
 }

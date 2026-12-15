@@ -1,0 +1,9 @@
+---
+/** @file 最新消息管理頁（公開網站能力）：維護公開網站的最新消息；畫面在 NewsPostsPage.vue，每個操作都經後端檢查權限。 */
+import BaseLayout from '@/app/layouts/BaseLayout.astro';
+import NewsPostsPage from './_components/NewsPostsPage.vue';
+---
+
+<BaseLayout title="最新消息">
+  <NewsPostsPage client:load />
+</BaseLayout>

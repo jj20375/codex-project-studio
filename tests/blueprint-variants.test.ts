@@ -68,3 +68,20 @@ test('受控附件與分段上傳只在完整藍圖：檔案服務、API、前�
   // 純前端變體的 web 映像會複製 deploy/nginx/locations/，資料夾必須存在
   assert.ok((await manifestOf('astro-vue')).files.includes('deploy/nginx/locations/README.md'));
 });
+test('站內通知、即時推送與公開網站只在完整藍圖：API、前端與部署設定齊全，單層變體不帶一半的檔案', async () => {
+  const source = await manifestOf(sourceBlueprint);
+  const expected: Record<string, string[]> = {
+    notifications: ['apps/api/Api/Modules/Notifications/NotificationsService.cs', 'apps/web/src/app/components/sessionWidgets/NotificationBell.vue', 'apps/web/src/pages/notifications/index.astro'],
+    realtime: ['apps/api/Api/Modules/Realtime/AppHub.cs', 'apps/web/src/shared/realtime/useRealtime.ts', 'deploy/nginx/locations/realtime.conf.template'],
+    'public-site': ['apps/api/Api/Modules/PublicSite/PublicNewsController.cs', 'apps/web/src/app/layouts/PublicLayout.astro', 'apps/web/src/pages/sitemap.xml.ts', 'deploy/modules/public-site.conf', 'deploy/modules/public-site.compose.yaml'],
+  };
+  for (const [id, paths] of Object.entries(expected)) for (const path of paths) assert.ok(source.modules[id]?.files.includes(path), `${id}：${path}`);
+  // 推送介面放在基礎程式，沒有勾選即時推送時以不做事的實作注入，業務模組不用判斷
+  assert.ok(source.files.includes('apps/api/Api/Infrastructure/Realtime/IRealtimePush.cs'));
+  for (const name of Object.keys(variants)) {
+    const manifest = await manifestOf(name);
+    for (const id of Object.keys(expected)) assert.equal(manifest.modules[id], undefined, `${name}：${id}`);
+    const paths = await listFiles(join('blueprints', name));
+    assert.ok(!paths.some(path => /Modules\/(?:Notifications|Realtime|PublicSite)\/|shared\/realtime\/|app\/public\//.test(path)), name);
+  }
+});

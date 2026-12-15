@@ -376,6 +376,12 @@ test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Controller 權限標�
     'apps/api/Api/Modules/Status/bad_name.cs': '/// <summary>違規示範。</summary>\nnamespace SampleProject.Api.Modules.Status;\n',
     'apps/web/src/app/components/Rows.vue': `<!-- @file 違規示範：重複區塊。 -->\n<template>\n  <div>${row}${row}${row}</div>\n</template>\n`,
     'apps/web/src/app/components/NoHeader.vue': '<template><p>x</p></template>\n',
+    // 其他模組直接寫通知資料表（第 4 行），應改用 INotificationSender
+    'apps/api/Api/Modules/Status/NotifyService.cs': '/// <summary>違規示範。</summary>\nnamespace SampleProject.Api.Modules.Status;\n\npublic sealed class NotifyService(INotificationRepository repository);\n',
+    // 頁面自己建立 SignalR 連線（第 3 行），應改用 useRealtime
+    'apps/web/src/pages/_components/LiveBoard.vue': '<!-- @file 違規示範：自建連線。 -->\n<script setup lang="ts">\nconst connection = new HubConnectionBuilder();\n</script>\n',
+    // 公開網站的元件載入登入狀態（第 3 行）與 requestJson（第 4 行）
+    'apps/web/src/app/public/LeakyNews.vue': "<!-- @file 違規示範：公開頁面載入登入。 -->\n<script setup lang=\"ts\">\nimport { getAccessToken } from '@/shared/session/sessionStore';\nimport { requestJson } from '@/shared/api/apiClient';\n</script>\n",
   } });
   const report = await check(sessionId);
   assert.equal(report.ok, false);
@@ -386,6 +392,10 @@ test('aspnet-astro-vue 藍圖：C# 分層、金額型別、Controller 權限標�
     'boundaries:apps/api/Api/Modules/Status/PriceService.cs:2',
     'boundaries:apps/api/Api/Modules/Status/SessionService.cs:2',
     'content:apps/api/Api/Modules/Status/PriceService.cs:6',
+    'content:apps/api/Api/Modules/Status/NotifyService.cs:4',
+    'content:apps/web/src/pages/_components/LiveBoard.vue:3',
+    'content:apps/web/src/app/public/LeakyNews.vue:3',
+    'content:apps/web/src/app/public/LeakyNews.vue:4',
     'headers:apps/api/Api/Modules/Status/LeakyController.cs:1',
     'headers:apps/api/Api/Modules/Status/NoDoc.cs:1',
     'headers:apps/web/src/app/components/NoHeader.vue:1',

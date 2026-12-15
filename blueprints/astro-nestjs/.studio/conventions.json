@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "astro-nestjs",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Astro 前端搭配 NestJS 後端：Controller、Service、Repository 分層，並避免重複 UI",
   "sync": {},
   "layers": {

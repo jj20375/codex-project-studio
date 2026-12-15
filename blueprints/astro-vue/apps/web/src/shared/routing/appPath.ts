@@ -3,6 +3,12 @@
 /** 對外路徑前綴；掛在根目錄時為空字串，否則為 /my-app 這種不含結尾斜線的路徑。 */
 export const basePath = import.meta.env.BASE_URL.replace(/\/+$/, '');
 
+/** 勾選公開網站能力時存在的網站設定；用來判斷網站首頁是不是對外首頁。 */
+const publicSite = Object.keys(import.meta.glob('../site/siteConfig.ts', { eager: true })).length > 0;
+
+/** 登入後前往的首頁（站內路徑）：有公開網站時網站首頁是對外首頁，登入後改到後台。 */
+export const homePath = publicSite ? '/admin' : '/';
+
 /**
  * 把站內路徑轉成實際網址。
  * @param path 以 / 開頭的站內路徑，例如 /admin/users。

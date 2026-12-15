@@ -1,14 +1,24 @@
 ---
-/** @file 首頁：示範 Astro 頁面載入 Vue 元件，並透過同源 /api 取得登入狀態與後端狀態。 */
+/** @file 首頁：示範 Astro 頁面載入 Vue 元件，並透過同源 /api 取得登入狀態與後端狀態。勾選公開網站能力時，改顯示 app/public/PublicHome.astro 的對外首頁，登入後的首頁改為後台（/admin）。 */
+import type { AstroComponentFactory } from 'astro/runtime/server/index.js';
 import BaseLayout from '@/app/layouts/BaseLayout.astro';
 import SessionBar from '@/app/components/SessionBar.vue';
 import StatusCard from './_components/StatusCard.vue';
+
+/** 公開網站能力的對外首頁；沒有勾選時不存在。 */
+const PublicHome = Object.values(import.meta.glob<{ default: AstroComponentFactory }>('../app/public/PublicHome.astro', { eager: true }))[0]?.default;
 ---
 
-<BaseLayout>
-  <main>
-    <SessionBar client:load />
-    <h1>{{projectName}}</h1>
-    <StatusCard client:load />
-  </main>
-</BaseLayout>
+{
+  PublicHome ? (
+    <PublicHome />
+  ) : (
+    <BaseLayout>
+      <main>
+        <SessionBar client:load />
+        <h1>{{projectName}}</h1>
+        <StatusCard client:load />
+      </main>
+    </BaseLayout>
+  )
+}

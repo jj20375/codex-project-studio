@@ -17,6 +17,11 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
   </ItemGroup>
 
+  <!-- 勾選即時推送能力時才有 Modules/Realtime 的測試，需要 SignalR 用戶端連進測試主機；沒有勾選就不下載這個套件 -->
+  <ItemGroup Condition="Exists('Modules/Realtime')">
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../Api/Api.csproj" />
   </ItemGroup>

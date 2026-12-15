@@ -9,7 +9,7 @@
 - 每個可獨立執行的程式放 `apps/<應用>/`（例如 `apps/api`、`apps/web`）；之後加入的服務也放在 `apps/` 底下，例如媒體服務一律叫 `apps/media-server`。同一套程式服務多個站台時，站台各自的設定與頁面放 `sites/<站台>/`。
 - `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律經由 `shared/api/apiClient.ts`，API 位址由 `PUBLIC_API_BASE_URL` 決定（不填為同源 `/api`，開發時由 Vite proxy 轉送），元件與 `*Api.ts` 不自己組網址。前端的資料夾排法見下方「前端」。
 - `Infrastructure/`：跨模組的基礎設施（DI 註冊、資料庫、登入與權限）。業務規則不放這裡。
-- `Modules/Accounts/`：員工帳號、登入與帳號管理。`Modules/Access/`：角色、個人授權與有效權限計算。`Modules/Audit/`：稽核紀錄。勾選能力時另有 `Modules/Tenants/`（多組織）、`Modules/Departments/`（部門樹）與 `Modules/Files/`（受控附件）。
+- `Modules/Accounts/`：員工帳號、登入與帳號管理。`Modules/Access/`：角色、個人授權與有效權限計算。`Modules/Audit/`：稽核紀錄。勾選能力時另有 `Modules/Tenants/`（多組織）、`Modules/Departments/`（部門樹）、`Modules/Files/`（受控附件）、`Modules/Notifications/`（站內通知）、`Modules/Realtime/`（即時推送）與 `Modules/PublicSite/`（公開網站）。
 - 選配模組以 `IAppModule` 自行註冊服務、以 `IModelContributor` 調整資料模型、以 `IPermissionGroup` 宣告權限，啟動時自動發現；基礎程式不引用選配模組，移除模組資料夾即可移除能力。
 
 ## 後端分層
@@ -59,6 +59,24 @@
 - 業務功能要收附件時：實作 `IFileOwnerPolicy`（`Modules/Files/FileOwners.cs`，以 `owner_type` 區分，例如 `quote`）並在模組註冊，依該筆業務資料的權限與資料範圍回傳能否讀寫；未註冊的類型一律拒絕。頁面用共用的 `FileUpload.vue` 與 `shared/api/filesApi.ts`，不自己寫上傳流程。
 - 允許的檔案類型同時改 `Modules/Files/FileTypes.cs` 與 `apps/media-server/src/file-types.ts`（測試會比對兩邊一致）；不要加入可執行檔或 HTML、SVG 這類可在瀏覽器執行的類型。
 - 下載一律先呼叫 `GET /api/files/{id}/download-url` 取得 5 分鐘的連結，不把 token、物件 key 或檔案服務的網址寫進頁面或資料庫。
+
+## 站內通知（勾選時）
+
+- 業務功能要發通知時注入 `INotificationSender`（`Modules/Notifications/INotificationSender.cs`），不直接寫 `notifications` 表。帶 `PermissionCode` 時只寫給擁有該權限的人；帶 `ResourceType`＋`ResourceId` 時，該業務模組要實作並註冊 `INotificationResourcePolicy`，依資料範圍回傳收件人看得到哪些資料，未註冊的類型一律看不到。
+- 列表與未讀數會依收件人「目前」的權限與可見性再過濾一次；同一事件以 `DedupeKey` 去重。通知內容在產生時組好，不放收件人看不到的資料。
+- 前端用共用的通知鈴鐺（`app/components/sessionWidgets/NotificationBell.vue`，`SessionBar` 自動放入）與 `pages/notifications/`，不自己輪詢。
+
+## 即時推送（勾選時）
+
+- 後端要推送時注入 `IRealtimePush`（`Infrastructure/Realtime/IRealtimePush.cs`），以「資源.動作」命名事件（例如 `notification.created`），只推收件人看得到的最少內容，畫面收到後再呼叫 API 取資料。沒有勾選時是不做事的實作，業務程式不用判斷。
+- Hub 只有一個（`/api/hubs/app`），群組由伺服器依登入身分決定，不加可由瀏覽器呼叫的 Hub 方法；需要新的雙向操作時改用一般 API。
+- 前端只用 `shared/realtime/useRealtime.ts`（共用一條連線、自動重連、`onReconnected` 補查），不自己建立 `HubConnection`。部署多個 API 實例前要加 Redis backplane。
+
+## 公開網站（勾選時）
+
+- 對外頁面使用 `app/layouts/PublicLayout.astro`（meta、canonical、Open Graph），不載入登入狀態；新增公開頁面時一併更新 `shared/site/siteConfig.ts` 的選單與 `publicPages`（sitemap）。後台與登入頁維持 `BaseLayout`（noindex）。
+- 給訪客的 API 放在 `api/public/<資源>`，Controller 加 `[AllowAnonymous]`，只提供 GET 與可公開的欄位；`AnonymousEndpointTests` 會擋下清單以外允許匿名的端點。前端以 `shared/api/publicNewsApi.ts` 的方式匿名呼叫，不經過會換發登入的 `requestJson`。
+- 網站是靜態輸出：資料庫的內容（例如最新消息）由瀏覽器讀取，搜尋引擎收錄有限；需要每則內容都被收錄時再評估改成伺服器端輸出。
 
 ## 前端
 

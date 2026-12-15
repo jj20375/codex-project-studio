@@ -1,0 +1,6 @@
+# 公開網站能力的 compose 設定，部署腳本自動與 deploy/compose.yaml 合併（不要直接下 docker compose）。
+# 公開頁面與後台共用同一個 web 與 api；這裡只把公開網站要用的設定交給 API。
+services:
+  api:
+    environment:
+      PublicSite__TenantId: ${PUBLIC_SITE_TENANT_ID:-}

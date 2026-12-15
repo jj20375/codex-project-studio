@@ -1,0 +1,9 @@
+---
+/** @file 發送公告頁（站內通知能力）：選擇收件人並發送站內通知；畫面在 SendNotificationPage.vue，收件人由後端依租戶、啟用狀態與權限再過濾。 */
+import BaseLayout from '@/app/layouts/BaseLayout.astro';
+import SendNotificationPage from './_components/SendNotificationPage.vue';
+---
+
+<BaseLayout title="發送通知">
+  <SendNotificationPage client:load />
+</BaseLayout>

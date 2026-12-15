@@ -1,0 +1,16 @@
+# 即時推送：/api/hubs/ 是 SignalR 的連線路徑，需要 WebSocket 升級與長時間保持連線。
+# 比 /api/ 更長的前綴會優先比對，其餘 API 仍走 default.conf.template 的 /api/。
+# 瀏覽器的 WebSocket 無法帶標頭，登入 token 放在查詢字串，所以這個路徑不寫存取紀錄。
+location /api/hubs/ {
+    proxy_pass http://api:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $http_connection;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+    access_log off;
+}

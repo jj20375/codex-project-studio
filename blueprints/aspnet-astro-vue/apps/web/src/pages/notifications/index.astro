@@ -1,0 +1,9 @@
+---
+/** @file 通知頁（站內通知能力）：登入者自己的全部通知；畫面在 NotificationsPage.vue，資料由後端依目前權限過濾。 */
+import BaseLayout from '@/app/layouts/BaseLayout.astro';
+import NotificationsPage from './_components/NotificationsPage.vue';
+---
+
+<BaseLayout title="通知">
+  <NotificationsPage client:load />
+</BaseLayout>

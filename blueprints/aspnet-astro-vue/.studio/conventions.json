@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-astro-vue",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "ASP.NET Core 10 + EF Core（MariaDB）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
   "sync": {},
   "layers": {
@@ -193,6 +193,11 @@
       "message": "業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本"
     },
     {
+      "include": "apps/api/Api/Modules/!(Notifications)/**/*.cs",
+      "forbid": "\\b(?:NotificationEntity|INotificationRepository|NotificationsService)\\b",
+      "message": "其他模組發站內通知一律注入 INotificationSender（依收件人權限與可見性過濾、去重並即時推送），不直接寫通知資料表"
+    },
+    {
       "include": "apps/api/Api/Modules/**/*.cs",
       "forbid": "\\b(?:float|double)\\??\\s+\\w*(?:amount|price|total|cost|fee|tax|subtotal|discount)\\b",
       "flags": "i",
@@ -222,6 +227,16 @@
       "include": "apps/web/src/**/*.{ts,vue}",
       "forbid": "location\\.(?:assign|replace)\\(\\s*['\"`]/",
       "message": "頁面跳轉用 window.location.assign(appPath('/路徑'))，專案掛在子路徑（OUTER_BASE_PATH）時才不會跳到網域根目錄"
+    },
+    {
+      "include": "apps/web/src/{pages,app}/**/*.{ts,vue}",
+      "forbid": "\\bnew\\s+HubConnectionBuilder\\b",
+      "message": "即時推送一律透過 shared/realtime/useRealtime.ts（共用一條連線、自動重連與補查），頁面與元件不自己建立 SignalR 連線"
+    },
+    {
+      "include": "apps/web/src/{app/public/**/*.{ts,vue,astro},app/layouts/PublicLayout.astro,shared/api/publicNewsApi.ts,shared/site/**/*.ts}",
+      "forbid": "shared/session/|\\brequestJson\\b",
+      "message": "公開網站的頁面與 API 不載入登入狀態、不使用會換發登入的 requestJson；給訪客的資料改用 /api/public/ 的匿名端點（見 shared/api/publicNewsApi.ts）"
     },
     {
       "include": "apps/media-server/{src,test}/*.ts",

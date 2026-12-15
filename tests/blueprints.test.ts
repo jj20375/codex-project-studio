@@ -143,7 +143,7 @@ test('藍圖分層與內建能力：缺少的分層專屬能力不提供、內�
 
   assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['naming-zh'] }) ?? '', /模組、部署或交付/);
   assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['multi-tenant'], modules: { 'multi-tenant': { version: '1.0.0', files: ['x'] } } }) ?? '', /不可再列為選配模組/);
-  assert.match(api.blueprintScopeProblem({ ...manifest, layers: ['backend'], modules: { 'public-site': { version: '1.0.0', files: ['x'] } } }) ?? '', /只適用於前端/);
+  assert.match(api.blueprintScopeProblem({ ...manifest, layers: ['backend'], modules: { 'reusable-ui': { version: '1.0.0', files: ['x'] } } }) ?? '', /只適用於前端/);
   assert.equal(api.blueprintScopeProblem({ ...manifest, layers: ['frontend'], baseline: ['auth-login', 'permissions'] }), undefined);
   for (const value of [{ ...manifest, layers: [] }, { ...manifest, layers: ['backend', 'backend'] }, { ...manifest, layers: ['mobile'] }, { ...manifest, baseline: ['auth-login', 'auth-login'] }]) {
     assert.equal(api.blueprintSchema.safeParse(value).success, false, JSON.stringify(value));

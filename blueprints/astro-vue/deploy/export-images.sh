@@ -36,12 +36,14 @@ project="$(conf PROJECT)"
 
 # 標籤與路徑前綴必須與目標機 deploy/.env.<環境> 一致，否則 deploy.sh 會找不到映像或判定前綴不符。
 base_path=""
+site_url=""
 if [[ -n "$environment" ]]; then
   profile="${repo_root}/deploy/.env.${environment}"
   [[ -f "$profile" ]] || profile="${profile}.example"
   [[ -f "$profile" ]] || fail "找不到 deploy/.env.${environment}。"
   [[ -n "$tag" ]] || tag="$(env_value IMAGE_TAG "$profile")"
   base_path="$(env_value OUTER_BASE_PATH "$profile")"
+  site_url="$(env_value PUBLIC_SITE_URL "$profile")"
 fi
 tag="${tag:-latest}"
 [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || fail "映像標籤只能包含英數、底線、點與連字號：${tag}"
@@ -52,7 +54,7 @@ read -r -a pulled <<< "$(conf_list BASE_IMAGES)"
 
 if [[ "$skip_build" == false ]]; then
   info "建置應用程式映像（${TARGET_PLATFORM}，標籤 ${tag}，路徑前綴 ${base_path:-無}）…"
-  build_images "$tag" "$base_path" "$TARGET_PLATFORM" || fail "映像建置失敗。"
+  build_images "$tag" "$base_path" "$TARGET_PLATFORM" "$site_url" || fail "映像建置失敗。"
   for image in ${pulled[@]+"${pulled[@]}"}; do
     # 本機已有目標平台內容就不再下載；docker save --platform 在該平台內容不在本機時一定會失敗，用它判斷最可靠。
     if docker save --platform "$TARGET_PLATFORM" "$image" >/dev/null 2>&1; then

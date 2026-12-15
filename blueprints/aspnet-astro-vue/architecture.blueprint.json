@@ -1,5 +1,5 @@
 {
-  "version": "1.6.0",
+  "version": "1.7.0",
   "layers": [
     "backend",
     "frontend"
@@ -355,7 +355,14 @@
         "apps/api/Api/Modules/Notifications/NotificationsContracts.cs",
         "apps/api/Api/Modules/Notifications/NotificationsController.cs",
         "apps/api/Api/Modules/Notifications/NotificationsModule.cs",
-        "apps/api/Api/Modules/Notifications/NotificationsService.cs"
+        "apps/api/Api/Modules/Notifications/NotificationsService.cs",
+        "apps/web/src/app/components/sessionWidgets/NotificationBell.vue",
+        "apps/web/src/pages/admin/notifications/_components/SendNotificationPage.vue",
+        "apps/web/src/pages/admin/notifications/_components/navEntry.ts",
+        "apps/web/src/pages/admin/notifications/index.astro",
+        "apps/web/src/pages/notifications/_components/NotificationsPage.vue",
+        "apps/web/src/pages/notifications/index.astro",
+        "apps/web/src/shared/api/notificationsApi.ts"
       ]
     },
     "realtime": {
@@ -364,7 +371,10 @@
         "apps/api/Api.Tests/Modules/Realtime/RealtimeHubTests.cs",
         "apps/api/Api/Modules/Realtime/AppHub.cs",
         "apps/api/Api/Modules/Realtime/RealtimeModule.cs",
-        "apps/api/Api/Modules/Realtime/SignalRRealtimePush.cs"
+        "apps/api/Api/Modules/Realtime/SignalRRealtimePush.cs",
+        "apps/web/src/shared/realtime/realtimeClient.ts",
+        "apps/web/src/shared/realtime/useRealtime.ts",
+        "deploy/nginx/locations/realtime.conf.template"
       ]
     },
     "public-site": {
@@ -380,7 +390,25 @@
         "apps/api/Api/Modules/PublicSite/NewsPostsService.cs",
         "apps/api/Api/Modules/PublicSite/PublicNewsController.cs",
         "apps/api/Api/Modules/PublicSite/PublicSiteModule.cs",
-        "apps/api/Api/Modules/PublicSite/PublicSiteSettings.cs"
+        "apps/api/Api/Modules/PublicSite/PublicSiteSettings.cs",
+        "apps/web/src/app/layouts/PublicLayout.astro",
+        "apps/web/src/app/public/NewsArticle.vue",
+        "apps/web/src/app/public/NewsList.vue",
+        "apps/web/src/app/public/PublicHome.astro",
+        "apps/web/src/pages/about/index.astro",
+        "apps/web/src/pages/admin/news/_components/NewsPostsPage.vue",
+        "apps/web/src/pages/admin/news/_components/navEntry.ts",
+        "apps/web/src/pages/admin/news/index.astro",
+        "apps/web/src/pages/news/index.astro",
+        "apps/web/src/pages/news/post/index.astro",
+        "apps/web/src/pages/robots.txt.ts",
+        "apps/web/src/pages/sitemap.xml.ts",
+        "apps/web/src/shared/api/newsPostsApi.ts",
+        "apps/web/src/shared/api/publicNewsApi.ts",
+        "apps/web/src/shared/site/siteConfig.ts",
+        "deploy/modules/public-site.compose.yaml",
+        "deploy/modules/public-site.conf",
+        "deploy/modules/public-site.env.example"
       ]
     }
   }

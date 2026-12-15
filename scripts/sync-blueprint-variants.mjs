@@ -53,7 +53,7 @@ export const variants = {
 };
 
 /** 只存在完整前後端藍圖的能力模組（API、前端、檔案服務與部署設定缺一不可），不產生到單層變體。 */
-export const fullStackModules = new Set(['controlled-files', 'chunked-upload']);
+export const fullStackModules = new Set(['controlled-files', 'chunked-upload', 'notifications', 'realtime', 'public-site']);
 
 /**
  * 路徑是否符合複製清單。

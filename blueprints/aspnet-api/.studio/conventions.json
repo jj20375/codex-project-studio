@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-api",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "ASP.NET Core 10 Web API（EF Core + MariaDB）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫",
   "sync": {},
   "layers": {
@@ -133,6 +133,11 @@
       "include": "apps/api/Api/Modules/**/*.cs",
       "forbid": "\\b(?:FromSqlRaw|FromSqlInterpolated|ExecuteSqlRaw|ExecuteSqlInterpolated|SqlQueryRaw)\\b",
       "message": "業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本"
+    },
+    {
+      "include": "apps/api/Api/Modules/!(Notifications)/**/*.cs",
+      "forbid": "\\b(?:NotificationEntity|INotificationRepository|NotificationsService)\\b",
+      "message": "其他模組發站內通知一律注入 INotificationSender（依收件人權限與可見性過濾、去重並即時推送），不直接寫通知資料表"
     },
     {
       "include": "apps/api/Api/Modules/**/*.cs",

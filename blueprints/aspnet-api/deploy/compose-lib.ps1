@@ -120,14 +120,16 @@ function Get-AppImages {
 }
 function Get-BaseImages { return @(Get-ConfList 'BASE_IMAGES') }
 
-# 建置所有自建映像；不用 docker compose build，原因見 compose-lib.sh。
-function Build-Images([string]$Tag, [string]$BasePath, [string]$Platform = '') {
+# 建置所有自建映像；不用 docker compose build，原因見 compose-lib.sh。公開網站對外網址（PUBLIC_SITE_URL）有值時才傳給建置。
+function Build-Images([string]$Tag, [string]$BasePath, [string]$Platform = '', [string]$SiteUrl = '') {
   foreach ($image in Get-AppImages) {
     Info "建置 $($image.Name):$Tag…"
     $arguments = @('buildx', 'build')
     if ($Platform) { $arguments += @('--platform', $Platform) }
     $arguments += @('--provenance=false', '--sbom=false', '--load', '--build-arg', "OUTER_BASE_PATH=$BasePath",
-      '-f', (Join-Path $script:RepoRoot $image.Dockerfile), '-t', "$($image.Name):$Tag", $script:RepoRoot)
+      '-f', (Join-Path $script:RepoRoot $image.Dockerfile), '-t', "$($image.Name):$Tag")
+    if ($SiteUrl) { $arguments += @('--build-arg', "PUBLIC_SITE_URL=$SiteUrl") }
+    $arguments += $script:RepoRoot
     $env:DOCKER_BUILDKIT = '1'
     if ((Invoke-Native 'docker' $arguments) -ne 0) { return $false }
   }
