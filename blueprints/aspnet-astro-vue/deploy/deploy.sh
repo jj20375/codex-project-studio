@@ -125,7 +125,8 @@ if uses_db; then
     [[ "$root_password" =~ [a-z] ]] && classes=$((classes + 1))
     [[ "$root_password" =~ [0-9] ]] && classes=$((classes + 1))
     [[ "$root_password" =~ [^A-Za-z0-9] ]] && classes=$((classes + 1))
-    [[ ${#root_password} -ge 8 && "$classes" -ge 3 ]] || [[ "$root_password" == change-me* ]] \
+    # 開發機也不能用範本值 change-me：sa 密碼不符合複雜度時共用 SQL Server 根本無法啟動。
+    [[ ${#root_password} -ge 8 && "$classes" -ge 3 ]] \
       || fail "DB_ROOT_PASSWORD（SQL Server 的 sa 密碼）須至少 8 字，且包含大寫、小寫、數字、符號其中三種。"
   fi
 fi

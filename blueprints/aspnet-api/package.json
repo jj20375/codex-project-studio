@@ -10,7 +10,7 @@
     "build": "dotnet build App.slnx --nologo",
     "test": "dotnet test --solution App.slnx",
     "dev:api": "node scripts/run-with-env.mjs .env.development-api.local -- dotnet watch --project apps/api/Api run --no-launch-profile",
-    "db:up": "docker compose --env-file .env.development-api.local up -d db",
+    "db:up": "node scripts/db-up.mjs",
     "migrations:add": "dotnet tool restore && node scripts/run-with-env.mjs .env.development-api.local -- dotnet ef migrations add --project apps/api/Api --output-dir Migrations",
     "migrations:apply": "dotnet tool restore && node scripts/run-with-env.mjs .env.development-api.local -- dotnet ef database update --project apps/api/Api",
     "users:create-admin": "node scripts/run-with-env.mjs .env.development-api.local -- dotnet run --project apps/api/Api --no-launch-profile -- create-admin"

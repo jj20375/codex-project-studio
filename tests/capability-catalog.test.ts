@@ -1,7 +1,7 @@
 /** @file 檢查能力目錄的一致性，以及相依、互斥、範本覆寫與取消影響的解析結果。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { catalog, capabilitiesById, defaultSelection, effectiveCatalog, levelProblems, resolveDataModel, resolveSelection } from '../apps/api/src/capability-catalog';
+import { catalog, capabilitiesById, defaultSelection, effectiveCatalog, levelProblems, resolveDataModel, resolveSelection, scopeToBlueprint } from '../apps/api/src/capability-catalog';
 import { dependentsOf } from '../apps/web/src/components/capabilitySelection';
 
 test('目錄的代號唯一，依賴與互斥都指向存在的項目且互斥為雙向', () => {
@@ -22,11 +22,24 @@ test('必要規範一律啟用，勾選權限會連帶加入登入與稽核並�
 });
 test('間接依賴逐層展開，結果依目錄順序排列', () => {
   const result = resolveSelection({ selected: ['chunked-upload'] });
-  assert.deepEqual(result.capabilities.filter(id => catalog.find(item => item.id === id)?.group !== 'rules'), ['auth-login', 'audit-log', 'permissions', 'controlled-files', 'chunked-upload']);
+  assert.deepEqual(result.capabilities.filter(id => catalog.find(item => item.id === id)?.group !== 'rules'), ['auth-login', 'audit-log', 'permissions', 'controlled-files', 'chunked-upload', 'db-mariadb']);
 });
 test('入口拓撲互斥只回報一次；多站可與離線交付並存', () => {
   assert.deepEqual(resolveSelection({ selected: ['topology-single', 'topology-multisite'] }).conflicts, [{ id: 'topology-single', with: 'topology-multisite' }]);
   assert.deepEqual(resolveSelection({ selected: ['topology-multisite', 'offline-delivery'] }).conflicts, []);
+});
+test('資料庫種類是單選：沒選時採用預設的 MariaDB，選其他資料庫時不加 MariaDB，同時選兩種回報互斥', () => {
+  const database = (selected: string[]) => resolveSelection({ selected }).capabilities.filter(id => catalog.find(item => item.id === id)?.group === 'database');
+  assert.deepEqual(database([]), ['db-mariadb']);
+  assert.deepEqual(database(['db-postgresql']), ['db-postgresql']);
+  assert.deepEqual(database(['db-sqlserver']), ['db-sqlserver']);
+  assert.deepEqual(resolveSelection({ selected: ['db-mariadb', 'db-sqlserver'] }).conflicts, [{ id: 'db-mariadb', with: 'db-sqlserver' }]);
+  assert.ok(catalog.filter(item => item.group === 'database').every(item => item.choice === 'database' && item.appliesTo === 'backend'));
+  // 藍圖沒有附資料庫模組時不提供資料庫種類，也就不會自動加入
+  const scoped = scopeToBlueprint({ items: catalog, modules: ['db-postgresql'] });
+  assert.deepEqual(scoped.filter(item => item.group === 'database').map(item => item.id), ['db-postgresql']);
+  assert.deepEqual(resolveSelection({ selected: [], items: scoped }).capabilities.filter(id => id.startsWith('db-')), ['db-postgresql']);
+  assert.deepEqual(resolveSelection({ selected: [], items: scopeToBlueprint({ items: catalog }) }).capabilities.filter(id => id.startsWith('db-')), []);
 });
 test('不在目錄或範本不提供的項目，以及依賴被關閉的項目都回報為未提供', () => {
   assert.deepEqual(resolveSelection({ selected: ['no-such'] }).unavailable, ['no-such']);
@@ -34,7 +47,7 @@ test('不在目錄或範本不提供的項目，以及依賴被關閉的項目�
   assert.deepEqual(resolveSelection({ selected: ['permissions'], levels: { 'audit-log': 'off' } }).unavailable, ['permissions']);
 });
 test('範本覆寫影響預設勾選，但不能降級共同必要規範', () => {
-  assert.deepEqual(defaultSelection().filter(id => catalog.find(item => item.id === id)?.group !== 'rules'), ['auth-login', 'permissions', 'topology-single']);
+  assert.deepEqual(defaultSelection().filter(id => catalog.find(item => item.id === id)?.group !== 'rules'), ['auth-login', 'permissions', 'db-mariadb', 'topology-single']);
   const levels = { 'auth-login': 'off', permissions: 'off', 'public-site': 'required', 'semantic-comments': 'off' } as const;
   assert.ok(effectiveCatalog(levels).some(item => item.id === 'semantic-comments' && item.level === 'required'));
   assert.ok(resolveSelection({ selected: [], levels }).capabilities.includes('public-site'));

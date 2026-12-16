@@ -2,7 +2,7 @@
 # 破壞性操作：會 DROP 並重建本專案的資料庫、清空 BACKUP_VOLUMES 列出的 volume，預設要求輸入 yes 確認。
 #
 #   .\deploy\restore.ps1                      還原 backups\ 下最新的資料庫與各 volume 備份
-#   .\deploy\restore.ps1 -DbFile <路徑>       指定資料庫備份（.sql 或 .sql.gz）
+#   .\deploy\restore.ps1 -DbFile <路徑>       指定資料庫備份（.sql／.sql.gz，SQL Server 為 .bak／.bak.gz）
 #   .\deploy\restore.ps1 -SkipDb              只還原 volume
 #   .\deploy\restore.ps1 -SkipVolumes         只還原資料庫
 #   .\deploy\restore.ps1 -Yes                 跳過確認
@@ -12,7 +12,7 @@ param([string]$DbFile = '', [switch]$SkipDb, [switch]$SkipVolumes, [switch]$Yes,
 
 if (-not (Test-Path -LiteralPath $script:EnvPath)) { Fail '找不到 deploy/.env。' }
 $backupRoot = Join-Path $script:RepoRoot 'backups'
-# 資料庫名稱只取自 deploy.conf，不從備份檔名推得，避免檔名怪異時 DROP 到共用 MariaDB 上別的專案。
+# 資料庫名稱只取自 deploy.conf，不從備份檔名推得，避免檔名怪異時 DROP 到共用資料庫上別的專案。
 $dbName = Conf 'DB_NAME'
 $dbUser = Conf 'DB_USER'
 
@@ -22,8 +22,8 @@ if (-not $SkipDb) {
     if (-not (Test-Path -LiteralPath $DbFile)) { Fail "找不到 $DbFile。" }
     $DbFile = (Resolve-Path -LiteralPath $DbFile).Path
   } else {
-    $latest = Get-ChildItem -Path (Join-Path $backupRoot 'mariadb') -Filter "${dbName}_*.sql*" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($latest) { $DbFile = $latest.FullName } else { Write-Host "[提醒] backups\mariadb 沒有 $dbName 的備份，略過資料庫。"; $SkipDb = $true }
+    $latest = Get-ChildItem -Path (Join-Path $backupRoot (Get-DbBackupDir)) -Filter "${dbName}_*" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($latest) { $DbFile = $latest.FullName } else { Write-Host "[提醒] backups\$(Get-DbBackupDir) 沒有 $dbName 的備份，略過資料庫。"; $SkipDb = $true }
   }
 }
 $volumeFiles = @()
@@ -49,19 +49,9 @@ $running = @((Invoke-DcQuiet @('ps', '--status', 'running', '--services')).Outpu
 if ($running.Count -gt 0) { [void](Invoke-Dc (@('stop') + $running)) }
 try {
   if (-not $SkipDb) {
-    $container = Get-DbContainer
-    if (-not (Test-DbRunning)) { Fail "找不到執行中的共用 MariaDB（$container）。" }
+    if (-not (Test-DbRunning)) { Fail "找不到執行中的共用 $(Get-DbLabel)（$(Get-DbContainer)）。" }
     Info "重建 $dbName…"
-    if ((Invoke-DbExec @('mariadb', '-uroot', '-e', "DROP DATABASE IF EXISTS ``$dbName``; CREATE DATABASE ``$dbName`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")) -ne 0) { Fail "重建 $dbName 失敗。" }
-    # 先把檔案複製進容器再匯入：PowerShell 5.1 的管線會改寫二進位與非 ASCII 資料。
-    $inside = '/tmp/restore-' + [IO.Path]::GetFileName($DbFile)
-    if ((Invoke-Native 'docker' @('cp', $DbFile, "${container}:$inside")) -ne 0) { Fail '複製備份到資料庫容器失敗。' }
-    $reader = if ($DbFile.EndsWith('.gz')) { "gzip -dc $inside" } else { "cat $inside" }
-    $code = Invoke-DbExec @('sh', '-c', "$reader | mariadb -uroot $dbName")
-    [void](Invoke-Quiet 'docker' @('exec', $container, 'rm', '-f', $inside))
-    if ($code -ne 0) { Fail "匯入 $dbName 失敗。" }
-    # 授權不在 dump 裡；從別台機器搬來的備份，這台的帳號未必有這個庫的權限，一律補授權。
-    [void](Invoke-DbExec @('mariadb', '-uroot', '-e', "GRANT ALL PRIVILEGES ON ``$dbName``.* TO '$dbUser'@'%'; FLUSH PRIVILEGES;"))
+    if (-not (Invoke-DbRestore $DbFile $dbName $dbUser)) { Fail "還原 $dbName 失敗，請看上面的訊息。" }
     Write-Host "[OK] $dbName 還原完成。"
   }
   foreach ($entry in $volumeFiles) {

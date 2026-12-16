@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -134,7 +135,7 @@ public sealed class DatabaseDialectTests
     {
         using var scope = Scope(engine);
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        return (DatabaseDialects.Available.Single(item => item.Engine == engine), context.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model);
+        return (DatabaseDialects.Available.Single(item => item.Engine == engine), context.GetService<IDesignTimeModel>().Model);
     }
 
     /// <summary>以正式的註冊流程（AddDatabase）建立服務，只把資料庫指定成要檢查的那一種。</summary>
@@ -146,6 +147,7 @@ public sealed class DatabaseDialectTests
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddLogging();
+        services.AddSingleton(TimeProvider.System);
         services.AddDatabase(configuration);
         return services.BuildServiceProvider().CreateScope();
     }

@@ -52,5 +52,5 @@ public sealed class MariaDbDialect : IDatabaseDialect
     }
 
     /// <inheritdoc />
-    public bool IsUniqueViolation(Exception error) => error is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry };
+    public bool IsUniqueViolation(Exception exception) => exception is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry };
 }

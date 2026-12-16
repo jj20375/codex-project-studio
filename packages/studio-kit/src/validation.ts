@@ -104,7 +104,11 @@ const fileLengthSchema = z.strictObject({
 });
 
 /** 資料庫結構檢查：指定 SQL 檔與 EF Core migration 的位置。 */
-const ddlSchema = z.strictObject({ include: z.array(projectPath).min(1).max(32) });
+const ddlSchema = z.strictObject({
+  include: z.array(projectPath).min(1).max(32),
+  /** SQL 檔的資料庫語法；省略時依檔案內容判斷（反引號為 MariaDB、COMMENT ON 為 PostgreSQL、sp_addextendedproperty 為 SQL Server）。 */
+  dialect: z.enum(['mariadb', 'postgresql', 'sqlserver']).optional(),
+});
 
 /** 部署資料夾檢查：dir 為部署資料夾，scripts 為必須同時有 .sh 與 .ps1 的腳本名稱，environments 為必須附 .env.<環境>.example 的環境。 */
 const deploySchema = z.strictObject({

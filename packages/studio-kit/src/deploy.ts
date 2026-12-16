@@ -86,15 +86,16 @@ export function checkDeploy({ adapter, files, checked = files, text }: { adapter
     if (!present.has(path)) findings.push({ rule: 'deploy', path, message: `缺少 ${environment} 環境的設定範本 .env.${environment}.example；部署腳本第一次執行時會從它複製出 deploy/.env.${environment}` });
   }
 
-  // 能力模組（modules/<名稱>.conf、.compose.yaml、.env.example）：部署腳本依 .conf 加入映像與備份 volume、依 .compose.yaml 加入服務，缺一個就會部署出不完整的環境
+  // 能力模組（modules/<名稱>.conf、.compose.yaml、.env.example）：部署腳本依 .conf 加入映像與備份 volume、依 .compose.yaml 加入服務。
+  // 有服務就一定要有 .conf，否則映像不會被建置或匯出；只有設定、沒有服務的模組（例如資料庫種類 db-*.conf）可以只有 .conf。
   const moduleDir = `${dir}/modules`;
   const moduleFiles = files.filter(path => posix.dirname(path) === moduleDir);
   const modulePresent = new Set(moduleFiles);
   for (const path of moduleFiles) {
-    const match = /^(.+)\.(conf|compose\.yaml)$/.exec(posix.basename(path));
+    const match = /^(.+)\.compose\.yaml$/.exec(posix.basename(path));
     if (!match) continue;
-    const partner = `${moduleDir}/${match[1]}.${match[2] === 'conf' ? 'compose.yaml' : 'conf'}`;
-    if (!modulePresent.has(partner)) findings.push({ rule: 'deploy', path, message: `${posix.basename(path)} 沒有對應的 ${posix.basename(partner)}；能力模組的部署設定須同時提供 .conf（映像與備份 volume）與 .compose.yaml（服務）` });
+    const partner = `${moduleDir}/${match[1]}.conf`;
+    if (!modulePresent.has(partner)) findings.push({ rule: 'deploy', path, message: `${posix.basename(path)} 沒有對應的 ${posix.basename(partner)}；有服務的能力模組須同時提供 .conf（映像與備份 volume），映像才會被建置、匯出與備份` });
   }
 
   const contentChecked = new Set(checked);

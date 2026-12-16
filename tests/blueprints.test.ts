@@ -141,7 +141,7 @@ test('藍圖分層與內建能力：缺少的分層專屬能力不提供、內�
   assert.equal(byId(backend, 'reusable-ui'), undefined, '純後端不提供 UI 元件化');
   assert.ok(byId(backend, 'auth-login')?.dataModel?.length, '純後端保留標準資料表');
 
-  assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['naming-zh'] }) ?? '', /模組、部署或交付/);
+  assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['naming-zh'] }) ?? '', /模組、資料庫、部署或交付/);
   assert.match(api.blueprintScopeProblem({ ...manifest, baseline: ['multi-tenant'], modules: { 'multi-tenant': { version: '1.0.0', files: ['x'] } } }) ?? '', /不可再列為選配模組/);
   assert.match(api.blueprintScopeProblem({ ...manifest, layers: ['backend'], modules: { 'reusable-ui': { version: '1.0.0', files: ['x'] } } }) ?? '', /只適用於前端/);
   assert.equal(api.blueprintScopeProblem({ ...manifest, layers: ['frontend'], baseline: ['auth-login', 'permissions'] }), undefined);
@@ -236,7 +236,8 @@ test('目錄內每個能力的 guidelines 都能通過 studio 的 schema 並成�
   const { templateId } = await fixture(context);
   const draft = await api.readBlueprintDraft(templateId);
   const everything = draft.published.items.map(item => item.id);
-  assert.equal(everything.length, api.catalog.length, '預設的發布內容含完整目錄');
+  // 資料庫種類只在藍圖附了該資料庫的模組時提供；測試用的藍圖沒有資料庫模組
+  assert.equal(everything.length, api.catalog.filter(item => item.group !== 'database' || draft.manifest.modules[item.id]).length, '預設的發布內容含完整目錄');
   const rendered = api.renderBlueprint({ release: draft, name: 'demo-all', capabilities: everything, templateId, catalogVersion: draft.published.catalogVersion, templateVersion: 1 });
   const conventions = JSON.parse(rendered.files.find(file => file.path === '.studio/conventions.json')!.text) as { guidelines: Array<{ id: string; dataModel?: Array<{ name: string; columns: Array<{ name: string }> }> }> };
   assert.deepEqual(conventions.guidelines.map(item => item.id), everything);

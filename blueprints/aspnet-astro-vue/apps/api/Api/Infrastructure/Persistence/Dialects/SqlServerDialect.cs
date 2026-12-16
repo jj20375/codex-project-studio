@@ -47,5 +47,5 @@ public sealed class SqlServerDialect : IDatabaseDialect
         options.UseSqlServer(connectionString);
 
     /// <inheritdoc />
-    public bool IsUniqueViolation(Exception error) => error is SqlException exception && _uniqueViolationNumbers.Contains(exception.Number);
+    public bool IsUniqueViolation(Exception exception) => exception is SqlException sqlException && _uniqueViolationNumbers.Contains(sqlException.Number);
 }

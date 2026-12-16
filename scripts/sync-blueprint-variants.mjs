@@ -15,9 +15,12 @@ const generatedFiles = ['architecture.blueprint.json', '.studio/conventions.json
 /** 部署腳本：藍圖固定檔，每個藍圖的內容都相同，只能在來源藍圖修改。 */
 const deployScripts = ['compose-lib', 'deploy', 'dc', 'backup', 'restore', 'ensure-shared-db', 'repair-after-wakeup', 'export-images']
   .flatMap(name => [`deploy/${name}.sh`, `deploy/${name}.ps1`]);
-/** 所有含部署機制的藍圖共用的部署檔：腳本、共用 MariaDB、操作說明與拓撲範例。各藍圖的 deploy.conf、compose.yaml、nginx 設定與環境範本自己手寫。 */
+/** 所有含部署機制的藍圖共用的部署檔：腳本、共用 MariaDB、操作說明與拓撲範例（PostgreSQL、SQL Server 的共用資料庫設定隨資料庫模組，見 databaseFiles）。各藍圖的 deploy.conf、compose.yaml、nginx 設定與環境範本自己手寫。 */
 export const deployShared = [...deployScripts, 'deploy/shared-db/compose.yaml', 'deploy/DEPLOY-FLOW.md', 'deploy/host/nginx-site.conf.example', 'deploy/iis/web.config', 'deploy/nginx/dev-proxy.conf.template', '.dockerignore'];
 /** 各藍圖自己手寫的部署檔（不由來源覆蓋）。 */
+/** 資料庫模組的檔案（方言實作以外）：部署設定、共用資料庫與本機開發的 compose，以及依資料庫啟動本機資料庫的腳本。 */
+const databaseFiles = ['mariadb', 'postgresql', 'sqlserver'].flatMap(engine => [`deploy/modules/db-${engine}.conf`, `compose.${engine}.yaml`])
+  .concat(['deploy/shared-db/compose.postgresql.yaml', 'deploy/shared-db/compose.sqlserver.yaml', 'scripts/db-up.mjs']);
 const deployOwn = ['deploy/deploy.conf', 'deploy/compose.yaml', 'deploy/nginx/default.conf.template', 'deploy/.env.development.example', 'deploy/.env.demo.example', 'deploy/.env.production.example'];
 
 /**
@@ -35,10 +38,10 @@ export const sharedTargets = {
 export const variants = {
   'aspnet-api': {
     layer: 'backend',
-    description: 'ASP.NET Core 10 Web API（EF Core + MariaDB）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫',
+    description: 'ASP.NET Core 10 Web API（EF Core，資料庫可選 MariaDB、PostgreSQL 或 SQL Server）：Controller、Service、Repository 分層，員工登入、角色權限、資料範圍與稽核紀錄；前端由另一個專案（例如 astro-vue 範本）呼叫',
     other: ['apps/web/', 'apps/media-server/'],
     commands: ['dotnet-build', 'dotnet-test', 'dotnet-format'],
-    copy: ['apps/api/', '.editorconfig', '.gitattributes', '.gitignore', 'App.slnx', 'Directory.Build.props', 'global.json', 'dotnet-tools.json', 'compose.yaml', 'scripts/run-with-env.mjs', '.studio/recipes/api-module/', ...deployShared],
+    copy: ['apps/api/', '.editorconfig', '.gitattributes', '.gitignore', 'App.slnx', 'Directory.Build.props', 'global.json', 'dotnet-tools.json', 'scripts/run-with-env.mjs', '.studio/recipes/api-module/', ...databaseFiles, ...deployShared],
     own: ['package.json', 'package-lock.json', '.env.development-api.local.example', 'README.md', 'AGENTS.md', ...deployOwn],
   },
   'astro-vue': {

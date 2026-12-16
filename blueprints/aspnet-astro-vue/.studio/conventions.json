@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "name": "aspnet-astro-vue",
-  "version": "1.7.0",
-  "description": "ASP.NET Core 10 + EF Core（MariaDB）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
+  "version": "1.8.0",
+  "description": "ASP.NET Core 10 + EF Core（MariaDB、PostgreSQL 或 SQL Server）後端搭配 Astro + Vue 前端：Controller、Service、Repository 分層、員工登入與權限政策，並避免重複 UI",
   "sync": {},
   "layers": {
     "api-controllers": {

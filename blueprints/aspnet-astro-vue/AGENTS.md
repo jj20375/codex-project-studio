@@ -4,7 +4,7 @@
 
 ## 專案結構
 
-- `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配 MariaDB（Pomelo）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架（功能代號用複數英文，例如 `order-items`，路由與表名預設由它而來）。
+- `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配建案時選的資料庫（MariaDB／Pomelo、PostgreSQL／Npgsql 或 SQL Server，見 `deploy/modules/db-*.conf` 與 `Infrastructure/Persistence/Dialects/`）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架（功能代號用複數英文，例如 `order-items`，路由與表名預設由它而來）。
 - `apps/api/Api.Tests/`：xUnit 測試，目錄結構對應 `Modules/`。
 - 每個可獨立執行的程式放 `apps/<應用>/`（例如 `apps/api`、`apps/web`）；之後加入的服務也放在 `apps/` 底下，例如媒體服務一律叫 `apps/media-server`。同一套程式服務多個站台時，站台各自的設定與頁面放 `sites/<站台>/`。
 - `apps/web/`：Astro 靜態網站搭配 Vue 3 元件；呼叫後端一律經由 `shared/api/apiClient.ts`，API 位址由 `PUBLIC_API_BASE_URL` 決定（不填為同源 `/api`，開發時由 Vite proxy 轉送），元件與 `*Api.ts` 不自己組網址。前端的資料夾排法見下方「前端」。
@@ -24,6 +24,8 @@
 - 業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本。資料表變更一律以 `npm run migrations:add -- <名稱>` 產生 migration，只新增、不改舊 migration。
 - 資料庫命名由 `SnakeCaseNamingConvention` 統一轉成 snake_case：C# 屬性照常寫 PascalCase，不逐欄寫 `HasColumnName`，`ToTable` 只用 snake_case 複數表名。命名細則（`_at`／`_until`、`_date`、`is_`、`_id`、`_code`、`_json`）見開發準則的「資料庫命名與標準資料表」。
 - 資料表與欄位都要以 `HasComment` 寫上繁體中文業務說明；studio check 會掃描 migration，缺少表或欄位註解的 `CREATE TABLE`／`AddColumn` 會被擋下。
+- 程式不依賴某一種資料庫：不寫原生 SQL、不用 provider 專屬的型別與函式（例如 `MySqlException`、jsonb 運算子）；關鍵字搜尋寫 `欄位.ToLower().Contains(query.Term)`，各資料庫才都不分大小寫。真的需要資料庫專屬的行為時加在 `Infrastructure/Persistence/IDatabaseDialect` 與 `Dialects/` 的實作，例如唯一鍵衝突用 `DatabaseDialects.IsUniqueViolation`。
+- 有索引或唯一鍵的字串欄位一律設定 `HasMaxLength`（SQL Server 不能替 nvarchar(max) 建索引）；`DatabaseDialectTests` 會以實際選用的資料庫檢查時間型別、註解、識別字長度與這一點。
 - 主鍵一律 `long Id`（bigint 自動遞增）。網址或對外分享需要不可猜的編號時，另加 `Guid` 屬性（欄位名 `uuid`、唯一索引），主鍵仍是 id。
 - 時間一律存 UTC：屬性用 `DateTime`，資料庫為 `DATETIME(6)`；精度與 UTC 轉換由 `AppDbContext` 統一設定，Entity 不逐欄設定。
 - 每張表都有 `created_at`、`updated_at`（Entity 實作 `IHasTimestamps`）；業務資料表另加 `created_by`、`updated_by`（實作 `IHasActors`）。這四個欄位由 `AuditStampInterceptor` 在儲存時寫入，欄位註解由資料層補上，Service 不手動設定。
@@ -110,7 +112,7 @@
 
 - 部署機制在 `deploy/`，操作步驟見 `deploy/DEPLOY-FLOW.md`。一支指令部署到任何環境：`./deploy/deploy.sh --environment=<development|demo|production>`（Windows 用同名的 `.ps1`，參數相同）。
 - 環境差異只放 `deploy/.env.<環境>`（不進版控，範本 `.env.<環境>.example`），專案差異放 `deploy/deploy.conf`；腳本本身（`deploy`、`dc`、`compose-lib`、`backup`、`restore`、`ensure-shared-db`、`repair-after-wakeup` 的 `.sh` 與 `.ps1`）是藍圖固定檔，不可修改，有問題回報到藍圖。
-- 資料庫用主機上的共用 MariaDB，本專案只有自己的資料庫與帳號（`deploy.conf` 的 `DB_NAME`、`DB_USER`）；schema 變更以 `--migrate` 用一次性容器套用，全新資料庫用 `--bootstrap` 一併建立第一個管理員。
+- 資料庫用主機上的共用資料庫（種類由建案時選定），本專案只有自己的資料庫與帳號（`deploy.conf` 的 `DB_NAME`、`DB_USER`）；schema 變更以 `--migrate` 用一次性容器套用，全新資料庫用 `--bootstrap` 一併建立第一個管理員。
 - 新增服務、volume 或環境變數時，同步更新 `deploy/compose.yaml`、三個 `.env.<環境>.example`、`deploy.conf` 的 `BACKUP_VOLUMES` 與 `DEPLOY-FLOW.md`；`.sh` 與 `.ps1` 必須成對，範本裡的密碼與金鑰只能留空或 `change-me…`，studio check 會檢查。
 - 前端對外路徑前綴 `OUTER_BASE_PATH` 在建置前端映像時寫入，改了前綴必須重新建置（或重新 `export-images`）；API 的 refresh cookie Path 依同一個值設定。
 

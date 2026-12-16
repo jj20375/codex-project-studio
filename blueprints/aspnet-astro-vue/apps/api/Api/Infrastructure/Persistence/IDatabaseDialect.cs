@@ -38,9 +38,9 @@ public interface IDatabaseDialect
     /// <summary>
     /// 判斷儲存失敗是否因為唯一鍵（含唯一索引）衝突；Repository 以此把「同時新增同一筆」轉成可預期的結果，不當成系統錯誤。
     /// </summary>
-    /// <param name="error">DbUpdateException 的內部例外（provider 的例外型別）。</param>
+    /// <param name="exception">DbUpdateException 的內部例外（provider 的例外型別）。</param>
     /// <returns>是唯一鍵衝突時為 true。</returns>
-    bool IsUniqueViolation(Exception error);
+    bool IsUniqueViolation(Exception exception);
 }
 
 /// <summary>

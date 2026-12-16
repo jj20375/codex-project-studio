@@ -1,5 +1,5 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "layers": [
     "backend"
   ],
@@ -33,6 +33,7 @@
     "apps/api/Api.Tests/Infrastructure/AuditColumnsTests.cs",
     "apps/api/Api.Tests/Infrastructure/AuthInfrastructureTests.cs",
     "apps/api/Api.Tests/Infrastructure/DataModelConventionTests.cs",
+    "apps/api/Api.Tests/Infrastructure/DatabaseDialectTests.cs",
     "apps/api/Api.Tests/Infrastructure/ListQueryTests.cs",
     "apps/api/Api.Tests/Infrastructure/ProblemDetailsTests.cs",
     "apps/api/Api.Tests/Infrastructure/PublicHostingTests.cs",
@@ -80,14 +81,17 @@
     "apps/api/Api/Infrastructure/Persistence/AuditColumns.cs",
     "apps/api/Api/Infrastructure/Persistence/AuditColumnsModelContributor.cs",
     "apps/api/Api/Infrastructure/Persistence/AuditStampInterceptor.cs",
+    "apps/api/Api/Infrastructure/Persistence/DatabaseDialects.cs",
     "apps/api/Api/Infrastructure/Persistence/DatabaseRegistration.cs",
     "apps/api/Api/Infrastructure/Persistence/EfUnitOfWork.cs",
+    "apps/api/Api/Infrastructure/Persistence/IDatabaseDialect.cs",
     "apps/api/Api/Infrastructure/Persistence/IModelContributor.cs",
     "apps/api/Api/Infrastructure/Persistence/ListQueryable.cs",
     "apps/api/Api/Infrastructure/Persistence/MigrateCommand.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseEnumConverter.cs",
     "apps/api/Api/Infrastructure/Persistence/SnakeCaseNamingConvention.cs",
     "apps/api/Api/Infrastructure/Persistence/UtcDateTimeConverter.cs",
+    "apps/api/Api/Infrastructure/Persistence/UtcDateTimeOffsetConverter.cs",
     "apps/api/Api/Infrastructure/Realtime/IRealtimePush.cs",
     "apps/api/Api/Infrastructure/Tenancy/ClaimsCurrentTenant.cs",
     "apps/api/Api/Infrastructure/Tenancy/ICurrentTenant.cs",
@@ -136,7 +140,6 @@
     "apps/api/Api/appsettings.Development.json",
     "apps/api/Api/appsettings.json",
     "apps/api/Dockerfile",
-    "compose.yaml",
     "deploy/.env.demo.example",
     "deploy/.env.development.example",
     "deploy/.env.production.example",
@@ -163,6 +166,7 @@
     "global.json",
     "package-lock.json",
     "package.json",
+    "scripts/db-up.mjs",
     "scripts/run-with-env.mjs"
   ],
   "modules": {
@@ -220,6 +224,32 @@
       "files": [
         "deploy/export-images.sh",
         "deploy/export-images.ps1"
+      ]
+    },
+    "db-mariadb": {
+      "version": "1.0.0",
+      "files": [
+        "apps/api/Api/Infrastructure/Persistence/Dialects/MariaDbDialect.cs",
+        "compose.mariadb.yaml",
+        "deploy/modules/db-mariadb.conf"
+      ]
+    },
+    "db-postgresql": {
+      "version": "1.0.0",
+      "files": [
+        "apps/api/Api/Infrastructure/Persistence/Dialects/PostgreSqlDialect.cs",
+        "compose.postgresql.yaml",
+        "deploy/modules/db-postgresql.conf",
+        "deploy/shared-db/compose.postgresql.yaml"
+      ]
+    },
+    "db-sqlserver": {
+      "version": "1.0.0",
+      "files": [
+        "apps/api/Api/Infrastructure/Persistence/Dialects/SqlServerDialect.cs",
+        "compose.sqlserver.yaml",
+        "deploy/modules/db-sqlserver.conf",
+        "deploy/shared-db/compose.sqlserver.yaml"
       ]
     }
   }

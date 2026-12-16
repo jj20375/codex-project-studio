@@ -8,6 +8,9 @@ namespace {{projectName.pascal}}.Api.Infrastructure.Persistence;
 /// </summary>
 public static class DatabaseDialects
 {
+    /// <summary>沒有完整連線字串時必須提供的分項設定（Database:Host 等）；Port 可省略，採資料庫的預設 port。</summary>
+    private static readonly string[] _requiredSettings = ["Host", "Name", "User", "Password"];
+
     /// <summary>專案內所有資料庫實作，依型別名稱排序。</summary>
     public static IReadOnlyList<IDatabaseDialect> Available { get; } = AppTypes.Discover<IDatabaseDialect>();
 
@@ -47,7 +50,7 @@ public static class DatabaseDialects
             return;
         }
 
-        var missing = new[] { "Host", "Name", "User", "Password" }.Where(key => string.IsNullOrWhiteSpace(configuration[$"Database:{key}"])).ToList();
+        var missing = _requiredSettings.Where(key => string.IsNullOrWhiteSpace(configuration[$"Database:{key}"])).ToList();
         if (missing.Count > 0)
         {
             throw new InvalidOperationException(

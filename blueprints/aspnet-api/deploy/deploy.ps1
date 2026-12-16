@@ -12,7 +12,7 @@
 #   -Migrate                啟動前套用資料庫 migration
 #   -Bootstrap              全新資料庫：套用 migration 並建立第一個管理員
 #   -RestoreBackup          啟動前先還原 backups\ 下最新一組備份
-#   -StartSharedDb          主機上還沒有共用 MariaDB 時建立一個
+#   -StartSharedDb          主機上還沒有共用資料庫時建立一個
 param(
   [ValidateSet('', 'development', 'demo', 'production')][string]$Environment = '',
   [switch]$Build,
@@ -37,14 +37,14 @@ if ($Environment) {
   $profilePath = Join-Path $script:RepoRoot "deploy/.env.$Environment"
   if (-not (Test-Path -LiteralPath $profilePath)) {
     if (-not (Test-Path -LiteralPath "$profilePath.example")) { Fail "找不到 deploy/.env.$Environment.example。" }
-    # 本專案自己的密碼與金鑰直接產生隨機值；共用 MariaDB 的 root 密碼必須與主機上既有的一致，留給人填。
+    # 本專案自己的密碼與金鑰直接產生隨機值；共用資料庫的管理者密碼必須與主機上既有的一致，留給人填。
     $lines = foreach ($line in [System.IO.File]::ReadAllLines("$profilePath.example")) {
       if ($line -match '^([A-Z0-9_]+)=change-me' -and $Matches[1] -ne 'DB_ROOT_PASSWORD' -and $Matches[1] -match '(PASSWORD|SECRET|_KEY)$') { "$($Matches[1])=$(New-RandomSecret)" } else { $line }
     }
     Write-TextFile $profilePath $lines
     [void](Merge-ModuleEnv $profilePath)
     Write-Host "[OK] 已建立 deploy/.env.$Environment，本專案的密碼與金鑰已自動產生隨機值。"
-    if (Test-UsesDb) { Write-Host '[中止] 請確認 DB_ROOT_PASSWORD（共用 MariaDB 的 root 密碼）、WEB_PORT 與其他設定，再重新執行同一個指令。' }
+    if (Test-UsesDb) { Write-Host "[中止] 請確認 DB_ROOT_PASSWORD（共用 $(Get-DbLabel) 的管理者密碼）、WEB_PORT 與其他設定，再重新執行同一個指令。" }
     else { Write-Host '[中止] 請確認 WEB_PORT 與其他設定，再重新執行同一個指令。' }
     exit 1
   }
@@ -70,11 +70,17 @@ if ($placeholders.Count -gt 0) {
   if ($Environment -ne 'development') { Fail "$Environment 環境不可使用範本預設值，請修改 deploy/.env.$Environment 後重新執行。" }
 }
 if (Test-UsesDb) {
-  foreach ($key in @('DB_PASSWORD', 'DB_ROOT_PASSWORD', 'SHARED_DB_CONTAINER', 'SHARED_DB_NETWORK')) {
+  foreach ($key in @('DB_PASSWORD', 'DB_ROOT_PASSWORD')) {
     if (-not (EnvV $key)) { Fail "deploy/.env.$Environment 缺少 $key。" }
   }
   foreach ($key in @('DB_PASSWORD', 'DB_ROOT_PASSWORD')) {
     if ((EnvV $key) -match '[;$''"\\`]') { Fail "$key 不可包含分號、錢字號、引號、反斜線或反引號（建議用隨機十六進位字串）。" }
+  }
+  # SQL Server 的 sa 密碼須符合複雜度原則，否則容器啟動失敗或無法登入；開發機也不能用範本值。
+  if ((Get-DbEngine) -eq 'sqlserver') {
+    $rootPassword = EnvV 'DB_ROOT_PASSWORD'
+    $classes = @('[A-Z]', '[a-z]', '[0-9]', '[^A-Za-z0-9]' | Where-Object { $rootPassword -cmatch $_ }).Count
+    if ($rootPassword.Length -lt 8 -or $classes -lt 3) { Fail 'DB_ROOT_PASSWORD（SQL Server 的 sa 密碼）須至少 8 字，且包含大寫、小寫、數字、符號其中三種。' }
   }
 }
 $trustedProxy = EnvV 'TRUSTED_PROXY_CIDR'
@@ -129,7 +135,7 @@ foreach ($image in Get-BaseImages) {
 }
 if ($imageError) { Fail '映像不齊全或前綴不符。離線部署請在開發機以同一個環境重新執行 export-images。' }
 
-# ── 共用 MariaDB ─────────────────────────────────────────────
+# ── 共用資料庫 ───────────────────────────────────────────────
 $dbIsNew = $false
 if (Test-UsesDb) {
   $ensureArgs = @{}
@@ -145,7 +151,7 @@ if (Test-UsesDb) {
   $dbName = Conf 'DB_NAME'
   $migrationsDir = Conf 'MIGRATIONS_DIR'
   $historyTable = Conf 'MIGRATIONS_TABLE'; if (-not $historyTable) { $historyTable = '__EFMigrationsHistory' }
-  $hasHistory = (Invoke-DbQuery "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$dbName' AND table_name = '$historyTable';").Output
+  $hasHistory = Get-DbTableExists $dbName $historyTable
   if ($migrationsDir -and $hasHistory -eq '0') {
     $dbIsNew = $true
     Info "$dbName 是全新資料庫。"
@@ -155,7 +161,7 @@ if (Test-UsesDb) {
       Where-Object { $_.Name -match '^\d{14}_.+\.cs$' -and $_.Name -notlike '*.Designer.cs' } | Sort-Object Name | Select-Object -Last 1
     $latestCode = ''
     if ($latestFile) { $latestCode = $latestFile.BaseName }
-    $latestDb = (Invoke-DbQuery "SELECT COALESCE(MAX(MigrationId), '') FROM ``$historyTable``;" $dbName).Output
+    $latestDb = Get-DbLatestMigration $dbName $historyTable
     Info "資料庫 schema：$latestDb；程式：$latestCode"
     if ([string]::CompareOrdinal($latestDb, $latestCode) -lt 0 -and -not $Migrate) { Fail '資料庫 schema 落後於這個版本的程式。請先執行 backup.ps1，再加 -Migrate 重新執行。' }
     if ([string]::CompareOrdinal($latestDb, $latestCode) -gt 0) { Warn '資料庫 schema 比程式新（可能部署了舊版），舊版程式可能無法正常運作。' }

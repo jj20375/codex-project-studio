@@ -40,5 +40,5 @@ public sealed class PostgreSqlDialect : IDatabaseDialect
         options.UseNpgsql(connectionString);
 
     /// <inheritdoc />
-    public bool IsUniqueViolation(Exception error) => error is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+    public bool IsUniqueViolation(Exception exception) => exception is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 }

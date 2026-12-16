@@ -23,7 +23,7 @@ public sealed class {{name.pascal}}Repository(AppDbContext db) : I{{name.pascal}
         var items = db.{{name.pascal}}.AsNoTracking();
         if (query.Term is { } term)
         {
-            items = items.Where(entity => entity.Name.Contains(term));
+            items = items.Where(entity => entity.Name.ToLower().Contains(term));
         }
 
         return await _sortColumns.Apply(items, query).ThenBy(entity => entity.Id).ToPageAsync(query, cancellationToken);

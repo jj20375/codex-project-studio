@@ -1,16 +1,16 @@
 # {{projectName}}
 
-ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨架附員工登入與權限（access + refresh token 登入、可在畫面上管理的角色權限、個人加權／禁止、資料範圍、稽核紀錄、登入鎖定與限流），以及一個狀態模組，示範 Controller、Service、Repository 分層、Vue 元件與前端 API 封裝。
+ASP.NET Core 10 Web API（EF Core；資料庫為建案時選的 MariaDB、PostgreSQL 或 SQL Server，見 `deploy/modules/db-*.conf`）搭配 Astro + Vue 3 前端。骨架附員工登入與權限（access + refresh token 登入、可在畫面上管理的角色權限、個人加權／禁止、資料範圍、稽核紀錄、登入鎖定與限流），以及一個狀態模組，示範 Controller、Service、Repository 分層、Vue 元件與前端 API 封裝。
 
 ## 需要的工具
 
 - .NET SDK 10
 - Node.js 24.15 以上
-- MariaDB 11（可用 `compose.yaml` 在本機啟動，或使用既有的資料庫）
+- 建案時選的資料庫：MariaDB 11、PostgreSQL 16 或 SQL Server 2022（可用 `npm run db:up` 以 `compose.<資料庫>.yaml` 在本機啟動，或使用既有的資料庫；SQL Server 只有 linux/amd64 映像，Apple Silicon 由 Docker Desktop 模擬）
 
 ## 開始
 
-1. 複製 `.env.development-api.local.example` 為 `.env.development-api.local`，填入資料庫帳號密碼與連線字串，並產生新的 `Auth__AccessTokenKey`（範例值不能使用，API 會拒絕啟動）。前端需要指定 API 位址時，同樣複製 `.env.development-web.local.example` 為 `.env.development-web.local`。這些檔案不進版控。
+1. 複製 `.env.development-api.local.example` 為 `.env.development-api.local`，填入資料庫的主機與帳號密碼（`Database__Host` 等，API 依資料庫種類組成連線字串），並產生新的 `Auth__AccessTokenKey`（範例值不能使用，API 會拒絕啟動）。前端需要指定 API 位址時，同樣複製 `.env.development-web.local.example` 為 `.env.development-web.local`。這些檔案不進版控。
 2. 執行 `npm ci` 安裝前端依賴。
 3. 需要本機資料庫時執行 `npm run db:up`。
 4. 第一次執行時建立資料表：`npm run migrations:add -- InitialCreate`，再執行 `npm run migrations:apply`。
@@ -57,5 +57,5 @@ ASP.NET Core 10 Web API（EF Core + MariaDB）搭配 Astro + Vue 3 前端。骨�
 ```
 
 - 三個環境 development、demo、production 的設定分別在 `deploy/.env.<環境>`（第一次執行會從 `.example` 範本建立並產生隨機密碼），不進版控。
-- 映像在 web 容器（nginx）提供前端並把同源的 `/api` 轉給 API；資料庫使用主機上的共用 MariaDB，主機上還沒有時加 `--start-shared-db`。
+- 映像在 web 容器（nginx）提供前端並把同源的 `/api` 轉給 API；資料庫使用主機上的共用資料庫（種類見 `deploy/modules/db-*.conf`），主機上還沒有時加 `--start-shared-db`。
 - 離線交付、掛在子路徑（IIS）、回退、還原與排錯，見 `deploy/DEPLOY-FLOW.md`。

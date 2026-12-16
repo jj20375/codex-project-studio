@@ -1,0 +1,21 @@
+# 本機開發用的 PostgreSQL（建案時選的資料庫）；只開放在 127.0.0.1。以 npm run db:up 啟動，帳號密碼由 .env.development-api.local 提供。
+# 本機的應用帳號就是資料庫的擁有者；部署時則由 deploy/ensure-shared-db 在共用 PostgreSQL 建立只擁有本專案資料庫的帳號。
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${Database__Name:?請在 .env.development-api.local 設定 Database__Name}
+      POSTGRES_USER: ${Database__User:?請在 .env.development-api.local 設定 Database__User}
+      POSTGRES_PASSWORD: ${Database__Password:?請在 .env.development-api.local 設定 Database__Password}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C
+    ports:
+      - "127.0.0.1:${Database__Port:-5432}:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      retries: 10
+
+volumes:
+  db_data:

@@ -234,7 +234,7 @@ SQL
     sqlserver)
       # 登入帳號關閉密碼原則檢查：DB_PASSWORD 由部署腳本產生的十六進位亂數不一定含大寫與符號；sa 密碼仍須符合複雜度。
       db_script <<SQL
-IF DB_ID(N'${name}') IS NULL CREATE DATABASE [${name}] COLLATE Chinese_Taiwan_Stroke_100_CI_AS;
+IF DB_ID(N'${name}') IS NULL CREATE DATABASE [${name}] COLLATE Chinese_Taiwan_Stroke_90_CI_AS_SC;
 GO
 IF SUSER_ID(N'${user}') IS NULL CREATE LOGIN [${user}] WITH PASSWORD = N'${password}', CHECK_POLICY = OFF, DEFAULT_DATABASE = [${name}];
 ELSE ALTER LOGIN [${user}] WITH PASSWORD = N'${password}', CHECK_POLICY = OFF;

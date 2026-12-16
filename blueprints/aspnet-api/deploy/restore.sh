@@ -3,7 +3,7 @@
 # 預設要求輸入 yes 確認。本檔為藍圖固定檔。
 #
 #   ./deploy/restore.sh                        還原 backups/ 下最新的資料庫與各 volume 備份
-#   ./deploy/restore.sh --db-file=<路徑>       指定資料庫備份（.sql 或 .sql.gz，例如從別台機器搬來的檔案）
+#   ./deploy/restore.sh --db-file=<路徑>       指定資料庫備份（.sql／.sql.gz，SQL Server 為 .bak／.bak.gz，例如從別台機器搬來的檔案）
 #   ./deploy/restore.sh --skip-db              只還原 volume
 #   ./deploy/restore.sh --skip-volumes         只還原資料庫
 #   ./deploy/restore.sh --yes                  跳過確認
@@ -31,7 +31,7 @@ for arg in "$@"; do
 done
 [[ -f "$env_path" ]] || fail "找不到 deploy/.env。"
 backup_root="${repo_root}/backups"
-# 資料庫名稱只取自 deploy.conf，不從備份檔名推得，避免檔名怪異時 DROP 到共用 MariaDB 上別的專案。
+# 資料庫名稱只取自 deploy.conf，不從備份檔名推得，避免檔名怪異時 DROP 到共用資料庫上別的專案。
 db_name="$(conf DB_NAME)"
 db_user="$(conf DB_USER)"
 
@@ -40,8 +40,8 @@ if [[ "$skip_db" == false ]]; then
   if [[ -n "$db_file" ]]; then
     [[ -f "$db_file" ]] || fail "找不到 ${db_file}。"
   else
-    db_file="$(ls -t "${backup_root}/mariadb/${db_name}_"*.sql* 2>/dev/null | head -1 || true)"
-    [[ -n "$db_file" ]] || { echo "[提醒] backups/mariadb 沒有 ${db_name} 的備份，略過資料庫。"; skip_db=true; }
+    db_file="$(ls -t "${backup_root}/$(db_backup_dir)/${db_name}_"* 2>/dev/null | head -1 || true)"
+    [[ -n "$db_file" ]] || { echo "[提醒] backups/$(db_backup_dir) 沒有 ${db_name} 的備份，略過資料庫。"; skip_db=true; }
   fi
 fi
 volume_files=()
@@ -78,12 +78,9 @@ if [[ -n "$running" ]]; then
 fi
 
 if [[ "$skip_db" == false ]]; then
-  db_running || fail "找不到執行中的共用 MariaDB（$(db_container_name)）。"
+  db_running || fail "找不到執行中的共用 $(db_label)（$(db_container_name)）。"
   info "重建 ${db_name}…"
-  db_exec mariadb -uroot -e "DROP DATABASE IF EXISTS \`${db_name}\`; CREATE DATABASE \`${db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-  if [[ "$db_file" == *.gz ]]; then gzip -dc "$db_file" | db_exec mariadb -uroot "$db_name"; else db_exec mariadb -uroot "$db_name" < "$db_file"; fi
-  # 授權不在 dump 裡；從別台機器搬來的備份，這台的帳號未必有這個庫的權限，一律補授權。
-  db_exec mariadb -uroot -e "GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'%'; FLUSH PRIVILEGES;"
+  db_restore "$db_file" "$db_name" "$db_user" || fail "還原 ${db_name} 失敗，請看上面的訊息。"
   echo "[OK] ${db_name} 還原完成。"
 fi
 

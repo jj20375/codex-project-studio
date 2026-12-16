@@ -14,9 +14,19 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+  </ItemGroup>
+
+  <!-- 資料庫 provider 依建案時選的資料庫帶入：Infrastructure/Persistence/Dialects/ 有哪個實作，就只下載那個 provider -->
+  <ItemGroup Condition="Exists('Infrastructure/Persistence/Dialects/MariaDbDialect.cs')">
     <!-- Pomelo 9.0.0 預設帶入的 MySqlConnector 2.4.0 有已知弱點，明確指定修正後的版本 -->
     <PackageReference Include="MySqlConnector" Version="2.6.2" />
     <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="9.0.0" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Infrastructure/Persistence/Dialects/PostgreSqlDialect.cs')">
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="9.0.4" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Infrastructure/Persistence/Dialects/SqlServerDialect.cs')">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.23" />
   </ItemGroup>
 
 </Project>

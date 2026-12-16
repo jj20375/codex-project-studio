@@ -63,7 +63,8 @@ test('受控附件與分段上傳只在完整藍圖：檔案服務、API、前�
     const manifest = await manifestOf(name);
     assert.equal(manifest.modules['controlled-files'], undefined, name);
     assert.equal(manifest.modules['chunked-upload'], undefined, name);
-    assert.ok(!(await listFiles(join('blueprints', name))).some(path => path.startsWith('apps/media-server/') || path.startsWith('deploy/modules/')), name);
+    // 單層變體的 deploy/modules/ 只會有資料庫種類的設定（db-*.conf），不會有檔案服務的服務設定
+    assert.ok(!(await listFiles(join('blueprints', name))).some(path => path.startsWith('apps/media-server/') || (path.startsWith('deploy/modules/') && !/^deploy\/modules\/db-[a-z]+\.conf$/.test(path))), name);
   }
   // 純前端變體的 web 映像會複製 deploy/nginx/locations/，資料夾必須存在
   assert.ok((await manifestOf('astro-vue')).files.includes('deploy/nginx/locations/README.md'));

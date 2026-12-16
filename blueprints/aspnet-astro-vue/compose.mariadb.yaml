@@ -1,0 +1,20 @@
+# 本機開發用的 MariaDB（建案時選的資料庫）；只開放在 127.0.0.1。以 npm run db:up 啟動，帳號密碼由 .env.development-api.local 提供。
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: ${Database__Name:?請在 .env.development-api.local 設定 Database__Name}
+      MARIADB_USER: ${Database__User:?請在 .env.development-api.local 設定 Database__User}
+      MARIADB_PASSWORD: ${Database__Password:?請在 .env.development-api.local 設定 Database__Password}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?請在 .env.development-api.local 設定 DB_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:${Database__Port:-3306}:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      retries: 10
+
+volumes:
+  db_data:

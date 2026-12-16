@@ -69,5 +69,9 @@ done
 [[ "$ready" == 1 ]] || fail "無法以管理者帳號連線共用 ${label}（${container}），請確認 DB_ROOT_PASSWORD。"
 
 info "建立 ${db_name} 與 ${db_user}（可重複執行）…"
-db_ensure_project "$db_name" "$db_user" "$db_password" >/dev/null || fail "在共用 ${label} 建立 ${db_name} 或 ${db_user} 失敗，請看上面的訊息。"
+# 成功時的輸出（例如 sqlcmd 的「Changed database context」）不顯示；失敗時 sqlcmd 把錯誤寫在標準輸出，所以要印出來
+if ! ensure_output="$(db_ensure_project "$db_name" "$db_user" "$db_password" 2>&1)"; then
+  printf '%s\n' "$ensure_output" >&2
+  fail "在共用 ${label} 建立 ${db_name} 或 ${db_user} 失敗，請看上面的訊息。"
+fi
 info "完成。"

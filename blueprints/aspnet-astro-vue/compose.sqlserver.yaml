@@ -1,0 +1,46 @@
+# 本機開發用的 SQL Server（建案時選的資料庫）；只開放在 127.0.0.1。以 npm run db:up 啟動，帳號密碼由 .env.development-api.local 提供。
+# 微軟只提供 linux/amd64 映像，Apple Silicon 由 Docker Desktop 的 Rosetta 模擬執行。Developer 版只限開發與測試。
+# SQL Server 映像不會自動建立應用帳號：db 健康後由一次性的 db-init 建立資料庫與登入帳號（可重複執行）。
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # sa 密碼須至少 8 字，且包含大寫、小寫、數字、符號其中三種，否則容器無法啟動
+      MSSQL_SA_PASSWORD: ${DB_ROOT_PASSWORD:?請在 .env.development-api.local 設定 DB_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:${Database__Port:-1433}:1433"
+    volumes:
+      - db_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    profiles: [init]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: ${DB_ROOT_PASSWORD}
+      APP_DB: ${Database__Name:?請在 .env.development-api.local 設定 Database__Name}
+      APP_USER: ${Database__User:?請在 .env.development-api.local 設定 Database__User}
+      APP_PASSWORD: ${Database__Password:?請在 .env.development-api.local 設定 Database__Password}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        /opt/mssql-tools18/bin/sqlcmd -C -b -S db -U sa -Q "
+        IF DB_ID(N'$$APP_DB') IS NULL CREATE DATABASE [$$APP_DB] COLLATE Chinese_Taiwan_Stroke_90_CI_AS_SC;
+        IF SUSER_ID(N'$$APP_USER') IS NULL CREATE LOGIN [$$APP_USER] WITH PASSWORD = N'$$APP_PASSWORD', CHECK_POLICY = OFF, DEFAULT_DATABASE = [$$APP_DB];
+        ELSE ALTER LOGIN [$$APP_USER] WITH PASSWORD = N'$$APP_PASSWORD', CHECK_POLICY = OFF;
+        EXEC(N'USE [$$APP_DB]; IF USER_ID(N''$$APP_USER'') IS NULL CREATE USER [$$APP_USER] FOR LOGIN [$$APP_USER]; ALTER ROLE db_owner ADD MEMBER [$$APP_USER];');"
+
+volumes:
+  db_data:

@@ -17,21 +17,16 @@ $made = 0
 # ── 資料庫 ───────────────────────────────────────────────────
 if (Test-UsesDb) {
   $dbName = Conf 'DB_NAME'
-  $container = Get-DbContainer
-  if (-not (Test-DbRunning)) { Fail "找不到執行中的共用 MariaDB（$container）。" }
-  $exists = Invoke-DbQuery "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '$dbName';"
-  if ($exists.Code -ne 0) { Fail '無法以 root 登入共用 MariaDB，請確認 DB_ROOT_PASSWORD。' }
-  if ($exists.Output -ne '1') { Fail "共用 MariaDB 上沒有 $dbName，沒有東西可備份。" }
-  $dir = Join-Path $backupRoot 'mariadb'
+  $label = Get-DbLabel
+  if (-not (Test-DbRunning)) { Fail "找不到執行中的共用 $label（$(Get-DbContainer)）。" }
+  # 登入失敗與「沒有資料庫」都必須讓腳本失敗：排程備份若在密碼失效後仍回報成功，會一直沒有備份卻沒人發現。
+  $exists = Test-DbExists $dbName
+  if ($exists.Code -ne 0) { Fail "無法以管理者帳號登入共用 $label，請確認 DB_ROOT_PASSWORD。" }
+  if ($exists.Output -ne '1') { Fail "共用 $label 上沒有 $dbName，沒有東西可備份。" }
+  $dir = Join-Path $backupRoot (Get-DbBackupDir)
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  $out = Join-Path $dir "${dbName}_$timestamp.sql.gz"
-  # 在容器內壓縮後再複製出來：PowerShell 5.1 的管線會改寫二進位資料，不能直接把 dump 用管線寫檔。
-  $inside = "/tmp/$dbName-$timestamp.sql.gz"
-  $dump = Invoke-DbExec @('sh', '-c', "mariadb-dump -uroot --single-transaction --routines --triggers $dbName | gzip -c > $inside")
-  if ($dump -ne 0) { [void](Invoke-Quiet 'docker' @('exec', $container, 'rm', '-f', $inside)); Fail "匯出 $dbName 失敗。" }
-  $copy = Invoke-Native 'docker' @('cp', "${container}:$inside", $out)
-  [void](Invoke-Quiet 'docker' @('exec', $container, 'rm', '-f', $inside))
-  if ($copy -ne 0) { Fail '複製資料庫備份失敗。' }
+  $out = Join-Path $dir "${dbName}_$timestamp$(Get-DbBackupSuffix)"
+  if (-not (Invoke-DbDump $dbName $out)) { Remove-Item -LiteralPath $out -ErrorAction SilentlyContinue; Fail "匯出 $dbName 失敗。" }
   Write-Host "[OK] 資料庫備份：$out"
   $made++
 }
@@ -50,7 +45,7 @@ foreach ($volume in (Get-ConfList 'BACKUP_VOLUMES')) {
 if ($made -eq 0) { Fail '這個專案沒有資料庫也沒有設定 BACKUP_VOLUMES（deploy.conf 或 deploy/modules/*.conf），沒有東西可備份。' }
 
 # 清理放在備份都成功之後：避免舊備份刪了、新備份卻不完整。
-Get-ChildItem -Path $backupRoot -Recurse -File -Include '*.sql.gz', '*.tar.gz' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } | ForEach-Object {
+Get-ChildItem -Path $backupRoot -Recurse -File -Include '*.sql.gz', '*.bak.gz', '*.tar.gz' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } | ForEach-Object {
   Write-Host "[清理] 刪除逾期備份：$($_.FullName)"
   Remove-Item -LiteralPath $_.FullName
 }

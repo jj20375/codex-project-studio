@@ -128,6 +128,80 @@ test('資料庫結構（EF Core migration）：檢查 CreateTable 與 AddColumn 
   ]);
 });
 
+test('資料庫結構（PostgreSQL）：COMMENT ON 算註解、雙引號是識別字、timestamptz 為正確時間型別，缺 COMMENT ON 仍回報', () => {
+  const sql = [
+    'CREATE TABLE "public"."orders" (',
+    '  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,',
+    '  "order_no" VARCHAR(30) NOT NULL,',
+    "  note TEXT NOT NULL DEFAULT 'a, b # c',",
+    '  created_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,',
+    '  updated_at TIMESTAMP NOT NULL',
+    ');',
+    "COMMENT ON TABLE public.orders IS '訂單';",
+    "COMMENT ON COLUMN orders.id IS '識別碼';",
+    "COMMENT ON COLUMN \"orders\".\"order_no\" IS '訂單編號';",
+    "COMMENT ON COLUMN orders.created_at IS E'建立時間（UTC）';",
+    "COMMENT ON COLUMN orders.updated_at IS '更新時間（UTC）';",
+    'ALTER TABLE orders ADD COLUMN shipped_at timestamptz;',
+    'ALTER TABLE orders ALTER COLUMN updated_at TYPE timestamptz(6), ALTER COLUMN note SET DEFAULT \'\';',
+  ].join('\n');
+  const findings = checkDdl({ adapter: { include: ['db/**'] }, files: ['db/001_init.sql'], text: textOf({ 'db/001_init.sql': sql }) });
+  assert.deepEqual(findings.map(finding => `${finding.line} ${finding.message.split('；')[0]}`), [
+    '4 欄位 orders.note 缺少 COMMENT ON',
+    '6 時間欄位 orders.updated_at 須為 timestamp(6) with time zone（timestamptz） 並存 UTC，目前是 TIMESTAMP',
+    '13 欄位 orders.shipped_at 缺少 COMMENT ON',
+  ]);
+});
+
+test('資料庫結構（SQL Server）：sp_addextendedproperty 的 MS_Description 算註解（具名與依位置參數），中括號識別字與 GO 分隔', () => {
+  const sql = [
+    'CREATE TABLE [dbo].[orders] (',
+    '  [id] BIGINT IDENTITY(1,1) NOT NULL,',
+    '  [order_no] NVARCHAR(30) NOT NULL,',
+    '  [created_at] DATETIME2(6) NOT NULL,',
+    '  [updated_at] DATETIME NOT NULL,',
+    '  CONSTRAINT [pk_orders] PRIMARY KEY ([id])',
+    ')',
+    'GO',
+    "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'訂單', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders';",
+    "EXEC sp_addextendedproperty N'MS_Description', N'識別碼', N'SCHEMA', N'dbo', N'TABLE', N'orders', N'COLUMN', N'id'",
+    "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'建立時間（UTC）', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders', @level2type = N'COLUMN', @level2name = N'created_at';",
+    "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'更新時間', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders', @level2type = N'COLUMN', @level2name = N'updated_at';",
+    "EXEC sp_addextendedproperty @name = N'Other', @value = N'不是說明', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'orders', @level2type = N'COLUMN', @level2name = N'order_no';",
+    'GO',
+    'ALTER TABLE [dbo].[orders] ALTER COLUMN [created_at] DATETIMEOFFSET NOT NULL',
+  ].join('\n');
+  const findings = checkDdl({ adapter: { include: ['db/**'] }, files: ['db/001_init.sql'], text: textOf({ 'db/001_init.sql': sql }) });
+  assert.deepEqual(findings.map(finding => `${finding.line} ${finding.message.split('；')[0]}`), [
+    '3 欄位 orders.order_no 缺少 MS_Description 註解（sp_addextendedproperty）',
+    '5 時間欄位 orders.updated_at 須為 datetime2(6) 並存 UTC，目前是 DATETIME',
+    '15 時間欄位 orders.created_at 須為 datetime2(6) 並存 UTC，目前是 DATETIMEOFFSET',
+  ]);
+  // 指定語法時不再自動判斷：同一份檔案當成 MariaDB，時間型別要求 DATETIME(6)
+  const forced = checkDdl({ adapter: { include: ['db/**'], dialect: 'mariadb' }, files: ['db/001_init.sql'], text: textOf({ 'db/001_init.sql': sql }) });
+  assert.ok(forced.some(finding => finding.message.startsWith('時間欄位 orders.created_at 須為 DATETIME(6)')));
+});
+
+test('資料庫結構（EF Core migration）：Npgsql 與 SqlServer 產生的時間型別與 comment 都通過，型別不符時以該資料庫的寫法提示', () => {
+  const migration = (provider: string, type: string) => [
+    'migrationBuilder.CreateTable(',
+    '    name: "orders",',
+    '    columns: table => new',
+    '    {',
+    `        id = table.Column<long>(type: "bigint", nullable: false, comment: "識別碼").Annotation("${provider}:ValueGenerationStrategy", 1),`,
+    `        created_at = table.Column<DateTime>(type: "${type}", nullable: false, comment: "建立時間（UTC）"),`,
+    `        updated_at = table.Column<DateTime>(type: "datetime(6)", nullable: false, comment: "更新時間（UTC）")`,
+    '    },',
+    '    comment: "訂單");',
+  ].join('\n');
+  const run = (source: string) => checkDdl({ adapter: { include: ['Migrations/*.cs'] }, files: ['Migrations/1_Init.cs'], text: textOf({ 'Migrations/1_Init.cs': source }) })
+    .map(finding => `${finding.line} ${finding.message.split('；')[0]}`);
+  assert.deepEqual(run(migration('Npgsql', 'timestamp(6) with time zone')), ['7 時間欄位 orders.updated_at 須為 timestamp(6) with time zone（timestamptz） 並存 UTC，目前是 datetime(6)']);
+  assert.deepEqual(run(migration('SqlServer', 'datetime2(6)')), ['7 時間欄位 orders.updated_at 須為 datetime2(6) 並存 UTC，目前是 datetime(6)']);
+  // 沒有 provider annotation 時三種寫法都接受
+  assert.deepEqual(run(migration('Other', 'datetime2(6)')), []);
+});
+
 test('檔案行數：結尾換行不多算一行，超過上限只產生警告', () => {
   assert.equal(countLines(''), 0);
   assert.equal(countLines('a\nb\n'), 2);

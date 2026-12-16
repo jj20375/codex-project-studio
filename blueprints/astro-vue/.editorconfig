@@ -35,6 +35,13 @@ dotnet_naming_style.underscore_camel.capitalization = camel_case
 dotnet_diagnostic.CA1707.severity = none
 
 # EF Core 產生的 migration 視為產生的程式碼，不套用程式風格與分析規則；只新增、不手改
+# Repository 的 LINQ 由 EF Core 翻成 SQL：ToLower() 變成資料庫的 LOWER()，與 .NET 的地區設定無關；
+# 關鍵字搜尋一律「欄位.ToLower().Contains(已轉小寫的關鍵字)」，才能在 MariaDB、PostgreSQL、SQL Server 都不分大小寫。
+[apps/api/Api/Modules/**/Data/*Repository.cs]
+dotnet_diagnostic.CA1304.severity = none
+dotnet_diagnostic.CA1311.severity = none
+dotnet_diagnostic.CA1862.severity = none
+
 [apps/api/Api/Migrations/**.cs]
 generated_code = true
 

@@ -448,7 +448,7 @@ export function resolveSelection({ selected, levels = {}, items }: { selected: s
   return { capabilities: offered.filter(item => active.has(item.id)).map(item => item.id), added, conflicts, unavailable: [...unavailable] };
 }
 /**
- * 依藍圖的實際內容調整發布的能力：範本缺少的分層所專屬的能力不提供；藍圖骨架已內建的能力（baseline）一律必要；
+ * 依藍圖的實際內容調整發布的能力：範本缺少的分層所專屬的能力與藍圖沒有附模組的資料庫種類不提供；藍圖骨架已內建的能力（baseline）一律必要；
  * 骨架或模組已附程式的能力標為可建立；沒有後端的範本不附標準資料表（資料表由搭配的後端專案負責）。
  * @param input 套用範本覆寫後的能力、骨架內建的能力、附程式的模組與範本所含的分層。
  * @returns 調整後的能力，依目錄順序排列。
@@ -457,7 +457,8 @@ export function scopeToBlueprint({ items, baseline = [], modules = [], layers = 
   items: readonly Capability[]; baseline?: readonly string[]; modules?: readonly string[]; layers?: readonly CodeLayer[];
 }): Capability[] {
   const backend = layers.includes('backend');
-  return items.filter(item => !item.appliesTo || layers.includes(item.appliesTo)).map(({ dataModel, ...item }) => ({
+  // 資料庫種類要有藍圖附的程式（provider、部署與本機開發設定）才能選；沒有資料庫模組的藍圖（例如 Node 後端）不提供
+  return items.filter(item => (!item.appliesTo || layers.includes(item.appliesTo)) && (item.group !== 'database' || modules.includes(item.id))).map(({ dataModel, ...item }) => ({
     ...item,
     ...(baseline.includes(item.id) ? { level: 'required' as const } : {}),
     ...(baseline.includes(item.id) || modules.includes(item.id) ? { status: 'ready' as const } : {}),

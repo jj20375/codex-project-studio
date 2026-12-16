@@ -4,7 +4,7 @@
 
 ## 專案結構
 
-- `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配 MariaDB（Pomelo）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架（功能代號用複數英文，例如 `order-items`，路由與表名預設由它而來）。
+- `apps/api/Api/`：ASP.NET Core 10 Web API，EF Core 搭配建案時選的資料庫（MariaDB／Pomelo、PostgreSQL／Npgsql 或 SQL Server，見 `deploy/modules/db-*.conf` 與 `Infrastructure/Persistence/Dialects/`）。每個業務功能有自己的 `Modules/<功能>/`，新增功能優先用 `node .studio/studio.mjs new api-module <功能代號>` 產生骨架（功能代號用複數英文，例如 `order-items`，路由與表名預設由它而來）。
 - `apps/api/Api.Tests/`：xUnit 測試，目錄結構對應 `Modules/`。
 - 這是純後端專案，畫面由另一個前端專案（例如 astro-vue 範本）呼叫本 API；API 的契約與錯誤格式（含 `errorCode`）就是前後端的約定，變更時同步通知前端。
 - 每個可獨立執行的程式放 `apps/<應用>/`；之後加入的服務也放在 `apps/` 底下，例如媒體服務一律叫 `apps/media-server`。同一套程式服務多個站台時，站台各自的設定放 `sites/<站台>/`。
@@ -24,6 +24,8 @@
 - 業務查詢使用 EF Core/LINQ；原生 SQL 只限 migration 與維運腳本。資料表變更一律以 `npm run migrations:add -- <名稱>` 產生 migration，只新增、不改舊 migration。
 - 資料庫命名由 `SnakeCaseNamingConvention` 統一轉成 snake_case：C# 屬性照常寫 PascalCase，不逐欄寫 `HasColumnName`，`ToTable` 只用 snake_case 複數表名。命名細則（`_at`／`_until`、`_date`、`is_`、`_id`、`_code`、`_json`）見開發準則的「資料庫命名與標準資料表」。
 - 資料表與欄位都要以 `HasComment` 寫上繁體中文業務說明；studio check 會掃描 migration，缺少表或欄位註解的 `CREATE TABLE`／`AddColumn` 會被擋下。
+- 程式不依賴某一種資料庫：不寫原生 SQL、不用 provider 專屬的型別與函式（例如 `MySqlException`、jsonb 運算子）；關鍵字搜尋寫 `欄位.ToLower().Contains(query.Term)`，各資料庫才都不分大小寫。真的需要資料庫專屬的行為時加在 `Infrastructure/Persistence/IDatabaseDialect` 與 `Dialects/` 的實作，例如唯一鍵衝突用 `DatabaseDialects.IsUniqueViolation`。
+- 有索引或唯一鍵的字串欄位一律設定 `HasMaxLength`（SQL Server 不能替 nvarchar(max) 建索引）；`DatabaseDialectTests` 會以實際選用的資料庫檢查時間型別、註解、識別字長度與這一點。
 - 主鍵一律 `long Id`（bigint 自動遞增）。網址或對外分享需要不可猜的編號時，另加 `Guid` 屬性（欄位名 `uuid`、唯一索引），主鍵仍是 id。
 - 時間一律存 UTC：屬性用 `DateTime`，資料庫為 `DATETIME(6)`；精度與 UTC 轉換由 `AppDbContext` 統一設定，Entity 不逐欄設定。
 - 每張表都有 `created_at`、`updated_at`（Entity 實作 `IHasTimestamps`）；業務資料表另加 `created_by`、`updated_by`（實作 `IHasActors`）。這四個欄位由 `AuditStampInterceptor` 在儲存時寫入，欄位註解由資料層補上，Service 不手動設定。

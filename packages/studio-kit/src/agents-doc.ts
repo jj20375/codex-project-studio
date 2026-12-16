@@ -52,7 +52,7 @@ export function renderAgentsBody({ conventions, recipes }: { conventions: Conven
   const { 'block-comments': blockComments, ddl, 'file-length': fileLength, deploy } = conventions.adapters;
   section({ title: '其他自動檢查', items: [
     ...(blockComments ? [`- ${blockComments.include.map(code).join('、')}：多行區塊註解內不可出現 \`*/\`（例如 glob 的 \`**/\`），會提早閉合註解讓建置失敗；改用 \`//\` 註解`] : []),
-    ...(ddl ? [`- ${ddl.include.map(code).join('、')}：資料表與欄位都要有繁中 COMMENT、名稱為 snake_case、每張表有 \`created_at\` 與 \`updated_at\`、時間欄位為 DATETIME(6)，軟刪除只用 \`deleted_at\``] : []),
+    ...(ddl ? [`- ${ddl.include.map(code).join('、')}：資料表與欄位都要有繁中註解（MariaDB COMMENT、PostgreSQL COMMENT ON、SQL Server MS_Description；EF Core 寫 HasComment）、名稱為 snake_case、每張表有 \`created_at\` 與 \`updated_at\`、時間欄位為 6 位小數的 UTC 型別（DATETIME(6)、timestamptz、datetime2(6)），軟刪除只用 \`deleted_at\``] : []),
     ...(deploy ? [`- ${code(`${deploy.dir.replace(/\/+$/, '')}/`)}：部署腳本 .sh 與 .ps1 成對${deploy.scripts.length ? `（必備：${deploy.scripts.join('、')}）` : ''}${deploy.environments.length ? `，每個環境（${deploy.environments.join('、')}）附 \`.env.<環境>.example\`` : ''}；範本的密碼與金鑰留空或寫 change-me 開頭的範例值，真正的 \`.env.<環境>\` 不進版控；.sh 用 LF 換行，.ps1 存成 UTF-8 BOM`] : []),
     ...(fileLength ? [`- ${fileLength.include.map(code).join('、')}：單一程式檔原則上不超過 ${fileLength.maxLines} 行，超過時警告（不影響結果）`] : []),
   ] });

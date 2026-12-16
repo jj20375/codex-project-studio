@@ -111,10 +111,11 @@ test('部署檢查：--changed 模式仍以全部檔案判斷缺少與成對，�
   assert.deepEqual(checkDeploy({ adapter, files: Object.keys(missing), checked: [], text: path => missing[path] }).map(finding => finding.path), ['deploy/dc.sh']);
 });
 
-test('部署檢查：能力模組的 .conf 與 .compose.yaml 須成對，modules/*.env.example 同樣不可含真實秘密', () => {
+test('部署檢查：有服務的能力模組須有 .conf，只有設定的模組（資料庫種類）可只有 .conf；modules/*.env.example 同樣不可含真實秘密', () => {
   const module = { 'deploy/modules/media.conf': 'APP_IMAGES="apps/media-server/Dockerfile=x-media"\n', 'deploy/modules/media.compose.yaml': 'services: {}\n', 'deploy/modules/media.env.example': 'MEDIA_TOKEN_SECRET=change-me\nMEDIA_STORAGE=filesystem\n' };
   assert.deepEqual(run(deployFiles(module)), []);
-  assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.compose.yaml': undefined })), ['deploy/modules/media.conf']);
+  assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.compose.yaml': undefined })), []);
+  assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/db-postgresql.conf': 'DB_ENGINE=postgresql\n' })), []);
   assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.conf': undefined })), ['deploy/modules/media.compose.yaml']);
   assert.deepEqual(run(deployFiles({ ...module, 'deploy/modules/media.env.example': 'MEDIA_TOKEN_SECRET=c2b7f0a9e1d4\n' })), ['deploy/modules/media.env.example:1']);
 });

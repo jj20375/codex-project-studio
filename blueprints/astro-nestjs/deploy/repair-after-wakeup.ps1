@@ -15,7 +15,7 @@ if (Get-Command 'wsl' -ErrorAction SilentlyContinue) {
 }
 
 if ((Test-UsesDb) -and -not (Test-DbRunning)) {
-  if ((Invoke-Quiet 'docker' @('start', (Get-DbContainer))).Code -eq 0) { Info "已啟動共用 MariaDB $(Get-DbContainer)。" } else { Warn "共用 MariaDB $(Get-DbContainer) 沒有在執行，請確認。" }
+  if ((Invoke-Quiet 'docker' @('start', (Get-DbContainer))).Code -eq 0) { Info "已啟動共用 $(Get-DbLabel) $(Get-DbContainer)。" } else { Warn "共用 $(Get-DbLabel) $(Get-DbContainer) 沒有在執行，請確認。" }
 }
 
 Info '重新啟動服務…'

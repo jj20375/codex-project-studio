@@ -1,4 +1,4 @@
-# 部署用的 compose stack（不含資料庫：使用主機上的共用 MariaDB）。本機開發的資料庫在根目錄 compose.yaml。
+# 部署用的 compose stack（不含資料庫：使用主機上的共用資料庫，種類見 deploy/modules/db-*.conf）。本機開發的資料庫在根目錄 compose.yaml。
 #
 # 不要直接下 docker compose，一律透過腳本，才會帶上 deploy/deploy.conf 與 deploy/.env：
 #   部署：./deploy/deploy.sh --environment=<development|demo|production>
@@ -20,8 +20,14 @@ services:
     logging: *default-logging
     environment:
       ASPNETCORE_URLS: http://0.0.0.0:8080
-      # 以共用 MariaDB 的 container 名稱連線（兩者在同一個 network）；帳號只授權本專案的資料庫
-      ConnectionStrings__Default: Server=${SHARED_DB_CONTAINER:?請在 deploy/.env 設定 SHARED_DB_CONTAINER};Port=3306;Database=${DB_NAME};User=${DB_USER};Password=${DB_PASSWORD:?請在 deploy/.env 設定 DB_PASSWORD}
+      # 以共用資料庫的 container 名稱連線（兩者在同一個 network）；帳號只授權本專案的資料庫。
+      # 資料庫種類（DB_ENGINE）與 container 預設名稱來自 deploy/modules/db-*.conf，連線字串由 API 依種類組成。
+      Database__Engine: ${DB_ENGINE:?請在 deploy/modules/db-*.conf 設定 DB_ENGINE}
+      Database__Host: ${SHARED_DB_CONTAINER:?請透過 deploy/deploy.sh 或 deploy/dc.sh 執行}
+      Database__Name: ${DB_NAME}
+      Database__User: ${DB_USER}
+      Database__Password: ${DB_PASSWORD:?請在 deploy/.env 設定 DB_PASSWORD}
+      # 只有 MariaDB 使用：供 EF Core 產生相容的 SQL
       Database__ServerVersion: ${DB_SERVER_VERSION:-11.4.0}
       Auth__AccessTokenKey: ${AUTH_ACCESS_TOKEN_KEY:?請在 deploy/.env 設定 AUTH_ACCESS_TOKEN_KEY}
       # 掛在子路徑下時 refresh cookie 的 Path 要帶前綴；與前端建置用同一個 OUTER_BASE_PATH
@@ -88,4 +94,4 @@ networks:
   shared-db:
     # 由共用 MariaDB 建立；這裡只加入不建立，找不到會直接報錯。
     external: true
-    name: ${SHARED_DB_NETWORK:?請在 deploy/.env 設定 SHARED_DB_NETWORK}
+    name: ${SHARED_DB_NETWORK:?請透過 deploy/deploy.sh 或 deploy/dc.sh 執行}

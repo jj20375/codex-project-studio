@@ -158,7 +158,7 @@ test('有設定區塊註解、資料庫結構與檔案行數檢查時，AGENTS.m
   const body = renderAgentsBody({ conventions: withChecks, recipes: [] });
   assert.ok(body.includes('### 其他自動檢查'));
   assert.ok(body.includes('- `web/**/*.vue`：多行區塊註解內不可出現 `*/`'));
-  assert.ok(body.includes('- `db/**/*.sql`：資料表與欄位都要有繁中 COMMENT'));
+  assert.ok(body.includes('- `db/**/*.sql`：資料表與欄位都要有繁中註解（MariaDB COMMENT、PostgreSQL COMMENT ON、SQL Server MS_Description'));
   assert.ok(body.includes('- `**/*.ts`：單一程式檔原則上不超過 800 行'));
   const minimal = parseConventions(JSON.stringify({ schemaVersion: 1, name: 'demo', version: '1.0.0' })).value as Conventions;
   assert.ok(!renderAgentsBody({ conventions: minimal, recipes: [] }).includes('其他自動檢查'));
