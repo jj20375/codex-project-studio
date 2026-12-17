@@ -37,9 +37,9 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 
 | 資料庫 | 預設 container／network | `--start-shared-db` 使用 | 管理者帳號 | 備份檔 |
 | --- | --- | --- | --- | --- |
-| MariaDB 11.4 | `mariadb`／`mariadb-network` | `shared-db/compose.yaml` | root | `backups/mariadb/<庫名>_<時間>.sql.gz`（mariadb-dump） |
-| PostgreSQL 16 | `postgres`／`postgres-network` | `shared-db/compose.postgresql.yaml` | postgres | `backups/postgresql/<庫名>_<時間>.sql.gz`（pg_dump） |
-| SQL Server 2022 | `sqlserver`／`sqlserver-network` | `shared-db/compose.sqlserver.yaml` | sa | `backups/sqlserver/<庫名>_<時間>.bak.gz`（BACKUP DATABASE … COPY_ONLY） |
+| MariaDB 11.4 | `shared-mariadb`／`shared-db` | `shared-db/compose.yaml` | root | `backups/mariadb/<庫名>_<時間>.sql.gz`（mariadb-dump） |
+| PostgreSQL 16 | `shared-postgresql`／`shared-db-postgresql` | `shared-db/compose.postgresql.yaml` | postgres | `backups/postgresql/<庫名>_<時間>.sql.gz`（pg_dump） |
+| SQL Server 2022 | `shared-sqlserver`／`shared-db-sqlserver` | `shared-db/compose.sqlserver.yaml` | sa | `backups/sqlserver/<庫名>_<時間>.bak.gz`（BACKUP DATABASE … COPY_ONLY） |
 
 - `deploy/.env.<環境>` 的 `SHARED_DB_CONTAINER`、`SHARED_DB_NETWORK` 留空時用上表的預設名稱；主機上的共用資料庫名稱不同時填既有的名稱。
 - PostgreSQL：本專案帳號是資料庫的擁有者；備份以 `--no-owner` 匯出，還原時以本專案帳號匯入，可還原到不同主機或不同帳號。
@@ -111,6 +111,8 @@ Windows 若出現「因為這個系統上已停用指令碼執行」，在同一
 
 - 專案資料夾，不含 `.git`、`node_modules`、`backups`。
 - 這個 tar.gz，放進目標機的 `deploy/dist/`。
+
+**共用資料庫不在打包範圍內**：tar.gz 只有應用程式映像，不含 MariaDB、PostgreSQL、SQL Server 的映像（SQL Server 一個就超過 1.5GB）。目標機要先有可用的共用資料庫，名稱填在 `.env.demo` 的 `SHARED_DB_CONTAINER`、`SHARED_DB_NETWORK`；或是事先在可連網的機器上 `docker save` 該資料庫映像，帶到目標機 `docker load` 後，再用 `--start-shared-db` 建立。
 
 目標機的 `.env.demo` 要寫上同一個 `IMAGE_TAG`，然後執行：
 

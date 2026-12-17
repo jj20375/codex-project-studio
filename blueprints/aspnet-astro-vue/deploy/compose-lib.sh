@@ -147,11 +147,11 @@ db_label() { case "$(db_engine)" in postgresql) echo "PostgreSQL" ;; sqlserver) 
 # 共用資料庫的 container 名稱與 network 名稱：deploy/.env 有設定就用它，否則用資料庫模組的預設名稱。
 db_container_name() {
   local name; name="$(envv SHARED_DB_CONTAINER)"; [[ -n "$name" ]] || name="$(conf_value SHARED_DB_DEFAULT_CONTAINER)"
-  echo "${name:-mariadb}"
+  echo "${name:-shared-mariadb}"
 }
 db_network_name() {
   local name; name="$(envv SHARED_DB_NETWORK)"; [[ -n "$name" ]] || name="$(conf_value SHARED_DB_DEFAULT_NETWORK)"
-  echo "${name:-mariadb-network}"
+  echo "${name:-shared-db}"
 }
 db_running() { docker ps --format '{{.Names}}' | grep -qx "$(db_container_name)"; }
 

@@ -155,11 +155,11 @@ function Get-DbLabel { switch (Get-DbEngine) { 'postgresql' { 'PostgreSQL' } 'sq
 # 共用資料庫的 container 與 network：deploy/.env 有設定就用它，否則用資料庫模組的預設名稱。
 function Get-DbContainer {
   $name = EnvV 'SHARED_DB_CONTAINER'; if (-not $name) { $name = Get-ConfValue 'SHARED_DB_DEFAULT_CONTAINER' }
-  if ($name) { return $name } else { return 'mariadb' }
+  if ($name) { return $name } else { return 'shared-mariadb' }
 }
 function Get-DbNetwork {
   $name = EnvV 'SHARED_DB_NETWORK'; if (-not $name) { $name = Get-ConfValue 'SHARED_DB_DEFAULT_NETWORK' }
-  if ($name) { return $name } else { return 'mariadb-network' }
+  if ($name) { return $name } else { return 'shared-db' }
 }
 function Test-DbRunning {
   $names = (Invoke-Quiet 'docker' @('ps', '--format', '{{.Names}}')).Output -split "`n"

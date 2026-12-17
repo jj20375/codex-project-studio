@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "astro-vue",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Astro + Vue 3 前端：呼叫 token 登入的後端 API（例如 aspnet-api 範本），附登入、帳號、角色權限與稽核管理畫面，並避免重複 UI",
   "sync": {},
   "layers": {},

@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "layers": [
     "backend",
     "frontend"
@@ -416,7 +416,7 @@
       ]
     },
     "db-mariadb": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "files": [
         "apps/api/Api/Infrastructure/Persistence/Dialects/MariaDbDialect.cs",
         "compose.mariadb.yaml",
@@ -424,7 +424,7 @@
       ]
     },
     "db-postgresql": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "files": [
         "apps/api/Api/Infrastructure/Persistence/Dialects/PostgreSqlDialect.cs",
         "compose.postgresql.yaml",
@@ -433,7 +433,7 @@
       ]
     },
     "db-sqlserver": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "files": [
         "apps/api/Api/Infrastructure/Persistence/Dialects/SqlServerDialect.cs",
         "compose.sqlserver.yaml",
